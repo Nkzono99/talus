@@ -1,0 +1,542 @@
+#include "plasmasim/balance.hpp"
+#include "plasmasim/output.hpp"
+#include <algorithm>
+#include <filesystem>
+#include <iomanip>
+#include <iostream>
+#include <numeric>
+
+namespace ps {
+namespace {
+void check(bool ok, const std::string &message, MPI_Comm comm) {
+  int good = ok ? 1 : 0, all = 0;
+  MPI_Allreduce(&good, &all, 1, MPI_INT, MPI_MIN, comm);
+  require(all != 0, "Verification failed: " + message);
+}
+Mesh test_mesh(int n, MPI_Comm comm, bool solid = true, double amplitude = 0, double grading = 1) {
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  return distribute(rank == 0 ? make_slab(n, amplitude, grading, solid) : RawMesh{}, comm);
+}
+// Degree-2 exact tetrahedral quadrature (positive weights).
+constexpr double qa = .5854101966249685, qb = .1381966011250105;
+V3 quadrature_point(const Cell &c, int k) {
+  V3 x{};
+  for (int i = 0; i < 4; ++i)
+    x = x + (i == k ? qa : qb) * c.x[i];
+  return x;
+}
+double exact_phi(const V3 &x) {
+  return std::cos(pi * x[0]) * std::cos(pi * x[1]) * std::sin(pi * x[2]);
+}
+V3 exact_e(const V3 &x) {
+  return {pi * std::sin(pi * x[0]) * std::cos(pi * x[1]) * std::sin(pi * x[2]),
+          pi * std::cos(pi * x[0]) * std::sin(pi * x[1]) * std::sin(pi * x[2]),
+          -pi * std::cos(pi * x[0]) * std::cos(pi * x[1]) * std::cos(pi * x[2])};
+}
+std::array<double, 2> manufactured(int n, MPI_Comm comm) {
+  auto m = test_mesh(n, comm, false);
+  Field f(m);
+  for (const auto &c : m.cells) {
+    std::array<double, 4> load{};
+    for (int q = 0; q < 4; ++q) {
+      const auto x = quadrature_point(c, q);
+      for (int i = 0; i < 4; ++i)
+        load[i] += .25 * c.volume * (i == q ? qa : qb) * 3 * pi * pi * exact_phi(x);
+    }
+    f.add(c, load);
+  }
+  f.assemble_load();
+  f.solve();
+  double p_error = 0, e_error = 0;
+  for (std::size_t ci = 0; ci < m.cells.size(); ++ci)
+    for (int q = 0; q < 4; ++q) {
+      const auto &c = m.cells[ci];
+      const V3 x = quadrature_point(c, q);
+      double p = 0;
+      for (int i = 0; i < 4; ++i)
+        p += (i == q ? qa : qb) * f.potential[c.node[i]];
+      const auto error = f.electric[ci] - exact_e(x);
+      p_error += .25 * c.volume * std::pow(p - exact_phi(x), 2);
+      e_error += .25 * c.volume * dot(error, error);
+    }
+  check(f.relative_residual < 1e-9, "manufactured Poisson residual", comm);
+  return {std::sqrt(global_sum(p_error, comm)), std::sqrt(global_sum(e_error, comm))};
+}
+void single_particle(ParticleSet &p, const V3 &x, const V3 &v, double charge = 1) {
+  // Find an unambiguous owner using the stable global cell ID, including face/edge initial
+  // positions.
+  long long best = std::numeric_limits<long long>::max(), global = best;
+  int local = -1;
+  for (std::size_t i = 0; i < p.mesh.cells.size(); ++i) {
+    const auto &c = p.mesh.cells[i];
+    const auto l = c.barycentric(x);
+    if (c.material == 1 && *std::min_element(l.begin(), l.end()) >= -1e-12 && c.id < best) {
+      best = c.id;
+      local = static_cast<int>(i);
+    }
+  }
+  MPI_Allreduce(&best, &global, 1, MPI_LONG_LONG, MPI_MIN, p.mesh.comm);
+  require(global < std::numeric_limits<long long>::max(), "Test particle has no containing cell");
+  if (best == global) {
+    Particle a;
+    a.x = x;
+    a.v = v;
+    a.cell = local;
+    a.charge = charge;
+    p.particles.push_back(a);
+  }
+}
+void linear_field(MPI_Comm comm) {
+  auto m = test_mesh(4, comm, false);
+  Field f(m, 1, [](const Node &node) { return node.x[2]; });
+  f.assemble_load();
+  f.solve();
+  double err = 0;
+  for (std::size_t i = 0; i < m.nodes.size(); ++i)
+    err = std::max(err, std::abs(f.potential[i] - m.nodes[i].x[2]));
+  for (const auto &e : f.electric)
+    err = std::max(err, norm(e - V3{0, 0, -1}));
+  check(global_max(err, comm) < 1e-9, "linear field and nonzero Dirichlet lifting", comm);
+  ParticleSet p(m);
+  single_particle(p, {.311, .427, .72}, {.02, .03, .04});
+  const double dt = .03;
+  p.kick(f, .5 * dt);
+  p.drift(dt);
+  p.kick(f, .5 * dt);
+  double trajectory = 0;
+  for (const auto &a : p.particles) {
+    trajectory =
+        std::max(norm(a.x - V3{.311 + .02 * dt, .427 + .03 * dt, .72 + .04 * dt - .5 * dt * dt}),
+                 norm(a.v - V3{.02, .03, .04 - dt}));
+  }
+  check(p.count() == 1 && global_max(trajectory, comm) < 1e-10,
+        "constant acceleration kick/drift/kick", comm);
+}
+void dielectric_sheet(MPI_Comm comm) {
+  const double sigma = .7, eps = 4, h = .35, v = sigma / (eps / h + 1 / (1 - h));
+  auto m = test_mesh(6, comm, true, 0, 1.8);
+  Field f(m, eps);
+  ParticleSet p(m);
+  for (std::size_t ci = 0; ci < m.cells.size(); ++ci) {
+    const auto &c = m.cells[ci];
+    if (c.material != 1)
+      continue;
+    for (int face = 0; face < 4; ++face)
+      if (c.boundary[face] == 30)
+        for (int i = 0; i < 4; ++i)
+          if (i != face)
+            p.surface[ci][face][i] = sigma * c.area(face) / 3;
+  }
+  p.deposit(f);
+  f.solve();
+  double err = 0, eerr = 0;
+  for (std::size_t i = 0; i < m.nodes.size(); ++i) {
+    double z = m.nodes[i].x[2], phi = z <= h ? v * z / h : v * (1 - z) / (1 - h);
+    err = std::max(err, std::abs(f.potential[i] - phi));
+  }
+  for (std::size_t i = 0; i < m.cells.size(); ++i)
+    eerr = std::max(
+        eerr, norm(f.electric[i] - V3{0, 0, m.cells[i].material == 2 ? -v / h : v / (1 - h)}));
+  check(std::abs(p.surface_charge() - sigma) < 1e-12, "surface charge integral", comm);
+  check(global_max(err, comm) < 2e-9 && global_max(eerr, comm) < 2e-8,
+        "dielectric sheet potential, both E sides, sign of jump", comm);
+  const double maximum = global_max(err, comm);
+  if (m.rank == 0)
+    std::cout << "dielectric_sheet phi_max=" << maximum << '\n';
+}
+std::array<double, 2> curved_interface(int n, MPI_Comm comm) {
+  auto m = test_mesh(n, comm, true, .12, 1.4);
+  Field f(m, 4, [](const Node &node) { return node.x[2] * node.x[2]; });
+  for (const auto &c : m.cells) {
+    std::array<double, 4> load{};
+    load.fill(-2 * f.epsilon(c) * c.volume / 4);
+    if (c.material == 1)
+      for (int face = 0; face < 4; ++face)
+        if (c.boundary[face] == 30) {
+          // phi=z^2: sigma = (epsilon_s-epsilon_p) grad(phi).n_s->p.
+          const auto normal = -1. * c.outward(face);
+          std::array<double, 4> sigma{};
+          double sum = 0;
+          for (int i = 0; i < 4; ++i)
+            if (i != face) {
+              sigma[i] = (f.eps_solid - 1) * 2 * c.x[i][2] * normal[2];
+              sum += sigma[i];
+            }
+          for (int i = 0; i < 4; ++i)
+            if (i != face)
+              load[i] += c.area(face) * (sum + sigma[i]) / 12;
+        }
+    f.add(c, load);
+  }
+  f.assemble_load();
+  f.solve();
+  double ep = 0, es = 0, area = 0;
+  for (std::size_t ci = 0; ci < m.cells.size(); ++ci) {
+    const auto &c = m.cells[ci];
+    for (int q = 0; q < 4; ++q) {
+      const auto x = quadrature_point(c, q);
+      double phi = 0;
+      for (int i = 0; i < 4; ++i)
+        phi += (i == q ? qa : qb) * f.potential[c.node[i]];
+      ep += .25 * c.volume * std::pow(phi - x[2] * x[2], 2);
+    }
+    if (c.material == 1)
+      for (int face = 0; face < 4; ++face)
+        if (c.boundary[face] == 30) {
+          V3 x{};
+          for (int i = 0; i < 4; ++i)
+            if (i != face)
+              x = x + (1. / 3) * c.x[i];
+          const double error = dot(f.electric[ci] - V3{0, 0, -2 * x[2]}, c.outward(face));
+          es += c.area(face) * error * error;
+          area += c.area(face);
+        }
+  }
+  return {std::sqrt(global_sum(ep, comm)),
+          std::sqrt(global_sum(es, comm) / global_sum(area, comm))};
+}
+void tracing(MPI_Comm comm) {
+  auto m = test_mesh(8, comm);
+  ParticleSet p(m);
+  single_particle(p, {.123, .234, .81}, {.4, .2, -1}, -1);
+  p.drift(.8);
+  check(p.count() == 0 && std::abs(p.surface_charge() + 1) < 1e-12,
+        "dielectric interception and charge transfer", comm);
+  V3 moment{};
+  for (std::size_t c = 0; c < m.cells.size(); ++c)
+    for (const auto &face : p.surface[c])
+      for (int i = 0; i < 4; ++i)
+        moment = moment + face[i] * m.cells[c].x[i];
+  V3 total{};
+  MPI_Allreduce(moment.data(), total.data(), 3, MPI_DOUBLE, MPI_SUM, comm);
+  check(norm(total - V3{-(.123 + .4 * .46), -(.234 + .2 * .46), -.35}) < 1e-10,
+        "barycentric hit position (no endpoint deposition)", comm);
+  Field f(m);
+  p.deposit(f);
+  f.solve();
+  check(std::abs(f.load_sum() + 1) < 1e-12 && f.energy() > 0,
+        "absorbed charge feeds back into field", comm);
+  ParticleSet reflected(m);
+  single_particle(reflected, {.13, .27, .8}, {2.1, -1.7, 0});
+  reflected.drift(1);
+  double error = 0;
+  for (const auto &a : reflected.particles)
+    error = std::max(error, norm(a.x - V3{.23, .57, .8}));
+  check(reflected.count() == 1 && global_max(error, comm) < 1e-9,
+        "multiple reflections and cross-rank flight", comm);
+  if (m.size > 1)
+    check(global_sum(static_cast<double>(p.migrations + reflected.migrations), comm) > 0,
+          "MPI particle migration exercised", comm);
+  ParticleSet escaped(m);
+  single_particle(escaped, {.2, .3, .8}, {0, 0, 1});
+  escaped.drift(.4);
+  check(escaped.count() == 0 && std::abs(global_sum(escaped.electrode_charge, comm) - 1) < 1e-12,
+        "fixed electrode absorption", comm);
+  ParticleSet edge(m);
+  single_particle(edge, {.5, .5, .75}, {0, 0, -1});
+  edge.drift(.6);
+  check(edge.count() == 0 && std::abs(edge.surface_charge() - 1) < 1e-12,
+        "trajectory through tetrahedral edges/vertices", comm);
+}
+void coupled_pic(MPI_Comm comm, const std::string &directory) {
+  auto m = test_mesh(4, comm, true, .08, 1.5);
+  Field f(m);
+  ParticleSet p(m);
+  p.initialize(6, 1, 100, .2, 111);
+  const double q0 = p.plasma_charge();
+  const auto n0 = p.count();
+  p.deposit(f);
+  f.solve();
+  check(std::abs(f.load_sum() - q0) < 1e-12, "quiet start deposition", comm);
+  for (int step = 0; step < 15; ++step) {
+    p.kick(f, .003);
+    p.drift(.006);
+    p.deposit(f);
+    f.solve();
+    p.kick(f, .003);
+  }
+  const double defect =
+      p.plasma_charge() + p.surface_charge() + global_sum(p.electrode_charge, comm) - q0;
+  check(std::abs(defect) < 1e-12, "full PIC charge ledger", comm);
+  check(std::abs(f.load_sum() - p.plasma_charge() - p.surface_charge()) < 1e-12,
+        "nodal deposited charge", comm);
+  check(global_sum(static_cast<double>(p.dielectric_hits), comm) > 0 && p.count() < n0,
+        "curved-interface PIC absorption", comm);
+  check(f.energy() > 0 && std::isfinite(p.kinetic_energy()),
+        "nontrivial self-consistent PIC fields", comm);
+  write_output(m, f, p, directory + "/io", 15);
+  const double q = p.surface_charge(), u = f.energy(), k = p.kinetic_energy();
+  const auto count = p.count();
+  if (m.rank == 0)
+    std::cout << std::setprecision(17) << "pic_signature particles=" << count << " q_surface=" << q
+              << " field_energy=" << u << " kinetic_energy=" << k << " defect=" << defect << '\n';
+}
+std::array<double, 5> balance_pic(MPI_Comm comm, const std::string &directory, bool enabled) {
+  auto m = test_mesh(6, comm, true, .08, 1.5);
+  Field f(m, 4, [](const Node &node) { return node.boundary == 10 ? -.1 : .2; });
+  ParticleSet p(m);
+  p.initialize(8, 1, 100, .2, 111);
+  p.deposit(f);
+  f.solve();
+  const double q0 = p.plasma_charge();
+  int changes = 0;
+  for (int step = 1; step <= 20; ++step) {
+    p.kick(f, .003);
+    p.drift(.006);
+    p.deposit(f);
+    f.solve();
+    p.kick(f, .003);
+    if (!enabled || step % 5 != 0 || step == 20)
+      continue;
+    // Changing relative costs exercises migration in both directions, while the
+    // physical problem is identical to the reference run.
+    BalanceOptions options;
+    options.cell_weight = step == 10 ? 32 : 1;
+    options.threshold = 1;
+    options.min_improvement = 0;
+    const auto count = p.count();
+    const double surface = p.surface_charge(), charge = p.plasma_charge(), energy = f.energy();
+    const auto matrix = f.system;
+    const auto solver = f.ksp;
+    Vec old_phi, old_load;
+    PS_PETSC(VecDuplicate(f.phi, &old_phi));
+    PS_PETSC(VecCopy(f.phi, old_phi));
+    PS_PETSC(VecDuplicate(f.load, &old_load));
+    PS_PETSC(VecCopy(f.load, old_load));
+    if (step == 5)
+      write_output(m, f, p, directory + "/balance_before", step);
+    const auto result = rebalance(m, p, f, options);
+    changes += result.changed ? 1 : 0;
+    check(m.size == 1 || (result.changed && result.moved_cells > 0 && result.moved_particles > 0),
+          "repartition moves cells and particles", comm);
+    check(result.after.work_imbalance <= result.before.work_imbalance,
+          "repartition reduces predicted peak work", comm);
+    check(count == p.count() && std::abs(p.surface_charge() - surface) < 1e-12 &&
+              std::abs(p.plasma_charge() - charge) < 1e-12 && std::abs(f.energy() - energy) < 1e-12,
+          "repartition preserves charge, particle count and field energy", comm);
+    PetscBool same = PETSC_FALSE;
+    PS_PETSC(VecEqual(f.phi, old_phi, &same));
+    check(same && matrix == f.system && solver == f.ksp,
+          "repartition preserves field solution, matrix and KSP", comm);
+    p.deposit(f);
+    PS_PETSC(VecAXPY(old_load, -1., f.load));
+    double defect;
+    PS_PETSC(VecNorm(old_load, NORM_INFINITY, &defect));
+    check(defect < 1e-12, "all nodal surface/particle loads survive repartition", comm);
+    if (step == 5)
+      write_output(m, f, p, directory + "/balance_after", step);
+    if (step == 10) {
+      Field rebuilt(m, 4, [](const Node &node) { return node.boundary == 10 ? -.1 : .2; });
+      p.deposit(rebuilt);
+      rebuilt.solve();
+      PS_PETSC(VecAXPY(old_phi, -1., rebuilt.phi));
+      PS_PETSC(VecNorm(old_phi, NORM_INFINITY, &defect));
+      check(defect < 1e-9, "fixed DOF ownership also permits field reconstruction", comm);
+    }
+    PS_PETSC(VecDestroy(&old_phi));
+    PS_PETSC(VecDestroy(&old_load));
+    options.threshold = 100;
+    check(!rebalance(m, p, f, options).changed, "imbalance threshold suppresses migration", comm);
+    if (m.rank == 0)
+      std::cout << "balance_step=" << step << " work_before=" << result.before.work_imbalance
+                << " work_after=" << result.after.work_imbalance
+                << " moved_cells=" << result.moved_cells
+                << " moved_particles=" << result.moved_particles << '\n';
+  }
+  check(!enabled || m.size == 1 || changes == 3, "repeated in-flight simulation repartition", comm);
+  check(std::abs(p.plasma_charge() + p.surface_charge() + global_sum(p.electrode_charge, comm) -
+                 q0) < 1e-12,
+        "PIC charge ledger after repeated repartition", comm);
+  write_output(m, f, p, directory + (enabled ? "/balanced" : "/unbalanced"), 20);
+  return {static_cast<double>(p.count()), p.surface_charge(), f.energy(), p.kinetic_energy(),
+          global_sum(static_cast<double>(p.dielectric_hits), comm)};
+}
+void load_balancing(MPI_Comm comm, const std::string &directory) {
+  const auto reference = balance_pic(comm, directory, false),
+             balanced = balance_pic(comm, directory, true);
+  for (std::size_t i = 0; i < reference.size(); ++i)
+    check(std::abs(reference[i] - balanced[i]) < 1e-9, "balanced/unbalanced PIC invariance", comm);
+  auto m = test_mesh(2, comm);
+  Field f(m);
+  ParticleSet empty(m);
+  BalanceOptions options;
+  options.threshold = 1;
+  check(!rebalance(m, empty, f, options, true).changed, "empty-particle balanced mesh is stable",
+        comm);
+  // One very heavy indivisible cell cannot be balanced; do not churn partitions.
+  single_particle(empty, {.123, .234, .81}, {0, 0, 0});
+  options.particle_weight = 1e6;
+  check(!rebalance(m, empty, f, options, true).changed, "indivisible cell obeys minimum gain",
+        comm);
+  if (m.rank == 0)
+    std::cout
+        << "PASS load_balancing (migration, persistent surface loads, fixed field, repeated PIC)\n";
+}
+std::array<double, 2> plasma_mode(int n, MPI_Comm comm, const std::string &directory) {
+  auto m = test_mesh(n, comm, false);
+  Field f(m);
+  ParticleSet p(m);
+  for (std::size_t ci = 0; ci < m.cells.size(); ++ci)
+    for (int q = 0; q < 4; ++q)
+      for (int species = 0; species < 2; ++species) {
+        const auto &c = m.cells[ci];
+        Particle a;
+        a.id = 8 * static_cast<std::uint64_t>(c.id) + 2 * q + species;
+        a.cell = static_cast<int>(ci);
+        a.species = species;
+        a.x = quadrature_point(c, q);
+        a.weight = c.volume / 4;
+        a.charge = species == 0 ? -1 : 1;
+        a.mass = species == 0 ? 1 : 1e30;
+        a.v = {0, 0, species == 0 ? std::sin(2 * pi * a.x[2]) : 0};
+        p.particles.push_back(a);
+      }
+  // A full wavelength has zero integral E and satisfies equal-potential electrodes.
+  // A half sine would require a nonzero voltage drop and is not this eigenmode.
+  // Displace a cold electron fluid against a fixed, equal quadrature ion background.
+  p.drift(.001);
+  for (auto &a : p.particles)
+    a.v = {0, 0, 0};
+  p.deposit(f);
+  f.solve();
+  const auto moment = [&]() {
+    double value = 0;
+    for (const auto &a : p.particles)
+      value += a.charge * a.weight * std::cos(2 * pi * a.x[2]);
+    return global_sum(value, comm);
+  };
+  const double initial = moment(), initial_energy = f.energy();
+  double error = 0, energy_error = 0;
+  std::ofstream trace;
+  if (m.rank == 0) {
+    trace.open(directory + "/plasma_oscillation_n" + std::to_string(n) + ".csv");
+    require(bool(trace), "Cannot write oscillator trace");
+    trace << std::setprecision(17) << "time,charge_mode,cos_time,energy\n";
+  }
+  const double dt = .04;
+  for (int step = 0; step <= 160; ++step) {
+    const double mode = moment() / initial, energy = f.energy() + p.kinetic_energy();
+    error = std::max(error, std::abs(mode - std::cos(step * dt)));
+    energy_error = std::max(energy_error, std::abs(energy / initial_energy - 1));
+    if (m.rank == 0)
+      trace << step * dt << ',' << mode << ',' << std::cos(step * dt) << ',' << energy << '\n';
+    if (step == 160)
+      break;
+    p.kick(f, .5 * dt);
+    p.drift(dt);
+    p.deposit(f);
+    f.solve();
+    p.kick(f, .5 * dt);
+  }
+  if (m.rank == 0) {
+    trace.close();
+    std::cout << "plasma_n=" << n << " mode_error=" << error
+              << " energy_relative_drift=" << energy_error << std::endl;
+  }
+  check(std::abs(p.plasma_charge()) < 1e-12 && p.surface_charge() == 0 &&
+            global_sum(p.electrode_charge, comm) == 0,
+        "closed cold plasma charge", comm);
+  return {error, energy_error};
+}
+void plasma_oscillation(MPI_Comm comm, const std::string &directory) {
+  const auto coarse = plasma_mode(8, comm, directory), fine = plasma_mode(16, comm, directory);
+  check(fine[0] < .04 && coarse[0] / fine[0] > 2.5, "cold plasma mode converges to omega_pe=1",
+        comm);
+  check(fine[1] < .005, "cold plasma energy drift", comm);
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  if (rank == 0)
+    std::cout << "PASS plasma_oscillation mode_error_coarse=" << coarse[0]
+              << " mode_error_fine=" << fine[0] << " energy_relative_drift=" << fine[1] << '\n';
+}
+void mesh_io(MPI_Comm comm, const std::string &directory) {
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  RawMesh raw;
+  bool rejected = false;
+  if (rank == 0) {
+    std::filesystem::create_directories(directory);
+    auto original = make_slab(4, .08, 1.7);
+    write_gmsh(original, directory + "/roundtrip.msh");
+    raw = read_gmsh(directory + "/roundtrip.msh");
+    require(raw.points == original.points && raw.cells.size() == original.cells.size() &&
+                raw.faces == original.faces,
+            "Gmsh roundtrip changed mesh");
+    std::ofstream bad(directory + "/bad.msh");
+    bad << "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n";
+    bad.close();
+    try {
+      read_gmsh(directory + "/bad.msh");
+    } catch (const std::exception &) {
+      rejected = true;
+    }
+  }
+  check(rank != 0 || rejected, "unsupported mesh format rejected", comm);
+  auto m = distribute(std::move(raw), comm);
+  double volume = 0;
+  for (const auto &c : m.cells)
+    volume += c.volume;
+  check(std::abs(global_sum(volume, comm) - 1) < 1e-12, "Gmsh roundtrip volume", comm);
+  check(m.size == 1 || m.cells.size() < static_cast<std::size_t>(m.global_cells),
+        "mesh is distributed", comm);
+}
+} // namespace
+void verify(MPI_Comm comm) {
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  char path[4096] = "runs/verification";
+  PS_PETSC(
+      PetscOptionsGetString(nullptr, nullptr, "-verify_directory", path, sizeof(path), nullptr));
+  const std::string directory = path;
+  PetscBool balance_only = PETSC_FALSE;
+  PS_PETSC(PetscOptionsGetBool(nullptr, nullptr, "-verify_balance_only", &balance_only, nullptr));
+  if (balance_only) {
+    load_balancing(comm, directory);
+    return;
+  }
+  PetscBool plasma_only = PETSC_FALSE;
+  PS_PETSC(PetscOptionsGetBool(nullptr, nullptr, "-verify_plasma_only", &plasma_only, nullptr));
+  if (plasma_only) {
+    if (rank == 0)
+      std::filesystem::create_directories(directory);
+    plasma_oscillation(comm, directory);
+    return;
+  }
+  mesh_io(comm, directory);
+  if (rank == 0)
+    std::cout << "PASS mesh_io\n";
+  linear_field(comm);
+  if (rank == 0)
+    std::cout << "PASS linear_field_and_pusher\n";
+  dielectric_sheet(comm);
+  if (rank == 0)
+    std::cout << "PASS dielectric_sheet\n";
+  auto coarse = manufactured(4, comm), medium = manufactured(8, comm),
+       fine = manufactured(16, comm);
+  const double phi_order = std::log(medium[0] / fine[0]) / std::log(2.),
+               e_order = std::log(medium[1] / fine[1]) / std::log(2.);
+  check(phi_order > 1.7 && e_order > .85 && coarse[0] > medium[0] && medium[0] > fine[0],
+        "P1 potential/E convergence", comm);
+  if (rank == 0)
+    std::cout << std::setprecision(12) << "PASS manufactured phi_errors=" << coarse[0] << ','
+              << medium[0] << ',' << fine[0] << " E_errors=" << coarse[1] << ',' << medium[1] << ','
+              << fine[1] << " orders=" << phi_order << ',' << e_order << '\n';
+  const auto surface_coarse = curved_interface(4, comm), surface_fine = curved_interface(8, comm);
+  check(surface_coarse[0] / surface_fine[0] > 2.5 && surface_coarse[1] / surface_fine[1] > 1.5,
+        "curved dielectric surface field convergence", comm);
+  if (rank == 0)
+    std::cout << "PASS curved_interface phi_errors=" << surface_coarse[0] << ',' << surface_fine[0]
+              << " surface_E_errors=" << surface_coarse[1] << ',' << surface_fine[1] << '\n';
+  tracing(comm);
+  if (rank == 0)
+    std::cout << "PASS particle_tracing\n";
+  coupled_pic(comm, directory);
+  if (rank == 0)
+    std::cout << "PASS coupled_pic_and_output\n";
+  load_balancing(comm, directory);
+  plasma_oscillation(comm, directory);
+  if (rank == 0)
+    std::cout << "ALL VERIFICATIONS PASSED\n";
+}
+} // namespace ps

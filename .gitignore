@@ -1,0 +1,8 @@
+/build*/
+/runs/
+*.vtu
+*.pvtu
+*.vtp
+*.pvtp
+__pycache__/
+.venv/

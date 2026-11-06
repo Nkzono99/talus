@@ -1,0 +1,15 @@
+# Normalized transient charging of a dielectric with a curved interface.
+-n 8
+-surface_amplitude 0.06
+-grading 1.5
+-epsilon 4
+-density 1
+-ppc 8
+-ion_mass 1836
+-ion_temperature 0.1
+-dt 0.005
+-steps 40
+-seed 42
+-output runs/dielectric
+-ksp_rtol 1e-11
+-pc_type gamg

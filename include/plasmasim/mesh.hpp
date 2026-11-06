@@ -1,0 +1,55 @@
+#pragma once
+#include "types.hpp"
+#include <map>
+#include <unordered_map>
+
+namespace ps {
+// Physical volume tags: 1 plasma, 2 dielectric. Surface tags: 10 lower
+// electrode, 11 upper electrode, 20 reflecting/zero-flux wall, 30 interface.
+struct RawCell {
+  std::array<PetscInt, 4> v{};
+  int material = 1;
+};
+struct RawMesh {
+  std::vector<V3> points;
+  std::vector<RawCell> cells;
+  std::map<std::array<PetscInt, 3>, int> faces;
+};
+struct Node {
+  PetscInt gid;
+  V3 x;
+  int boundary;
+};
+struct Cell {
+  PetscInt id = 0;
+  PetscInt order = 0; // Stable global position in the initial Morton ordering.
+  std::array<PetscInt, 4> gid{};
+  std::array<PetscInt, 4> neighbor_order{};
+  std::array<V3, 4> x{}, grad{};
+  std::array<int, 4> node{}, node_boundary{}, neighbor_rank{}, neighbor_cell{}, boundary{};
+  int material = 1;
+  double volume = 0;
+  void geometry();
+  std::array<double, 4> barycentric(const V3 &p) const;
+  V3 center() const;
+  double area(int face) const { return 3 * volume * norm(grad[face]); }
+  V3 outward(int face) const { return (-1.0 / norm(grad[face])) * grad[face]; }
+};
+struct Mesh {
+  MPI_Comm comm = MPI_COMM_WORLD;
+  int rank = 0, size = 1;
+  PetscInt global_nodes = 0, global_cells = 0, owned_nodes = 0;
+  std::vector<Cell> cells;
+  std::vector<Node> nodes;
+  // Algebraic ownership stays fixed when cells/particles are rebalanced.
+  std::vector<Node> field_nodes;
+  std::vector<PetscInt> cell_offsets;
+  double hmin = 0;
+  void refresh_local_nodes();
+};
+RawMesh make_slab(int n, double amplitude = 0, double grading = 1, bool dielectric = true);
+RawMesh read_gmsh(const std::string &path);
+void write_gmsh(const RawMesh &mesh, const std::string &path);
+// Root mesh is consumed and released; nonroot input must be empty.
+Mesh distribute(RawMesh mesh, MPI_Comm comm = MPI_COMM_WORLD);
+} // namespace ps

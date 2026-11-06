@@ -1,0 +1,3 @@
+# Optional mesh generation and report plots; the C++ solver does not need Python.
+gmsh>=4.13,<5
+matplotlib>=3.8,<4

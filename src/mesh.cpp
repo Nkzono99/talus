@@ -1,0 +1,429 @@
+#include "plasmasim/mesh.hpp"
+#include <algorithm>
+#include <fstream>
+#include <iomanip>
+#include <numeric>
+#include <set>
+#include <sstream>
+#include <type_traits>
+
+namespace ps {
+namespace {
+using Face = std::array<PetscInt, 3>;
+Face face_key(const RawCell &c, int opposite) {
+  Face f{};
+  int j = 0;
+  for (int i = 0; i < 4; ++i)
+    if (i != opposite)
+      f[j++] = c.v[i];
+  std::sort(f.begin(), f.end());
+  return f;
+}
+std::uint64_t morton(const V3 &p, const V3 &lo, const V3 &hi) {
+  std::uint64_t key = 0;
+  for (int d = 0; d < 3; ++d) {
+    auto v = static_cast<std::uint64_t>(std::clamp((p[d] - lo[d]) / (hi[d] - lo[d]), 0., 1.) *
+                                        ((1u << 21) - 1));
+    for (int bit = 0; bit < 21; ++bit)
+      key |= ((v >> bit) & 1) << (3 * bit + d);
+  }
+  return key;
+}
+} // namespace
+void Cell::geometry() {
+  const V3 a = x[1] - x[0], b = x[2] - x[0], c = x[3] - x[0];
+  const double det = dot(a, cross(b, c));
+  const double scale = std::max({norm(a), norm(b), norm(c)});
+  require(std::isfinite(det) && scale > 0 && std::abs(det) > 1e-12 * scale * scale * scale,
+          "Degenerate or extremely ill-conditioned tetrahedron " + std::to_string(id));
+  volume = std::abs(det) / 6;
+  grad[1] = (1 / det) * cross(b, c);
+  grad[2] = (1 / det) * cross(c, a);
+  grad[3] = (1 / det) * cross(a, b);
+  grad[0] = -1. * (grad[1] + grad[2] + grad[3]);
+}
+std::array<double, 4> Cell::barycentric(const V3 &p) const {
+  std::array<double, 4> l{};
+  for (int i = 1; i < 4; ++i)
+    l[i] = dot(grad[i], p - x[0]);
+  l[0] = 1 - l[1] - l[2] - l[3];
+  return l;
+}
+V3 Cell::center() const {
+  return .25 * (x[0] + x[1] + x[2] + x[3]);
+}
+
+RawMesh make_slab(int n, double amplitude, double grading, bool dielectric) {
+  require(n >= 2 && n % 2 == 0 && n <= 512, "-n must be even and in [2,512]");
+  mpi_count(6 * static_cast<std::size_t>(n) * n * n * sizeof(Cell));
+  require(std::isfinite(amplitude) && std::abs(amplitude) < .25,
+          "surface amplitude must have magnitude < 0.25");
+  require(std::isfinite(grading) && grading >= 1 && grading <= 4, "grading must be in [1,4]");
+  RawMesh m;
+  const auto index = [n](int i, int j, int k) -> PetscInt {
+    return (static_cast<PetscInt>(k) * (n + 1) + j) * (n + 1) + i;
+  };
+  for (int k = 0; k <= n; ++k)
+    for (int j = 0; j <= n; ++j)
+      for (int i = 0; i <= n; ++i) {
+        const double x = double(i) / n, y = double(j) / n, s = 2. * k / n - 1;
+        const double h = .35 + amplitude * std::sin(pi * x) * std::sin(pi * y);
+        const double z =
+            dielectric ? h + (s < 0 ? -h : 1 - h) * std::pow(std::abs(s), grading) : double(k) / n;
+        m.points.push_back({x, y, z});
+      }
+  for (int k = 0; k < n; ++k)
+    for (int j = 0; j < n; ++j)
+      for (int i = 0; i < n; ++i) {
+        std::array<int, 3> perm = {0, 1, 2};
+        do {
+          std::array<int, 3> v = {i, j, k};
+          RawCell c;
+          c.material = dielectric && k < n / 2 ? 2 : 1;
+          c.v[0] = index(v[0], v[1], v[2]);
+          for (int a = 0; a < 3; ++a) {
+            ++v[perm[a]];
+            c.v[a + 1] = index(v[0], v[1], v[2]);
+          }
+          m.cells.push_back(c);
+        } while (std::next_permutation(perm.begin(), perm.end()));
+      }
+  for (const auto &c : m.cells)
+    for (int f = 0; f < 4; ++f) {
+      const Face key = face_key(c, f);
+      for (int d = 0; d < 3; ++d)
+        for (int side = 0; side < 2; ++side) {
+          bool match = true;
+          for (auto v : key)
+            match = match && std::abs(m.points[v][d] - side) < 1e-14;
+          if (match)
+            m.faces[key] = d == 2 ? 10 + side : 20;
+        }
+      bool match = dielectric;
+      for (auto v : key)
+        match = match && v / ((n + 1) * (n + 1)) == n / 2;
+      if (match)
+        m.faces[key] = 30;
+    }
+  return m;
+}
+
+RawMesh read_gmsh(const std::string &path) {
+  std::ifstream in(path);
+  require(bool(in), "Cannot open mesh: " + path);
+  RawMesh m;
+  std::unordered_map<long long, PetscInt> ids;
+  std::set<long long> element_ids;
+  std::string line;
+  bool format = false, nodes = false, elements = false;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
+    if (line == "$MeshFormat") {
+      std::getline(in, line);
+      std::istringstream s(line);
+      double version = 0;
+      int binary = -1, bytes = 0;
+      s >> version >> binary >> bytes;
+      require(bool(s) && version == 2.2 && binary == 0 && bytes == 8 && !format,
+              "Only Gmsh 2.2 ASCII is supported");
+      std::getline(in, line);
+      if (!line.empty() && line.back() == '\r')
+        line.pop_back();
+      require(line == "$EndMeshFormat", "Missing EndMeshFormat");
+      format = true;
+    } else if (line == "$Nodes") {
+      require(format && !nodes, "Invalid or repeated Nodes section");
+      nodes = true;
+      std::getline(in, line);
+      long long count = std::stoll(line);
+      require(count > 0 && count <= std::numeric_limits<PetscInt>::max(), "Invalid node count");
+      for (long long i = 0; i < count; ++i) {
+        std::getline(in, line);
+        std::istringstream s(line);
+        long long id;
+        V3 p{};
+        s >> id >> p[0] >> p[1] >> p[2];
+        require(bool(s) && id > 0 && std::isfinite(p[0]) && std::isfinite(p[1]) &&
+                    std::isfinite(p[2]),
+                "Invalid node");
+        require(ids.emplace(id, static_cast<PetscInt>(m.points.size())).second,
+                "Duplicate node id");
+        m.points.push_back(p);
+      }
+      std::getline(in, line);
+      if (!line.empty() && line.back() == '\r')
+        line.pop_back();
+      require(line == "$EndNodes", "Missing EndNodes");
+    } else if (line == "$Elements") {
+      require(nodes && !elements, "Elements must follow Nodes and occur once");
+      elements = true;
+      std::getline(in, line);
+      long long count = std::stoll(line);
+      require(count > 0, "Invalid element count");
+      for (long long i = 0; i < count; ++i) {
+        std::getline(in, line);
+        std::istringstream s(line);
+        long long id;
+        int type = 0, ntags = 0;
+        s >> id >> type >> ntags;
+        require(bool(s) && id > 0 && ntags >= 0 && ntags < 100, "Invalid element record");
+        require(element_ids.insert(id).second, "Duplicate element id");
+        require(type == 1 || type == 2 || type == 4 || type == 15,
+                "Only linear tetrahedra/triangles/lines/points are supported");
+        int physical = 0, value = 0;
+        for (int t = 0; t < ntags; ++t) {
+          s >> value;
+          if (t == 0)
+            physical = value;
+        }
+        int n = type == 4 ? 4 : type == 2 ? 3 : type == 1 ? 2 : 1;
+        std::array<PetscInt, 4> v{};
+        for (int j = 0; j < n; ++j) {
+          long long node = 0;
+          s >> node;
+          require(ids.count(node) > 0, "Unknown node in element");
+          v[j] = ids.at(node);
+        }
+        std::string extra;
+        require(bool(s) && !(s >> extra), "Invalid element connectivity");
+        if (type == 4) {
+          require(physical == 1 || physical == 2,
+                  "Volume physical tags must be 1 (plasma) or 2 (dielectric)");
+          m.cells.push_back({v, physical});
+        } else if (type == 2) {
+          require(physical == 10 || physical == 11 || physical == 20 || physical == 30,
+                  "Unknown surface physical tag");
+          Face key = {v[0], v[1], v[2]};
+          std::sort(key.begin(), key.end());
+          require(m.faces.emplace(key, physical).second, "Duplicate surface triangle");
+        }
+      }
+      std::getline(in, line);
+      if (!line.empty() && line.back() == '\r')
+        line.pop_back();
+      require(line == "$EndElements", "Missing EndElements");
+    } else if (line.size() > 1 && line[0] == '$' && line.rfind("$End", 0) != 0) {
+      const std::string end = "$End" + line.substr(1);
+      bool found = false;
+      while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r')
+          line.pop_back();
+        if (line == end) {
+          found = true;
+          break;
+        }
+      }
+      require(found, "Unterminated Gmsh section");
+    }
+  }
+  require(format && nodes && elements && !m.cells.empty(), "Incomplete Gmsh mesh");
+  return m;
+}
+void write_gmsh(const RawMesh &m, const std::string &path) {
+  std::ofstream out(path);
+  require(bool(out), "Cannot write mesh: " + path);
+  out << std::setprecision(17);
+  out << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n" << m.points.size() << '\n';
+  for (std::size_t i = 0; i < m.points.size(); ++i)
+    out << i + 1 << ' ' << m.points[i][0] << ' ' << m.points[i][1] << ' ' << m.points[i][2] << '\n';
+  out << "$EndNodes\n$Elements\n" << m.faces.size() + m.cells.size() << '\n';
+  std::size_t id = 0;
+  for (const auto &f : m.faces)
+    out << ++id << " 2 2 " << f.second << ' ' << f.second << ' ' << f.first[0] + 1 << ' '
+        << f.first[1] + 1 << ' ' << f.first[2] + 1 << '\n';
+  for (const auto &c : m.cells)
+    out << ++id << " 4 2 " << c.material << ' ' << c.material << ' ' << c.v[0] + 1 << ' '
+        << c.v[1] + 1 << ' ' << c.v[2] + 1 << ' ' << c.v[3] + 1 << '\n';
+  out << "$EndElements\n";
+  require(bool(out), "Failed to write mesh");
+}
+
+Mesh distribute(RawMesh raw, MPI_Comm comm) {
+  static_assert(std::is_trivially_copyable<Cell>::value, "Cell wire format must be POD");
+  Mesh m;
+  m.comm = comm;
+  MPI_Comm_rank(comm, &m.rank);
+  MPI_Comm_size(comm, &m.size);
+  std::vector<Cell> packed;
+  std::vector<int> counts(m.size), offsets(m.size);
+  std::vector<PetscInt> owners(m.size);
+  if (m.rank == 0) {
+    require(raw.cells.size() >= static_cast<std::size_t>(m.size),
+            "Need at least one tetrahedron per rank");
+    require(raw.points.size() <= static_cast<std::size_t>(std::numeric_limits<PetscInt>::max()),
+            "Too many nodes for this PETSc index width");
+    require(raw.cells.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()),
+            "MVP cell indexing exceeds INT_MAX");
+    const int nc = static_cast<int>(raw.cells.size());
+    const std::size_t nv = raw.points.size();
+    m.global_nodes = static_cast<PetscInt>(nv);
+    m.global_cells = nc;
+    std::map<Face, std::vector<std::pair<int, int>>> adjacent;
+    std::set<std::array<PetscInt, 4>> unique_cells;
+    std::vector<Cell> cells(nc);
+    V3 lo = raw.points.at(0), hi = lo;
+    for (const auto &x : raw.points)
+      for (int d = 0; d < 3; ++d) {
+        require(std::isfinite(x[d]), "Nonfinite node");
+        lo[d] = std::min(lo[d], x[d]);
+        hi[d] = std::max(hi[d], x[d]);
+      }
+    for (int d = 0; d < 3; ++d)
+      require(hi[d] > lo[d], "Mesh must be three dimensional");
+    std::vector<std::pair<std::uint64_t, int>> order;
+    for (int c = 0; c < nc; ++c) {
+      auto &cell = cells[c];
+      cell.id = c;
+      cell.material = raw.cells[c].material;
+      require(cell.material == 1 || cell.material == 2, "Unsupported material");
+      auto key = raw.cells[c].v;
+      std::sort(key.begin(), key.end());
+      require(unique_cells.insert(key).second, "Duplicate tetrahedron");
+      for (int i = 0; i < 4; ++i) {
+        require(raw.cells[c].v[i] >= 0 && static_cast<std::size_t>(raw.cells[c].v[i]) < nv,
+                "Invalid vertex index");
+        cell.x[i] = raw.points[raw.cells[c].v[i]];
+      }
+      cell.geometry();
+      order.emplace_back(morton(cell.center(), lo, hi), c);
+      for (int f = 0; f < 4; ++f)
+        adjacent[face_key(raw.cells[c], f)].emplace_back(c, f);
+    }
+    for (const auto &f : raw.faces)
+      require(adjacent.count(f.first) > 0, "Orphan surface triangle");
+    std::sort(order.begin(), order.end());
+    std::vector<int> cell_rank(nc), cell_local(nc), num(m.size), node_owner(nv, m.size),
+        node_bc(nv, 0);
+    for (int k = 0; k < nc; ++k) {
+      int r = static_cast<int>(static_cast<long long>(k) * m.size / nc);
+      int c = order[k].second;
+      cells[c].order = k;
+      cell_rank[c] = r;
+      cell_local[c] = num[r]++;
+      for (auto v : raw.cells[c].v)
+        node_owner[v] = std::min(node_owner[v], r);
+    }
+    std::vector<std::vector<int>> graph(nc);
+    int dirichlet = 0;
+    for (const auto &entry : adjacent) {
+      const auto &refs = entry.second;
+      require(refs.size() <= 2, "Non-manifold face");
+      auto tagged = raw.faces.find(entry.first);
+      const int tag = tagged == raw.faces.end() ? 0 : tagged->second;
+      if (refs.size() == 2) {
+        const int a = refs[0].first, b = refs[1].first;
+        const bool interface = cells[a].material != cells[b].material;
+        require(tag == 0 || (tag == 30 && interface),
+                "Interior surface tag must match a plasma/dielectric interface");
+        for (int side = 0; side < 2; ++side) {
+          const auto [c, f] = refs[side];
+          const int other = refs[1 - side].first;
+          cells[c].neighbor_rank[f] = cell_rank[other];
+          cells[c].neighbor_cell[f] = cell_local[other];
+          cells[c].neighbor_order[f] = cells[other].order;
+          cells[c].boundary[f] = interface ? 30 : 0;
+          graph[c].push_back(other);
+        }
+      } else {
+        require(tag == 10 || tag == 11 || tag == 20,
+                "Every exterior face needs physical tag 10, 11 or 20");
+        const auto [c, f] = refs[0];
+        cells[c].neighbor_rank[f] = -1;
+        cells[c].neighbor_cell[f] = -1;
+        cells[c].neighbor_order[f] = -1;
+        cells[c].boundary[f] = tag;
+        if (tag == 10 || tag == 11) {
+          ++dirichlet;
+          for (auto v : entry.first) {
+            require(node_bc[v] == 0 || node_bc[v] == tag, "Conflicting electrode tags on a vertex");
+            node_bc[v] = tag;
+          }
+        }
+      }
+    }
+    require(dirichlet > 0, "A Dirichlet electrode is required (pure Neumann is outside MVP)");
+    std::vector<int> queue = {0};
+    std::vector<bool> visited(nc, false);
+    visited[0] = true;
+    for (std::size_t i = 0; i < queue.size(); ++i)
+      for (int c : graph[queue[i]])
+        if (!visited[c]) {
+          visited[c] = true;
+          queue.push_back(c);
+        }
+    require(queue.size() == cells.size(), "Mesh must be face-connected");
+    for (auto r : node_owner) {
+      require(r < m.size, "Unused mesh vertex");
+      ++owners[r];
+    }
+    std::vector<PetscInt> starts(m.size), next(m.size), renumber(nv);
+    for (int r = 1; r < m.size; ++r)
+      starts[r] = starts[r - 1] + owners[r - 1];
+    next = starts;
+    for (std::size_t v = 0; v < nv; ++v)
+      renumber[v] = next[node_owner[v]]++;
+    std::vector<int> begin(m.size);
+    for (int r = 1; r < m.size; ++r)
+      begin[r] = begin[r - 1] + num[r - 1];
+    packed.resize(nc);
+    for (int c = 0; c < nc; ++c) {
+      for (int i = 0; i < 4; ++i) {
+        auto v = raw.cells[c].v[i];
+        cells[c].gid[i] = renumber[v];
+        cells[c].node_boundary[i] = node_bc[v];
+      }
+      packed[begin[cell_rank[c]] + cell_local[c]] = cells[c];
+    }
+    for (int r = 0; r < m.size; ++r) {
+      counts[r] = mpi_count(static_cast<std::size_t>(num[r]) * sizeof(Cell));
+      offsets[r] = mpi_count(static_cast<std::size_t>(begin[r]) * sizeof(Cell));
+    }
+    mpi_count(packed.size() * sizeof(Cell));
+  }
+  MPI_Bcast(&m.global_nodes, 1, MPIU_INT, 0, comm);
+  MPI_Bcast(&m.global_cells, 1, MPIU_INT, 0, comm);
+  MPI_Scatter(owners.data(), 1, MPIU_INT, &m.owned_nodes, 1, MPIU_INT, 0, comm);
+  int bytes = 0;
+  MPI_Scatter(counts.data(), 1, MPI_INT, &bytes, 1, MPI_INT, 0, comm);
+  m.cells.resize(bytes / sizeof(Cell));
+  MPI_Scatterv(packed.data(), counts.data(), offsets.data(), MPI_BYTE, m.cells.data(), bytes,
+               MPI_BYTE, 0, comm);
+  m.cell_offsets.resize(m.size + 1);
+  for (int r = 0; r <= m.size; ++r)
+    m.cell_offsets[r] = (static_cast<long long>(r) * m.global_cells + m.size - 1) / m.size;
+  m.refresh_local_nodes();
+  PetscInt first = 0;
+  MPI_Exscan(&m.owned_nodes, &first, 1, MPIU_INT, MPI_SUM, comm);
+  if (m.rank == 0)
+    first = 0;
+  for (const auto &node : m.nodes)
+    if (node.gid >= first && node.gid < first + m.owned_nodes)
+      m.field_nodes.push_back(node);
+  double h = std::numeric_limits<double>::max();
+  for (const auto &c : m.cells)
+    for (const auto &gradient : c.grad)
+      h = std::min(h, 1 / norm(gradient));
+  MPI_Allreduce(&h, &m.hmin, 1, MPI_DOUBLE, MPI_MIN, comm);
+  return m;
+}
+
+void Mesh::refresh_local_nodes() {
+  std::map<PetscInt, Node> nodes;
+  for (const auto &node : field_nodes)
+    nodes.emplace(node.gid, node);
+  for (const auto &c : cells)
+    for (int i = 0; i < 4; ++i) {
+      nodes.emplace(c.gid[i], Node{c.gid[i], c.x[i], c.node_boundary[i]});
+    }
+  std::unordered_map<PetscInt, int> index;
+  this->nodes.clear();
+  for (const auto &entry : nodes) {
+    index[entry.first] = mpi_count(this->nodes.size());
+    this->nodes.push_back(entry.second);
+  }
+  for (auto &c : cells)
+    for (int i = 0; i < 4; ++i)
+      c.node[i] = index.at(c.gid[i]);
+}
+} // namespace ps

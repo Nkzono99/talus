@@ -1,0 +1,175 @@
+{
+  "poisson": {
+    "n": [
+      4,
+      8,
+      16
+    ],
+    "potential_l2": [
+      0.0813311513692,
+      0.0238390944389,
+      0.0062572954916
+    ],
+    "electric_l2": [
+      0.892882742757,
+      0.47526038649,
+      0.242131146759
+    ],
+    "orders": [
+      1.92971829415,
+      0.972929482675
+    ]
+  },
+  "curved_interface": {
+    "n": [
+      4,
+      8
+    ],
+    "potential_l2": [
+      0.0176135859838,
+      0.00455426474861
+    ],
+    "normal_e_rms": [
+      0.25753329631,
+      0.100047172908
+    ]
+  },
+  "plasma": {
+    "mode_error_n8": 0.0979848128014097,
+    "mode_error_n16": 0.025382219936262884,
+    "relative_energy_drift": 0.00039997487406273624
+  },
+  "sphere": {
+    "steps": 40,
+    "final_particles": 71925,
+    "final_surface_charge": -0.03863687182120849,
+    "max_charge_defect": 3.608224830031759e-16,
+    "max_poisson_relative_residual": 6.846819368356497e-11
+  },
+  "rank_comparison": {
+    "reference": "runs/verify1/io",
+    "counts": {
+      "points": 125,
+      "cells": 384,
+      "surfaces": 32,
+      "particles": 2161
+    },
+    "comparisons": [
+      {
+        "path": "runs/verify2/io",
+        "maximum_absolute_differences": {
+          "points": 1.23151272166111e-14,
+          "cells": 6.088749296417895e-14,
+          "surfaces": 2.7422508708241367e-14,
+          "particles": 3.1086244689504383e-15
+        }
+      },
+      {
+        "path": "runs/verify4/io",
+        "maximum_absolute_differences": {
+          "points": 9.814523325990532e-15,
+          "cells": 4.802473523024542e-14,
+          "surfaces": 3.547162563677375e-14,
+          "particles": 2.6645352591003757e-15
+        }
+      }
+    ]
+  },
+  "scaling": [
+    {
+      "ranks": 1.0,
+      "cells": 82944.0,
+      "nodes": 15625.0,
+      "max_local_cells": 82944.0,
+      "max_local_nodes": 15625.0,
+      "max_local_particles": 648168.0,
+      "mesh_seconds": 0.2795688253827393,
+      "setup_seconds": 0.9447529166936874,
+      "solve_seconds": 3.329025969374925,
+      "drift_seconds": 1.5368957053869963,
+      "dielectric_hits": 12499.0,
+      "electrode_hits": 2885.0,
+      "migrations": 0.0,
+      "max_charge_defect": 7.979727989493313e-17,
+      "final_surface_charge": -0.007891861063277857,
+      "initial_particles": 663552,
+      "final_particles": 648168
+    },
+    {
+      "ranks": 2.0,
+      "cells": 82944.0,
+      "nodes": 15625.0,
+      "max_local_cells": 41472.0,
+      "max_local_nodes": 8448.0,
+      "max_local_particles": 492050.0,
+      "mesh_seconds": 0.25018930016085505,
+      "setup_seconds": 0.8674945011734962,
+      "solve_seconds": 2.1053424291312695,
+      "drift_seconds": 1.246287411544472,
+      "dielectric_hits": 12499.0,
+      "electrode_hits": 2885.0,
+      "migrations": 16224.0,
+      "max_charge_defect": 6.071532165918825e-17,
+      "final_surface_charge": -0.007891861063277852,
+      "initial_particles": 663552,
+      "final_particles": 648168
+    },
+    {
+      "ranks": 4.0,
+      "cells": 82944.0,
+      "nodes": 15625.0,
+      "max_local_cells": 20736.0,
+      "max_local_nodes": 4557.0,
+      "max_local_particles": 329895.0,
+      "mesh_seconds": 0.24221103778108954,
+      "setup_seconds": 0.4597442289814353,
+      "solve_seconds": 1.1765429736115038,
+      "drift_seconds": 0.9642243022099137,
+      "dielectric_hits": 12499.0,
+      "electrode_hits": 2885.0,
+      "migrations": 27200.0,
+      "max_charge_defect": 1.5525775109992423e-16,
+      "final_surface_charge": -0.007891861063277848,
+      "initial_particles": 663552,
+      "final_particles": 648168
+    },
+    {
+      "ranks": 8.0,
+      "cells": 82944.0,
+      "nodes": 15625.0,
+      "max_local_cells": 10368.0,
+      "max_local_nodes": 2548.0,
+      "max_local_particles": 165265.0,
+      "mesh_seconds": 0.26286307722330093,
+      "setup_seconds": 0.6512283002957702,
+      "solve_seconds": 0.7127497508190572,
+      "drift_seconds": 0.4595982995815575,
+      "dielectric_hits": 12499.0,
+      "electrode_hits": 2885.0,
+      "migrations": 38831.0,
+      "max_charge_defect": 9.974659986866641e-17,
+      "final_surface_charge": -0.00789186106327785,
+      "initial_particles": 663552,
+      "final_particles": 648168
+    },
+    {
+      "ranks": 16.0,
+      "cells": 82944.0,
+      "nodes": 15625.0,
+      "max_local_cells": 5184.0,
+      "max_local_nodes": 1499.0,
+      "max_local_particles": 82798.0,
+      "mesh_seconds": 0.2349846619181335,
+      "setup_seconds": 0.21650755032896996,
+      "solve_seconds": 0.4545185477472842,
+      "drift_seconds": 0.2448997814208269,
+      "dielectric_hits": 12499.0,
+      "electrode_hits": 2885.0,
+      "migrations": 54451.0,
+      "max_charge_defect": 9.454242944073599e-17,
+      "final_surface_charge": -0.007891861063277852,
+      "initial_particles": 663552,
+      "final_particles": 648168
+    }
+  ]
+}
