@@ -326,6 +326,8 @@ void Field::add(const Cell &c, const std::array<double, 4> &q, bool volume) {
 }
 void Field::add_cell_loads(const std::vector<std::array<double, 4>> &loads) {
   require(loads.size() == mesh.cells.size(), "Element load size does not match mesh");
+  require(node_offsets.size() == mesh.nodes.size() + 1 && node_entries.size() == 4 * mesh.cells.size(),
+          "Refresh the field mesh after changing mesh topology");
   PetscScalar *values;
   PS_PETSC(VecGetArray(local_load, &values));
   parallel_for(mesh.nodes.size(), [&](std::size_t node) {

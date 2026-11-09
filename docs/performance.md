@@ -186,6 +186,7 @@ P1 element loadは、`local_phi` と同じowned/ghost幾何節点へ集計し、
 粒子depositのcellごとの`VecSetValues`/stashは使わない。surface sheetも同じ経路を通り、
 floating導体の縮約とDirichlet liftはこのglobal loadから従来どおり構築する。
 節点ごとのcell incidenceをmesh refresh時に作り、加算するcell順を固定する。
+meshの節点・cellを変えた後に `Field::refresh_mesh()` を呼ばずにdepositすると、古いincidenceを使わずに停止する。
 E1のrawモーメントとconsistent-flux用`plasma_load`は同じ粒子passで集計する。
 
 cell indexは入力配列の連続区間ごとのhistogramと、区間順のprefixで構築する。
