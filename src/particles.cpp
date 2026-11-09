@@ -8,6 +8,40 @@
 
 namespace ps {
 namespace {
+struct CellIndex {
+  std::vector<std::size_t> offsets, indices;
+  CellIndex(const std::vector<Particle> &particles, std::size_t cells)
+      : offsets(cells + 1), indices(particles.size()) {
+    // Contiguous input blocks and block-ordered prefixes retain the original
+    // particle order within every cell, for any OpenMP team size/scheduling.
+    const auto blocks = particles.size() > 128 ? static_cast<std::size_t>(thread_count()) : 1;
+    std::vector<std::vector<std::size_t>> cursor(blocks);
+    parallel_for(blocks, [&](std::size_t block) {
+      auto &counts = cursor[block];
+      counts.assign(cells, 0);
+      const auto begin = particles.size() * block / blocks, end = particles.size() * (block + 1) / blocks;
+      for (auto i = begin; i < end; ++i) {
+        const auto cell = particles[i].cell;
+        require(cell >= 0 && static_cast<std::size_t>(cell) < cells, "Invalid deposition cell");
+        ++counts[cell];
+      }
+    }, 0);
+    for (std::size_t cell = 0; cell < cells; ++cell) {
+      auto next = offsets[cell];
+      for (auto &counts : cursor) {
+        const auto count = counts[cell];
+        counts[cell] = next;
+        next += count;
+      }
+      offsets[cell + 1] = next;
+    }
+    parallel_for(blocks, [&](std::size_t block) {
+      auto &next = cursor[block];
+      const auto begin = particles.size() * block / blocks, end = particles.size() * (block + 1) / blocks;
+      for (auto i = begin; i < end; ++i) indices[next[particles[i].cell]++] = i;
+    }, 0);
+  }
+};
 // Trace independently until a physical boundary, a remote rank or the end of
 // the segment. Shared surface charge, particle IDs and ledgers are updated later
 // on the initial thread, in input-particle order.
@@ -112,19 +146,8 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
   std::vector<FaceLoad> load(mesh.cells.size());
   const auto ns = physics.species.size();
   if (moments) moments->assign(mesh.cells.size() * ns * 7, 0);
-  // A stable cell index needs O(Nparticles+Ncells) storage, independent of the
-  // number of threads. Avoid thread-private copies of the complete charge mesh.
-  std::vector<std::size_t> offsets(mesh.cells.size() + 1), indices(particles.size());
-  for (const auto &p : particles) {
-    require(p.cell >= 0 && static_cast<std::size_t>(p.cell) < mesh.cells.size(),
-            "Invalid deposition cell");
-    ++offsets[p.cell + 1];
-  }
-  std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
-  auto cursor = offsets;
-  for (std::size_t i = 0; i < particles.size(); ++i)
-    indices[cursor[particles[i].cell]++] = i;
-  std::vector<std::size_t>().swap(cursor);
+  const CellIndex index(particles, mesh.cells.size());
+  const auto &offsets = index.offsets, &indices = index.indices;
   parallel_for(mesh.cells.size(), [&](std::size_t c) {
     for (auto j = offsets[c]; j < offsets[c + 1]; ++j) {
       const auto &p = particles[indices[j]];
@@ -148,8 +171,7 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
       for (int i = 0; i < 4; ++i)
         load[c][i] += f[i];
   });
-  for (std::size_t c = 0; c < mesh.cells.size(); ++c)
-    field.add(mesh.cells[c], load[c], false);
+  field.add_cell_loads(load);
   field.assemble_load();
 }
 void ParticleSet::kick(const Field &field, double dt) {
@@ -160,28 +182,19 @@ void ParticleSet::kick(const Field &field, double dt) {
   });
 }
 void ParticleSet::sort_by_cell() {
-  std::vector<std::size_t> offsets(mesh.cells.size() + 1);
-  for (const auto &p : particles) ++offsets.at(p.cell + 1);
-  std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
+  const CellIndex index(particles, mesh.cells.size());
   std::vector<Particle> sorted(particles.size());
-  for (const auto &p : particles) sorted[offsets[p.cell]++] = p;
+  parallel_for(sorted.size(), [&](std::size_t i) { sorted[i] = particles[index.indices[i]]; });
   particles.swap(sorted);
 }
-void ParticleSet::drift(double dt, bool prepared, const Field *field) {
+void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_t kick_count) {
   require(mesh.walk_cells.size() == mesh.cells.size(), "Refresh walk cells after changing mesh topology");
   static_assert(std::is_trivially_copyable<Particle>::value, "Particle wire format must be POD");
   require(is_finite(dt) && dt > 0, "dt must be positive and finite");
   std::vector<ParticleWallState> walls;
   std::vector<int> free_walls;
   std::vector<Particle> active;
-  if (!prepared)
-    parallel_for(particles.size(), [&](std::size_t i) {
-      auto &p = particles[i];
-      p.remaining = dt;
-      p.crossings = 0;
-      p.end_kick = 0;
-      p.wall_state = -1;
-    });
+  require(kick_count <= particles.size() && (kick_count == 0 || field), "Invalid initial kick range");
   // Finish migration to the next surface event before assigning secondary IDs.
   // Each generation then consumes cell birth counters in parent-ID order,
   // independent of rank ownership, arrival order, and OpenMP scheduling.
@@ -358,6 +371,59 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field) {
     else
       handle(p, face, retry);
   };
+  // Wall continuations retain their sparse ordered handler. Ordinary resident
+  // and migrated particles use stable parallel destination prefixes.
+  auto route_batch = [&](std::vector<Particle> &input, const std::vector<int> &terminal, bool resident) {
+    const auto blocks = static_cast<std::size_t>(thread_count());
+    // Bucket 0 keeps residents; 1..size are destination ranks. Only sparse
+    // physical events reach the ordered serial handler below.
+    std::vector<std::vector<std::size_t>> cursor(blocks, std::vector<std::size_t>(mesh.size + 1));
+    std::vector<std::vector<std::size_t>> events(blocks);
+    parallel_for(blocks, [&](std::size_t block) {
+      const auto begin = terminal.size() * block / blocks, end = terminal.size() * (block + 1) / blocks;
+      for (auto i = begin; i < end; ++i) {
+        const int face = terminal[i];
+        if (face < 0) ++cursor[block][0];
+        else if (face >= 4) ++cursor[block][face - 3];
+        else events[block].push_back(i);
+      }
+    }, 0);
+    std::vector<std::size_t> counts(mesh.size + 1);
+    counts[0] = resident ? 0 : particles.size();
+    for (int r = 0; r < mesh.size; ++r) counts[r + 1] = outgoing[r].size();
+    for (int bucket = 0; bucket <= mesh.size; ++bucket)
+      for (auto &block : cursor) {
+        const auto n = block[bucket];
+        block[bucket] = counts[bucket];
+        counts[bucket] += n;
+      }
+    for (int r = 0; r < mesh.size; ++r) {
+      migrations += counts[r + 1] - outgoing[r].size();
+      outgoing[r].resize(counts[r + 1]);
+    }
+    std::vector<Particle> retry;
+    for (const auto &block : events)
+      for (auto i : block) route(input[i], terminal[i], retry);
+    const bool compact = !resident || counts[0] != particles.size();
+    const bool inplace = resident && blocks == 1;
+    if (resident && compact && !inplace) drift_buffer.resize(counts[0]);
+    if (!resident) particles.resize(counts[0]);
+    auto &kept = resident && !inplace ? drift_buffer : particles;
+    parallel_for(blocks, [&](std::size_t block) {
+      auto &next = cursor[block];
+      const auto begin = terminal.size() * block / blocks, end = terminal.size() * (block + 1) / blocks;
+      for (auto i = begin; i < end; ++i) {
+        const int face = terminal[i];
+        if (face < 0 && compact) kept[next[0]++] = input[i];
+        else if (face >= 4) outgoing[face - 4][next[face - 3]++] = input[i];
+      }
+    }, 0);
+    if (resident && compact) {
+      if (inplace) particles.resize(counts[0]);
+      else particles.swap(drift_buffer);
+    }
+    return retry;
+  };
   bool first_round = true;
   int pending = 1;
   while (pending) {
@@ -366,32 +432,32 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field) {
       first_round = false;
       std::vector<int> terminal(particles.size());
       parallel_for(particles.size(), [&](std::size_t i) {
+        auto &p = particles[i];
+        if (!prepared || i < kick_count) {
+          p.remaining = dt;
+          p.crossings = 0;
+          p.end_kick = 0;
+          p.wall_state = -1;
+        }
+        if (i < kick_count) {
+          p.segment_electric = field->electric.at(p.cell);
+          p.end_kick = .5 * dt;
+          p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, p.charge / p.mass, .5 * dt);
+        }
         terminal[i] = trace_to_event(particles[i], mesh, walls);
       });
-      std::vector<std::size_t> counts(mesh.size);
-      for (int face : terminal)
-        if (face >= 4) ++counts[face - 4];
-      for (int r = 0; r < mesh.size; ++r) outgoing[r].reserve(counts[r]);
-      std::vector<Particle> retry;
-      for (std::size_t i = 0; i < terminal.size(); ++i)
-        if (terminal[i] >= 0)
-          route(particles[i], terminal[i], retry);
-      // Stable in-place compaction preserves deposition summation order. With
-      // no events, neither a full particle copy nor a second array is needed.
-      std::size_t keep = 0;
-      for (std::size_t i = 0; i < terminal.size(); ++i)
-        if (terminal[i] < 0) {
-          if (keep != i) particles[keep] = particles[i];
-          ++keep;
-        }
-      particles.resize(keep);
-      active.swap(retry);
+      active = route_batch(particles, terminal, true);
     }
     while (!active.empty()) {
       std::vector<int> terminal(active.size());
       parallel_for(active.size(), [&](std::size_t i) {
         terminal[i] = trace_to_event(active[i], mesh, walls);
       });
+      if (walls.empty()) {
+        auto retry = route_batch(active, terminal, false);
+        active.swap(retry);
+        continue;
+      }
       std::size_t completed = 0;
       std::vector<std::size_t> counts(mesh.size);
       for (std::size_t i = 0; i < terminal.size(); ++i) {

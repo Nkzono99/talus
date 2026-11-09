@@ -180,15 +180,27 @@ void plane(MPI_Comm comm, const std::string &directory) {
   // Actual surface-transfer paths, including emitted particles; no nodal sheet.
   p.advance(f, .02, 1);
   p.deposit(f); f.solve(); p.finish_step(f);
+  bool collection_sign = true, emission_sign = true;
   for (std::size_t ci = 0; ci < m.cells.size(); ++ci)
     for (int face = 0; face < 4; ++face) if (m.cells[ci].boundary[face] == 12) {
       auto rng = Random::particle(physics.seed, 4 * m.cells[ci].id + face);
       V3 x{}; for (int i = 0; i < 4; ++i) if (i != face) x = x + (1. / 3) * m.cells[ci].x[i];
+      const double before = p.floating_charge.at(12);
       p.surface_transfer(ci, face, x, -.001);
+      const double collected = p.floating_charge.at(12);
+      collection_sign = collection_sign && std::abs(collected - before + .001) < 1e-14;
       std::vector<Particle> born;
       p.emit_electrons(ci, face, x, 0, 1, 1, rng, nullptr, born);
+      double emitted_charge = 0;
+      for (const auto &particle : born) emitted_charge += particle.charge * particle.weight;
+      emission_sign = emission_sign &&
+          std::abs(p.floating_charge.at(12) - collected + emitted_charge) < 1e-14;
       p.particles.insert(p.particles.end(), born.begin(), born.end());
     }
+  // Check each transfer before their charges can cancel. The field-flux check
+  // below alone also accepts a consistently corrupted body-charge ledger.
+  check(collection_sign, "collected particle charge credits the floating body with its sign", comm);
+  check(emission_sign, "emitted particle charge debits the floating body with its sign", comm);
   double sheet = 0;
   for (const auto &c : p.surface) for (const auto &face : c) for (double q : face) sheet += std::abs(q);
   check(sheet == 0 && p.count() > 0, "emission/absorption debit body, never node-local sheet", comm);

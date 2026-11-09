@@ -1,0 +1,3582 @@
+{
+  "date": "2026-11-09",
+  "base": "144c954",
+  "system": "SysB gr20001b",
+  "petsc": "optimized 3.22.4",
+  "warmup_steps": 20,
+  "measured_steps": 201,
+  "window": "steps 21..221 relative to initial step; checkpoint output excluded",
+  "timing": "Select the slowest rank per step; use its exclusive phases.",
+  "default_particle_sort_every": 0,
+  "ordinary_full_particle_passes": [
+    9,
+    6
+  ],
+  "accepted_pairs": [
+    {
+      "before": "c1_8_accepted_pair_kick",
+      "after": "c1_8_sort0",
+      "ms_before": 62.945574505801375,
+      "ms_after": 62.52008293111304,
+      "gain": 0.6759674179304231,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 1.0693204089929712e-15,
+        "q_electrode": 0.0,
+        "charge_defect": 6.394884621840902e-14,
+        "kinetic_energy": 2.4065108246292317e-16,
+        "field_energy": 3.27433084300106e-15,
+        "absorbed_kinetic_energy": 0.0,
+        "q_external": 0.0,
+        "external_energy": 0.0,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "c1_8_sort_base",
+      "after": "c1_8_sort0",
+      "ms_before": 74.29825014142848,
+      "ms_after": 62.52008293111304,
+      "gain": 15.8525499428256,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 2.3105904665668706e-13,
+        "q_surface": 1.3063810976223416e-15,
+        "q_electrode": 0.0,
+        "charge_defect": 3.836930773104541e-13,
+        "kinetic_energy": 1.1429204464176565e-14,
+        "field_energy": 3.4767532828354076e-15,
+        "absorbed_kinetic_energy": 0.0,
+        "q_external": 0.0,
+        "external_energy": 0.0,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "c1_16_accepted_pair_kick",
+      "after": "c1_16_sort0",
+      "ms_before": 41.12399922248291,
+      "ms_after": 39.64813979138708,
+      "gain": 3.5888032754580967,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 9.519141622143274e-16,
+        "q_electrode": 0.0,
+        "charge_defect": 5.684341886080802e-14,
+        "kinetic_energy": 2.406480561315413e-16,
+        "field_energy": 2.627091884178802e-15,
+        "absorbed_kinetic_energy": 1.9698099739875154e-16,
+        "q_external": 0.0,
+        "external_energy": 0.0,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "c1_16_sort_base",
+      "after": "c1_16_sort0",
+      "ms_before": 52.04057209054703,
+      "ms_after": 39.64813979138708,
+      "gain": 23.813020882241588,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 1.3147413984263202e-13,
+        "q_surface": 8.333205403018949e-16,
+        "q_electrode": 0.0,
+        "charge_defect": 2.4868995751603507e-13,
+        "kinetic_energy": 6.252827458439814e-15,
+        "field_energy": 2.8322006620823195e-15,
+        "absorbed_kinetic_energy": 1.9698099739875154e-16,
+        "q_external": 0.0,
+        "external_energy": 0.0,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "56b_16_accepted_pair_kick",
+      "after": "56b_16_sort0",
+      "ms_before": 507.400799412929,
+      "ms_after": 496.8391048504197,
+      "gain": 2.0815289559514616,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 9.054407908145427e-16,
+        "q_electrode": 0.0,
+        "charge_defect": 4.973799150320701e-14,
+        "kinetic_energy": 3.604360641791267e-16,
+        "field_energy": 1.9182561873323687e-15,
+        "absorbed_kinetic_energy": 5.072910855548807e-16,
+        "q_external": 0.0,
+        "external_energy": 4.4223480690127436e-16,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "56b_16_sort_base",
+      "after": "56b_16_sort0",
+      "ms_before": 583.4693647619912,
+      "ms_after": 496.8391048504197,
+      "gain": 14.847439324755241,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 1.0790771218746298e-12,
+        "q_surface": 9.754343593831336e-16,
+        "q_electrode": 0.0,
+        "charge_defect": 3.2230218494078144e-11,
+        "kinetic_energy": 1.2338602343884332e-14,
+        "field_energy": 1.9618777345560707e-15,
+        "absorbed_kinetic_energy": 3.770024890460731e-16,
+        "q_external": 0.0,
+        "external_energy": 5.582504855327844e-16,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": false
+    },
+    {
+      "before": "56b_1x16_accepted_pair_kick",
+      "after": "56b_1x16_sort0",
+      "ms_before": 1700.4644710116497,
+      "ms_after": 1599.2027055703809,
+      "gain": 5.954947437450764,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 0.0,
+        "q_electrode": 0.0,
+        "charge_defect": 0.0,
+        "kinetic_energy": 0.0,
+        "field_energy": 0.0,
+        "absorbed_kinetic_energy": 0.0,
+        "q_external": 0.0,
+        "external_energy": 0.0,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "56b_1x16_sort_base",
+      "after": "56b_1x16_sort0",
+      "ms_before": 2096.489031942774,
+      "ms_after": 1599.2027055703809,
+      "gain": 23.719958406439556,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 1.0649995419308307e-11,
+        "q_surface": 2.421021997429364e-15,
+        "q_electrode": 0.0,
+        "charge_defect": 3.213109778243961e-10,
+        "kinetic_energy": 2.2142408543366975e-13,
+        "field_energy": 2.431054567622215e-15,
+        "absorbed_kinetic_energy": 2.3515095880161814e-16,
+        "q_external": 0.0,
+        "external_energy": 1.1055870172530593e-15,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": false
+    },
+    {
+      "before": "56b_4x4_accepted_pair_kick",
+      "after": "56b_4x4_accepted_pair_accepted",
+      "ms_before": 871.3006092216912,
+      "ms_after": 830.494639795014,
+      "gain": 4.683339939717013,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 1.6272299661771773e-15,
+        "q_electrode": 0.0,
+        "charge_defect": 8.526512829121202e-14,
+        "kinetic_energy": 3.6032109071148983e-16,
+        "field_energy": 1.7236150734462015e-15,
+        "absorbed_kinetic_energy": 6.534748739655762e-16,
+        "q_external": 0.0,
+        "external_energy": 4.802786857475123e-16,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    }
+  ],
+  "stage_pairs": [
+    {
+      "before": "c1_16_base",
+      "after": "c1_16_scatter",
+      "ms_before": 44.63568141693203,
+      "ms_after": 40.49830233900627,
+      "gain": 9.269219034161058,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 1.4250553287423267e-15,
+        "q_electrode": 0.0,
+        "charge_defect": 8.526512829121202e-14,
+        "kinetic_energy": 3.6080269208914534e-16,
+        "field_energy": 3.0388922318274164e-15,
+        "absorbed_kinetic_energy": 1.9698099739875154e-16,
+        "q_external": 0.0,
+        "external_energy": 0.0,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "c1_16_scatter",
+      "after": "c1_16_passes",
+      "ms_before": 40.49830233900627,
+      "ms_after": 38.49120373694013,
+      "gain": 4.956006761135246,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 1.3147413984263202e-13,
+        "q_surface": 9.509046232690119e-16,
+        "q_electrode": 0.0,
+        "charge_defect": 2.4158453015843406e-13,
+        "kinetic_energy": 6.012334094653668e-15,
+        "field_energy": 3.485308652552499e-15,
+        "absorbed_kinetic_energy": 1.9659900057240173e-16,
+        "q_external": 0.0,
+        "external_energy": 0.0,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "c1_16_passes",
+      "after": "c1_16_kick",
+      "ms_before": 38.49120373694013,
+      "ms_after": 37.47563543196638,
+      "gain": 2.6384425696697633,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 1.1888361587896388e-15,
+        "q_electrode": 0.0,
+        "charge_defect": 7.105427357601002e-14,
+        "kinetic_energy": 2.4062170410859466e-16,
+        "field_energy": 2.8256124293283162e-15,
+        "absorbed_kinetic_energy": 1.9698099739875154e-16,
+        "q_external": 0.0,
+        "external_energy": 0.0,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "56b_16_base",
+      "after": "56b_16_scatter",
+      "ms_before": 512.7537620568935,
+      "ms_after": 498.38128214034793,
+      "gain": 2.8029984331837676,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 8.393472015295079e-16,
+        "q_electrode": 0.0,
+        "charge_defect": 4.973799150320701e-14,
+        "kinetic_energy": 5.404344618431387e-16,
+        "field_energy": 1.8868976019797166e-15,
+        "absorbed_kinetic_energy": 4.425524080957601e-16,
+        "q_external": 0.0,
+        "external_energy": 3.807577529663758e-16,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "56b_16_scatter",
+      "after": "56b_16_passes",
+      "ms_before": 498.38128214034793,
+      "ms_after": 471.32135582717126,
+      "gain": 5.429563124233949,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 1.0790771218746298e-12,
+        "q_surface": 1.0298145258165427e-15,
+        "q_electrode": 0.0,
+        "charge_defect": 3.2166269647859735e-11,
+        "kinetic_energy": 1.2338602343884332e-14,
+        "field_energy": 1.922998302844432e-15,
+        "absorbed_kinetic_energy": 5.046138386441408e-16,
+        "q_external": 0.0,
+        "external_energy": 4.440892098500626e-16,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": false
+    },
+    {
+      "before": "56b_16_passes",
+      "after": "56b_16_kick",
+      "ms_before": 471.32135582717126,
+      "ms_after": 456.9443987117182,
+      "gain": 3.0503513022917206,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 1.0324317061812318e-15,
+        "q_electrode": 0.0,
+        "charge_defect": 4.973799150320701e-14,
+        "kinetic_energy": 3.6020279668518676e-16,
+        "field_energy": 1.6443008940452653e-15,
+        "absorbed_kinetic_energy": 4.3227430609086884e-16,
+        "q_external": 0.0,
+        "external_energy": 6.747951430563744e-16,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "56b_1x16_base",
+      "after": "56b_1x16_scatter",
+      "ms_before": 2047.0625737505914,
+      "ms_after": 2006.1064515939324,
+      "gain": 2.000726440013989,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 2.421021997429364e-15,
+        "q_electrode": 0.0,
+        "charge_defect": 1.3500311979441904e-13,
+        "kinetic_energy": 8.93593390589657e-16,
+        "field_energy": 2.431054567622215e-15,
+        "absorbed_kinetic_energy": 2.3515095880161814e-16,
+        "q_external": 0.0,
+        "external_energy": 1.1055870172530593e-15,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "56b_1x16_scatter",
+      "after": "56b_1x16_passes",
+      "ms_before": 2006.1064515939324,
+      "ms_after": 1622.4700603958458,
+      "gain": 19.123431405809587,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 1.0649995419308307e-11,
+        "q_surface": 0.0,
+        "q_electrode": 0.0,
+        "charge_defect": 3.213251886791113e-10,
+        "kinetic_energy": 2.2142408543366975e-13,
+        "field_energy": 0.0,
+        "absorbed_kinetic_energy": 0.0,
+        "q_external": 0.0,
+        "external_energy": 0.0,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": false
+    },
+    {
+      "before": "56b_1x16_passes",
+      "after": "56b_1x16_kick",
+      "ms_before": 1622.4700603958458,
+      "ms_after": 1582.4283512160923,
+      "gain": 2.4679474929715672,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 0.0,
+        "q_electrode": 0.0,
+        "charge_defect": 0.0,
+        "kinetic_energy": 0.0,
+        "field_energy": 0.0,
+        "absorbed_kinetic_energy": 0.0,
+        "q_external": 0.0,
+        "external_energy": 0.0,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "56b_4x4_base",
+      "after": "56b_4x4_kick",
+      "ms_before": 1557.141836656174,
+      "ms_after": 1338.871338564569,
+      "gain": 14.017380623483977,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 6.325055426320156e-12,
+        "q_surface": 2.236722546638705e-15,
+        "q_electrode": 0.0,
+        "charge_defect": 1.3934808862359205e-10,
+        "kinetic_energy": 4.653716286564543e-14,
+        "field_energy": 2.3348689994027635e-15,
+        "absorbed_kinetic_energy": 6.447949439804859e-16,
+        "q_external": 0.0,
+        "external_energy": 8.482836750283217e-16,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": false
+    },
+    {
+      "before": "c1_8_base",
+      "after": "c1_8_scatter",
+      "ms_before": 104.63399273709427,
+      "ms_after": 99.54294336227636,
+      "gain": 4.865578806315652,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 9.509046232690119e-16,
+        "q_electrode": 0.0,
+        "charge_defect": 5.684341886080802e-14,
+        "kinetic_energy": 2.4064051826396387e-16,
+        "field_energy": 3.0403449583500863e-15,
+        "absorbed_kinetic_energy": 0.0,
+        "q_external": 0.0,
+        "external_energy": 1.9452400316056328e-16,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "c1_8_passpair_scatter",
+      "after": "c1_8_passpair_passes",
+      "ms_before": 100.82860029446174,
+      "ms_after": 95.05418284485738,
+      "gain": 5.726963810605956,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 2.3105904665668706e-13,
+        "q_surface": 1.4253514575008477e-15,
+        "q_electrode": 0.0,
+        "charge_defect": 3.836930773104541e-13,
+        "kinetic_energy": 1.1429204464176565e-14,
+        "field_energy": 3.718834761826591e-15,
+        "absorbed_kinetic_energy": 0.0,
+        "q_external": 0.0,
+        "external_energy": 1.9452400316056328e-16,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "c1_8_passpair_passes",
+      "after": "c1_8_passpair_kick",
+      "ms_before": 95.05418284485738,
+      "ms_after": 96.38566375983443,
+      "gain": -1.4007599404123328,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 9.526273062123084e-16,
+        "q_electrode": 0.0,
+        "charge_defect": 5.684341886080802e-14,
+        "kinetic_energy": 2.4065218945911533e-16,
+        "field_energy": 2.844107896711575e-15,
+        "absorbed_kinetic_energy": 0.0,
+        "q_external": 0.0,
+        "external_energy": 1.9452400316056328e-16,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    }
+  ],
+  "rejected_source_ledger_prototype_pairs": [
+    {
+      "before": "c1_16_kick",
+      "after": "c1_16_openmp",
+      "ms_before": 37.47563543196638,
+      "ms_after": 35.48734573721515,
+      "gain": 5.305552986181605,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 1.425521217539587e-15,
+        "q_electrode": 0.0,
+        "charge_defect": 1.2789769243681803e-13,
+        "kinetic_energy": 2.406677769429819e-16,
+        "field_energy": 2.8291163361828113e-15,
+        "absorbed_kinetic_energy": 1.9698099739875154e-16,
+        "q_external": 1.1557095817621217e-15,
+        "external_energy": 1.951190708430794e-16,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    },
+    {
+      "before": "56b_16_kick",
+      "after": "56b_16_openmp",
+      "ms_before": 456.9443987117182,
+      "ms_after": 447.0725481894182,
+      "gain": 2.1604051937461177,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 1.0266880458454075e-15,
+        "q_electrode": 0.0,
+        "charge_defect": 8.1719875311137e-10,
+        "kinetic_energy": 5.123896661304944e-16,
+        "field_energy": 1.6301744306874783e-15,
+        "absorbed_kinetic_energy": 4.672547834852796e-16,
+        "q_external": 2.7757318030239105e-11,
+        "external_energy": 2.557267232644706e-14,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": false
+    },
+    {
+      "before": "56b_1x16_kick",
+      "after": "56b_1x16_openmp",
+      "ms_before": 1582.4283512160923,
+      "ms_after": 1437.7620736813515,
+      "gain": 9.142042824470709,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 0.0,
+        "q_electrode": 0.0,
+        "charge_defect": 7.554724845704186e-09,
+        "kinetic_energy": 0.0,
+        "field_energy": 0.0,
+        "absorbed_kinetic_energy": 0.0,
+        "q_external": 2.565958198156986e-10,
+        "external_energy": 7.149836278586008e-14,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": false
+    },
+    {
+      "before": "56b_4x4_kick",
+      "after": "56b_4x4_openmp",
+      "ms_before": 1338.871338564569,
+      "ms_after": 1333.726995221492,
+      "gain": 0.3842298505390529,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 1.954434899511208e-15,
+        "q_electrode": 0.0,
+        "charge_defect": 2.0180692672511213e-09,
+        "kinetic_energy": 3.601618065525029e-16,
+        "field_energy": 1.7120739562895972e-15,
+        "absorbed_kinetic_energy": 3.6529259572405376e-16,
+        "q_external": 6.854433727828661e-11,
+        "external_energy": 3.148945529334858e-14,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": false
+    },
+    {
+      "before": "c1_8_omppair_kick",
+      "after": "c1_8_omppair_openmp",
+      "ms_before": 95.6503063004779,
+      "ms_after": 93.4717388017409,
+      "gain": 2.2776377651036572,
+      "max_relative": {
+        "step": 0.0,
+        "time": 0.0,
+        "particles": 0.0,
+        "q_plasma": 0.0,
+        "q_surface": 9.521436246260902e-16,
+        "q_electrode": 0.0,
+        "charge_defect": 9.947598300641403e-14,
+        "kinetic_energy": 2.406232473975962e-16,
+        "field_energy": 2.8355368196266934e-15,
+        "absorbed_kinetic_energy": 0.0,
+        "q_external": 6.947283029764058e-16,
+        "external_energy": 3.885194329470769e-16,
+        "emitted_energy": 0.0,
+        "reflection_heat": 0.0,
+        "q_background": 0.0,
+        "surface_hops": 0.0,
+        "surface_slides": 0.0,
+        "sliding_heat": 0.0,
+        "weight_splits": 0.0,
+        "weight_children": 0.0,
+        "weight_merges": 0.0,
+        "weight_removed": 0.0,
+        "weight_potential_change": 0.0,
+        "weight_kinetic_change": 0.0
+      },
+      "p0_roundoff": true
+    }
+  ],
+  "sorting": {
+    "c1_8": {
+      "ms_per_step": {
+        "0": 62.52008293111304,
+        "10": 62.34109483714869,
+        "50": 61.71043803313034
+      },
+      "gain_percent": {
+        "0": 0.0,
+        "10": 0.2862889580002026,
+        "50": 1.2950157133905238
+      }
+    },
+    "c1_16": {
+      "ms_per_step": {
+        "0": 39.64813979138708,
+        "10": 40.68171175947385,
+        "50": 39.781272712520405
+      },
+      "gain_percent": {
+        "0": 0.0,
+        "10": -2.6068611882550163,
+        "50": -0.33578604654296296
+      }
+    },
+    "56b_16": {
+      "ms_per_step": {
+        "0": 496.8391048504197,
+        "10": 424.87999115750864,
+        "50": 478.7415524397917
+      },
+      "gain_percent": {
+        "0": 0.0,
+        "10": 14.483383652857873,
+        "50": 3.642537842522797
+      }
+    },
+    "56b_1x16": {
+      "ms_per_step": {
+        "0": 1599.2027055703809,
+        "10": 1137.3354570791867,
+        "50": 1408.6339790814218
+      },
+      "gain_percent": {
+        "0": 0.0,
+        "10": 28.881094740673408,
+        "50": 11.916483496755326
+      }
+    }
+  },
+  "amdahl": {
+    "t1_seconds": 5.256186477054578,
+    "t16_seconds": 1.5992027055703808,
+    "speedup_16": 3.286754367502071,
+    "effective_serial_fraction": 0.25786828404744216,
+    "effective_asymptotic_speedup": 3.8779487896077276,
+    "ksp_serial_fraction": 0.08715766660819646,
+    "ideal_speedup_16_if_only_ksp_serial": 6.93431685324245,
+    "caveat": "Effective serial fraction includes bandwidth, scheduling and synchronization; it is not a measured serial-code fraction.",
+    "triad_bandwidth_scaling_16": 4.5522978227215685,
+    "hypothetical_speedup_if_non_ksp_scales_like_triad": 3.4760713951679425,
+    "bandwidth_model_caveat": "A calibrated scenario, not measured solver DRAM utilization: particle walks, sparse matrices and communication need not scale like a triad."
+  },
+  "stream": {
+    "1": {
+      "median_GB_s": 15.4013798727,
+      "best_GB_s": 15.4387956876,
+      "samples": 20,
+      "logical_bytes_per_element": 24,
+      "total_array_bytes": 805306368,
+      "host": "xb0290"
+    },
+    "16": {
+      "median_GB_s": 70.1116680614,
+      "best_GB_s": 70.3687441777,
+      "samples": 20,
+      "logical_bytes_per_element": 24,
+      "total_array_bytes": 805306368,
+      "host": "xb0290"
+    },
+    "pass_removal_model": {
+      "bytes_per_particle": 608,
+      "milliseconds": 85.10731376172811,
+      "caveat": "Static whole-record model: one read/write kick plus two read diagnostics. Not measured DRAM traffic or a prediction of total speedup."
+    }
+  },
+  "runs": {
+    "c1_8_sort0": {
+      "step_seconds": 0.06252008293111304,
+      "ns_particle_step": 70.8560912624566,
+      "particles_mean": 882351.567164179,
+      "iterations": 18.950248756218905,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 6.13908380714815e-08,
+          "ns_particle_step": 6.957628047078069e-05,
+          "share": 9.819378860889265e-07
+        },
+        "sources": {
+          "seconds_per_step": 0.00037696436325560754,
+          "ns_particle_step": 0.4272262619191259,
+          "share": 0.00602949237400982
+        },
+        "trace": {
+          "seconds_per_step": 0.02376605723220021,
+          "ns_particle_step": 26.934863826860337,
+          "share": 0.3801347681893919
+        },
+        "migration_exchange": {
+          "seconds_per_step": 0.007828477049589305,
+          "ns_particle_step": 8.872273648180071,
+          "share": 0.12521539771812226
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 7.568856710521736e-05,
+          "ns_particle_step": 0.08578037275224029,
+          "share": 0.0012106280663225263
+        },
+        "weight": {
+          "seconds_per_step": 8.891813864755394e-07,
+          "ns_particle_step": 0.0010077388659002352,
+          "share": 1.422233216573421e-05
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.0029752405420575864,
+          "ns_particle_step": 3.371939151265616,
+          "share": 0.04758855718946851
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.007630632532324957,
+          "ns_particle_step": 8.648049870573994,
+          "share": 0.12205090227939513
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.00020979776681952214,
+          "ns_particle_step": 0.23777079324739475,
+          "share": 0.003355685996940938
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.0010851426235404774,
+          "ns_particle_step": 1.2298282593624321,
+          "share": 0.0173567048005379
+        },
+        "ksp": {
+          "seconds_per_step": 0.009331028954825592,
+          "ns_particle_step": 10.575165741930288,
+          "share": 0.14924850571786458
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.001078713856711613,
+          "ns_particle_step": 1.222542323903374,
+          "share": 0.01725387757243029
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.0028757149589929117,
+          "ns_particle_step": 3.259143494798718,
+          "share": 0.04599665938001845
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.002131124437133323,
+          "ns_particle_step": 2.4152742691584574,
+          "share": 0.034087037911985425
+        },
+        "rebalance": {
+          "seconds_per_step": 6.658070030348811e-05,
+          "ns_particle_step": 0.07545812410742171,
+          "share": 0.0010649490080947143
+        },
+        "sort": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.0028469176471826447,
+          "ns_particle_step": 3.226506542669432,
+          "share": 0.04553605039710976
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.0001617880857813714,
+          "ns_particle_step": 0.18335982349758095,
+          "share": 0.002587777849873225
+        },
+        "other": {
+          "seconds_per_step": 7.926304106466213e-05,
+          "ns_particle_step": 0.08983144308374895,
+          "share": 0.0012678012783827735
+        }
+      },
+      "step_p50": 0.062427066732198,
+      "step_p95": 0.06334158312529325,
+      "rss": {
+        "max_rank_peak_rss_bytes": 279461888.0,
+        "sum_rank_peak_rss_bytes": 2141106176.0
+      }
+    },
+    "c1_8_sort10": {
+      "step_seconds": 0.06234109483714869,
+      "ns_particle_step": 70.65323809710164,
+      "particles_mean": 882351.567164179,
+      "iterations": 18.950248756218905,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 6.00818896768105e-08,
+          "ns_particle_step": 6.809280568056253e-05,
+          "share": 9.63760579337918e-07
+        },
+        "sources": {
+          "seconds_per_step": 0.0005018390108140843,
+          "ns_particle_step": 0.5687508570403406,
+          "share": 0.008049890880566336
+        },
+        "trace": {
+          "seconds_per_step": 0.022576996041878836,
+          "ns_particle_step": 25.587261196344173,
+          "share": 0.3621527036195928
+        },
+        "migration_exchange": {
+          "seconds_per_step": 0.008207593045999013,
+          "ns_particle_step": 9.301938427580023,
+          "share": 0.13165622239133595
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 0.0001016619814494949,
+          "ns_particle_step": 0.11521690787653824,
+          "share": 0.0016307378257482115
+        },
+        "weight": {
+          "seconds_per_step": 9.579509867364495e-07,
+          "ns_particle_step": 0.0010856777431972901,
+          "share": 1.5366284298324708e-05
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.002993442565295382,
+          "ns_particle_step": 3.3925681101414327,
+          "share": 0.048017163848582387
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.006307705602057241,
+          "ns_particle_step": 7.148732740622419,
+          "share": 0.10118053939435336
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.0002038377795868845,
+          "ns_particle_step": 0.2310161413102859,
+          "share": 0.0032697176737008283
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.0011702221702432159,
+          "ns_particle_step": 1.32625174191571,
+          "share": 0.018771280377737082
+        },
+        "ksp": {
+          "seconds_per_step": 0.009383848543969257,
+          "ns_particle_step": 10.63502794065662,
+          "share": 0.15052428207240076
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.0010917581205455522,
+          "ns_particle_step": 1.2373258223463868,
+          "share": 0.01751265555084509
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.002902047808249643,
+          "ns_particle_step": 3.2889873894747907,
+          "share": 0.04655112034574552
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.0021695728270123846,
+          "ns_particle_step": 2.4588491093448828,
+          "share": 0.03480164781641835
+        },
+        "rebalance": {
+          "seconds_per_step": 6.841028350132022e-05,
+          "ns_particle_step": 0.07753165165185393,
+          "share": 0.0010973545408534426
+        },
+        "sort": {
+          "seconds_per_step": 0.0011361343044769111,
+          "ns_particle_step": 1.287618828866939,
+          "share": 0.018224484305974932
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.003045796697023348,
+          "ns_particle_step": 3.451902790483601,
+          "share": 0.048856965136396285
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.000113930458212225,
+          "ns_particle_step": 0.12912118100600856,
+          "share": 0.001827533804304228
+        },
+        "other": {
+          "seconds_per_step": 0.0003652795639574824,
+          "ns_particle_step": 0.41398348989075706,
+          "share": 0.005859370370566776
+        }
+      },
+      "step_p50": 0.06130798812955618,
+      "step_p95": 0.07132563600316644,
+      "rss": {
+        "max_rank_peak_rss_bytes": 316276736.0,
+        "sum_rank_peak_rss_bytes": 2221961216.0
+      }
+    },
+    "c1_8_sort50": {
+      "step_seconds": 0.06171043803313034,
+      "ns_particle_step": 69.93849374671346,
+      "particles_mean": 882351.567164179,
+      "iterations": 18.950248756218905,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 6.117074940335098e-08,
+          "ns_particle_step": 6.932684665649621e-05,
+          "share": 9.912545000978665e-07
+        },
+        "sources": {
+          "seconds_per_step": 0.00037485780426074023,
+          "ns_particle_step": 0.42483882848346444,
+          "share": 0.006074463513927599
+        },
+        "trace": {
+          "seconds_per_step": 0.02337530724222387,
+          "ns_particle_step": 26.49201385525883,
+          "share": 0.3787901688475202
+        },
+        "migration_exchange": {
+          "seconds_per_step": 0.007610402820604061,
+          "ns_particle_step": 8.62512286483908,
+          "share": 0.12332440123854384
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 0.00010105306097301678,
+          "ns_particle_step": 0.11452679802974784,
+          "share": 0.0016375359532979602
+        },
+        "weight": {
+          "seconds_per_step": 9.714852814650654e-07,
+          "ns_particle_step": 0.0011010166099662362,
+          "share": 1.5742641154864375e-05
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.003057137796590429,
+          "ns_particle_step": 3.4647560361651064,
+          "share": 0.04954004369486327
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.007129781754381621,
+          "ns_particle_step": 8.080419010744079,
+          "share": 0.11553607431134863
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.00019940939402921282,
+          "ns_particle_step": 0.22599730453802086,
+          "share": 0.003231372201930513
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.0010478776481132306,
+          "ns_particle_step": 1.1875946221697953,
+          "share": 0.01698055760924366
+        },
+        "ksp": {
+          "seconds_per_step": 0.009319688448339553,
+          "ns_particle_step": 10.562313168407272,
+          "share": 0.15102288600408434
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.0010275286390673166,
+          "ns_particle_step": 1.1645324128050616,
+          "share": 0.01665080773718815
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.0028322259246821133,
+          "ns_particle_step": 3.209855924476117,
+          "share": 0.04589541113225582
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.0021652924777263434,
+          "ns_particle_step": 2.4539980470073437,
+          "share": 0.03508794535802627
+        },
+        "rebalance": {
+          "seconds_per_step": 6.722867841002953e-05,
+          "ns_particle_step": 0.07619249926658075,
+          "share": 0.001089421507167663
+        },
+        "sort": {
+          "seconds_per_step": 0.00023626797920584086,
+          "ns_particle_step": 0.2677703661310102,
+          "share": 0.003828655033675117
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.002900360814708086,
+          "ns_particle_step": 3.2870754635345856,
+          "share": 0.04699951753949593
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.00011810722450415294,
+          "ns_particle_step": 0.133854849288069,
+          "share": 0.0019138937960664773
+        },
+        "other": {
+          "seconds_per_step": 0.00014687766927984816,
+          "ns_particle_step": 0.16646135211267804,
+          "share": 0.0023801106257096134
+        }
+      },
+      "step_p50": 0.06130249798297882,
+      "step_p95": 0.06457356456667185,
+      "rss": {
+        "max_rank_peak_rss_bytes": 280494080.0,
+        "sum_rank_peak_rss_bytes": 2149449728.0
+      }
+    },
+    "c1_16_sort0": {
+      "step_seconds": 0.03964813979138708,
+      "ns_particle_step": 44.93455670141329,
+      "particles_mean": 882351.567164179,
+      "iterations": 19.18407960199005,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 5.004121296441377e-08,
+          "ns_particle_step": 5.671337251099524e-05,
+          "share": 1.2621326808196034e-06
+        },
+        "sources": {
+          "seconds_per_step": 0.00020075720776595285,
+          "ns_particle_step": 0.22752482671422258,
+          "share": 0.00506347104359141
+        },
+        "trace": {
+          "seconds_per_step": 0.01120088463278478,
+          "ns_particle_step": 12.694335428750476,
+          "share": 0.28250719180570466
+        },
+        "migration_exchange": {
+          "seconds_per_step": 0.00640052820402962,
+          "ns_particle_step": 7.253931685476995,
+          "share": 0.16143325355758636
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 0.00020173995463705773,
+          "ns_particle_step": 0.22863860645862288,
+          "share": 0.005088257751776856
+        },
+        "weight": {
+          "seconds_per_step": 1.3199806287514037e-06,
+          "ns_particle_step": 0.0014959779883615587,
+          "share": 3.329237224486754e-05
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.0028455377051338033,
+          "ns_particle_step": 3.2249426084075834,
+          "share": 0.07176976574704144
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.004389119827980871,
+          "ns_particle_step": 4.97433561366093,
+          "share": 0.11070178452443653
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.00012461490586251762,
+          "ns_particle_step": 0.14123022121045342,
+          "share": 0.0031430202405003673
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.0005136325061135921,
+          "ns_particle_step": 0.5821168178655367,
+          "share": 0.012954769348981423
+        },
+        "ksp": {
+          "seconds_per_step": 0.005384863324148293,
+          "ns_particle_step": 6.102844865898744,
+          "share": 0.13581629182305466
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.0007689705359476123,
+          "ns_particle_step": 0.8714999072102826,
+          "share": 0.01939487047800055
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.0032859364992461693,
+          "ns_particle_step": 3.7240612225316942,
+          "share": 0.08287744435263482
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.0015476623744662128,
+          "ns_particle_step": 1.7540172902437956,
+          "share": 0.039034930329881895
+        },
+        "rebalance": {
+          "seconds_per_step": 7.032747820612804e-05,
+          "ns_particle_step": 0.07970447223370505,
+          "share": 0.0017737901090987764
+        },
+        "sort": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.0018790570175766352,
+          "ns_particle_step": 2.1295978713187425,
+          "share": 0.04739332103507237
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.000721149489431832,
+          "ns_particle_step": 0.8173027232442633,
+          "share": 0.018188734533984115
+        },
+        "other": {
+          "seconds_per_step": 0.00011198810621428845,
+          "ns_particle_step": 0.1269198488263752,
+          "share": 0.002824548813728105
+        }
+      },
+      "step_p50": 0.03899291716516018,
+      "step_p95": 0.043811429757624865,
+      "rss": {
+        "max_rank_peak_rss_bytes": 247754752.0,
+        "sum_rank_peak_rss_bytes": 3791343616.0
+      }
+    },
+    "c1_16_sort10": {
+      "step_seconds": 0.04068171175947385,
+      "ns_particle_step": 46.10593822017689,
+      "particles_mean": 882351.567164179,
+      "iterations": 19.18407960199005,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 5.010839792626414e-08,
+          "ns_particle_step": 5.6789515464829445e-05,
+          "share": 1.2317180314959345e-06
+        },
+        "sources": {
+          "seconds_per_step": 0.00020927827416071252,
+          "ns_particle_step": 0.2371820349233959,
+          "share": 0.0051442838835801035
+        },
+        "trace": {
+          "seconds_per_step": 0.010922013673078806,
+          "ns_particle_step": 12.378281686576983,
+          "share": 0.26847478143628795
+        },
+        "migration_exchange": {
+          "seconds_per_step": 0.006940421889262709,
+          "ns_particle_step": 7.865811171866196,
+          "share": 0.17060299552529135
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 0.00017094635057137973,
+          "ns_particle_step": 0.1937391898602516,
+          "share": 0.0042020441908167784
+        },
+        "weight": {
+          "seconds_per_step": 1.343824340039818e-06,
+          "ns_particle_step": 0.0015230008601154088,
+          "share": 3.303264002225451e-05
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.0027208695980483915,
+          "ns_particle_step": 3.0836520924801696,
+          "share": 0.06688188575090533
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.0037643770265638533,
+          "ns_particle_step": 4.2662937992963865,
+          "share": 0.09253241478186362
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.00014231236076992542,
+          "ns_particle_step": 0.1612873360004989,
+          "share": 0.0034981900862808236
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.0005643095923078001,
+          "ns_particle_step": 0.6395508466759053,
+          "share": 0.013871333528053552
+        },
+        "ksp": {
+          "seconds_per_step": 0.0053545248889322605,
+          "ns_particle_step": 6.068461307310123,
+          "share": 0.13161995052200115
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.0007599196836945429,
+          "ns_particle_step": 0.8612422750514591,
+          "share": 0.018679638855598913
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.003269003080991815,
+          "ns_particle_step": 3.7048700159151275,
+          "share": 0.08035559320412662
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.0016442584036038587,
+          "ns_particle_step": 1.863492785721135,
+          "share": 0.04041763073602595
+        },
+        "rebalance": {
+          "seconds_per_step": 6.784017739900902e-05,
+          "ns_particle_step": 0.07688553142742692,
+          "share": 0.0016675841419875991
+        },
+        "sort": {
+          "seconds_per_step": 0.0010976064185709206,
+          "ns_particle_step": 1.2439538931867942,
+          "share": 0.026980340086484016
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.002063789903024091,
+          "ns_particle_step": 2.3389618001040633,
+          "share": 0.050730163844285164
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.000651314127170921,
+          "ns_particle_step": 0.7381559823936793,
+          "share": 0.016009998080261326
+        },
+        "other": {
+          "seconds_per_step": 0.00033753237858488787,
+          "ns_particle_step": 0.3825366810117104,
+          "share": 0.008296906988096051
+        }
+      },
+      "step_p50": 0.03905012831091881,
+      "step_p95": 0.050240995828062296,
+      "rss": {
+        "max_rank_peak_rss_bytes": 265551872.0,
+        "sum_rank_peak_rss_bytes": 3969806336.0
+      }
+    },
+    "c1_16_sort50": {
+      "step_seconds": 0.0397812727125204,
+      "ns_particle_step": 45.08544067289257,
+      "particles_mean": 882351.567164179,
+      "iterations": 19.18407960199005,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 4.16013917223138e-08,
+          "ns_particle_step": 4.714824213796025e-05,
+          "share": 1.0457531618695685e-06
+        },
+        "sources": {
+          "seconds_per_step": 0.00023346905369515443,
+          "ns_particle_step": 0.26459825067427717,
+          "share": 0.005868818109021295
+        },
+        "trace": {
+          "seconds_per_step": 0.010972197908926663,
+          "ns_particle_step": 12.435157151682976,
+          "share": 0.2758131442454673
+        },
+        "migration_exchange": {
+          "seconds_per_step": 0.006563545858014876,
+          "ns_particle_step": 7.438685019552029,
+          "share": 0.16499084645798986
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 0.00021170896121221989,
+          "ns_particle_step": 0.23993681347578275,
+          "share": 0.005321824737537582
+        },
+        "weight": {
+          "seconds_per_step": 1.3132065312186284e-06,
+          "ns_particle_step": 0.0014883006781197924,
+          "share": 3.301067164714721e-05
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.0027944137207904264,
+          "ns_particle_step": 3.167002095047643,
+          "share": 0.07024445248356616
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.004097094807996234,
+          "ns_particle_step": 4.643373937078525,
+          "share": 0.10299054124295905
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.00013108229709427749,
+          "ns_particle_step": 0.14855993099110917,
+          "share": 0.0032950755005136325
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.0005941996652058404,
+          "ns_particle_step": 0.673426261323685,
+          "share": 0.014936668052322704
+        },
+        "ksp": {
+          "seconds_per_step": 0.00541273941429545,
+          "ns_particle_step": 6.134437766850008,
+          "share": 0.13606249989563288
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.0008367353990043871,
+          "ns_particle_step": 0.9483000823864615,
+          "share": 0.021033399435233264
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.0032879753705503337,
+          "ns_particle_step": 3.7263719432541773,
+          "share": 0.08265133683155153
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.0016604717820882797,
+          "ns_particle_step": 1.8818679472965074,
+          "share": 0.04174003667724984
+        },
+        "rebalance": {
+          "seconds_per_step": 6.978079417155157e-05,
+          "ns_particle_step": 0.0790848970183561,
+          "share": 0.0017541116564023197
+        },
+        "sort": {
+          "seconds_per_step": 0.00022559264090968602,
+          "ns_particle_step": 0.25567164986085766,
+          "share": 0.005670825127690925
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.0019619804413164433,
+          "ns_particle_step": 2.2235777479413823,
+          "share": 0.04931919738955328
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.0006167612256324707,
+          "ns_particle_step": 0.6989960288234205,
+          "share": 0.015503808289128888
+        },
+        "other": {
+          "seconds_per_step": 0.00011016856369316874,
+          "ns_particle_step": 0.12485770071511254,
+          "share": 0.002769357443370465
+        }
+      },
+      "step_p50": 0.03900689771398902,
+      "step_p95": 0.043719824869185686,
+      "rss": {
+        "max_rank_peak_rss_bytes": 252420096.0,
+        "sum_rank_peak_rss_bytes": 3863228416.0
+      }
+    },
+    "56b_16_sort0": {
+      "step_seconds": 0.4968391048504197,
+      "ns_particle_step": 50.609489229246854,
+      "particles_mean": 9814170.611940298,
+      "iterations": 19.55223880597015,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 3.420872919595064e-08,
+          "ns_particle_step": 3.4846015438134924e-06,
+          "share": 6.885273091829124e-08
+        },
+        "sources": {
+          "seconds_per_step": 0.006073863576838181,
+          "ns_particle_step": 0.6187015681151995,
+          "share": 0.012225011110320719
+        },
+        "trace": {
+          "seconds_per_step": 0.08116679202153612,
+          "ns_particle_step": 8.267887624954893,
+          "share": 0.16336635186147938
+        },
+        "migration_exchange": {
+          "seconds_per_step": 0.19056711465917267,
+          "ns_particle_step": 19.411725531740625,
+          "share": 0.38355900894021927
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 0.00030269477497878953,
+          "ns_particle_step": 0.030833378058376493,
+          "share": 0.0006092410440798938
+        },
+        "weight": {
+          "seconds_per_step": 1.4822740126308517e-06,
+          "ns_particle_step": 0.00015098878076358048,
+          "share": 2.9834085082274487e-06
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.023968376434727837,
+          "ns_particle_step": 2.4414891605222806,
+          "share": 0.04824172695090868
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.03506251343234039,
+          "ns_particle_step": 3.571570511621847,
+          "share": 0.07057116295806959
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.0010278459188912935,
+          "ns_particle_step": 0.10469940158417124,
+          "share": 0.0020687701689679613
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.032742386991945815,
+          "ns_particle_step": 3.3352356238295684,
+          "share": 0.06590138874395436
+        },
+        "ksp": {
+          "seconds_per_step": 0.040986420549637644,
+          "ns_particle_step": 4.174997074710465,
+          "share": 0.08249435310044118
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.00730268566855299,
+          "ns_particle_step": 0.7438729924418421,
+          "share": 0.014698290849613304
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.04316612707905063,
+          "ns_particle_step": 4.397028378298087,
+          "share": 0.08688150078695274
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.0118412281321686,
+          "ns_particle_step": 1.206182246456753,
+          "share": 0.0238331242781978
+        },
+        "rebalance": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "sort": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.010452755891361194,
+          "ns_particle_step": 1.0647483894389844,
+          "share": 0.02103851284916098
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.011461560584289666,
+          "ns_particle_step": 1.1675081958687699,
+          "share": 0.023068958285278947
+        },
+        "other": {
+          "seconds_per_step": 0.0007152226521860604,
+          "ns_particle_step": 0.07285467822268422,
+          "share": 0.0014395458111160313
+        }
+      },
+      "step_p50": 0.49567625764757395,
+      "step_p95": 0.5025698491372168,
+      "rss": {
+        "max_rank_peak_rss_bytes": 923516928.0,
+        "sum_rank_peak_rss_bytes": 11611586560.0
+      }
+    },
+    "56b_16_sort10": {
+      "step_seconds": 0.42487999115750863,
+      "ns_particle_step": 43.27952273942325,
+      "particles_mean": 9814170.611940298,
+      "iterations": 19.55223880597015,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 3.5038115966379346e-08,
+          "ns_particle_step": 3.5690853141429814e-06,
+          "share": 8.246591201182325e-08
+        },
+        "sources": {
+          "seconds_per_step": 0.0076336790807545185,
+          "ns_particle_step": 0.7775889527320616,
+          "share": 0.01796667115332483
+        },
+        "trace": {
+          "seconds_per_step": 0.055360568397729404,
+          "ns_particle_step": 5.639189956461623,
+          "share": 0.13029695337478603
+        },
+        "migration_exchange": {
+          "seconds_per_step": 0.1403707943773314,
+          "ns_particle_step": 14.298581043211493,
+          "share": 0.33037751200031
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 0.00030074157608459836,
+          "ns_particle_step": 0.0306344194872151,
+          "share": 0.0007078271096393182
+        },
+        "weight": {
+          "seconds_per_step": 1.4893701346359442e-06,
+          "ns_particle_step": 0.0001517116125750867,
+          "share": 3.505390146941081e-06
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.02237810063829173,
+          "ns_particle_step": 2.279499001121491,
+          "share": 0.052669226849978615
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.029360049974117706,
+          "ns_particle_step": 2.9907008494885066,
+          "share": 0.06910198311323526
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.0012933623708265634,
+          "ns_particle_step": 0.13174568655493954,
+          "share": 0.0030440651424959594
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.02545866969537305,
+          "ns_particle_step": 2.5932948054216496,
+          "share": 0.05991967196670173
+        },
+        "ksp": {
+          "seconds_per_step": 0.04112210114537483,
+          "ns_particle_step": 4.188817898356475,
+          "share": 0.0967852146516599
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.007251840258545395,
+          "ns_particle_step": 0.7386937297690486,
+          "share": 0.01706797309703634
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.04251970011805791,
+          "ns_particle_step": 4.331181431066135,
+          "share": 0.10007461166203824
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.011848951205703898,
+          "ns_particle_step": 1.2069689413909594,
+          "share": 0.02788775996116827
+        },
+        "rebalance": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "sort": {
+          "seconds_per_step": 0.0059026831631266066,
+          "ns_particle_step": 0.6012646288336142,
+          "share": 0.013892589168639866
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.013473930451277625,
+          "ns_particle_step": 1.3724940959606113,
+          "share": 0.03171232049447737
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.010473778821175816,
+          "ns_particle_step": 1.066889846763163,
+          "share": 0.024651146298139158
+        },
+        "other": {
+          "seconds_per_step": 0.010129515475486938,
+          "ns_particle_step": 1.0318221721063718,
+          "share": 0.02384088610031013
+        }
+      },
+      "step_p50": 0.4118361650034785,
+      "step_p95": 0.5791774583049119,
+      "rss": {
+        "max_rank_peak_rss_bytes": 928202752.0,
+        "sum_rank_peak_rss_bytes": 11641851904.0
+      }
+    },
+    "56b_16_sort50": {
+      "step_seconds": 0.47874155243979166,
+      "ns_particle_step": 48.766019432164036,
+      "particles_mean": 9814170.611940298,
+      "iterations": 19.55223880597015,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 3.8418214564299705e-08,
+          "ns_particle_step": 3.91339207646344e-06,
+          "share": 8.024833935661208e-08
+        },
+        "sources": {
+          "seconds_per_step": 0.00650868965868852,
+          "ns_particle_step": 0.662994228840095,
+          "share": 0.013595414113353108
+        },
+        "trace": {
+          "seconds_per_step": 0.08010902901212523,
+          "ns_particle_step": 8.160140780736597,
+          "share": 0.1673325171042053
+        },
+        "migration_exchange": {
+          "seconds_per_step": 0.17538967929243005,
+          "ns_particle_step": 17.865707426036153,
+          "share": 0.3663556639247179
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 0.00029963008892625124,
+          "ns_particle_step": 0.03052120014352888,
+          "share": 0.0006258702370814864
+        },
+        "weight": {
+          "seconds_per_step": 1.2962342198215314e-06,
+          "ns_particle_step": 0.00013203822152120918,
+          "share": 2.7075866158172068e-06
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.023571469255755494,
+          "ns_particle_step": 2.4010590305202166,
+          "share": 0.04923631369708593
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.032381096138938595,
+          "ns_particle_step": 3.2984334773089174,
+          "share": 0.06763794781112292
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.0011142493800181358,
+          "ns_particle_step": 0.11350071169156521,
+          "share": 0.0023274549166238667
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.02849927280255737,
+          "ns_particle_step": 2.9030195607824174,
+          "share": 0.05952955756047841
+        },
+        "ksp": {
+          "seconds_per_step": 0.04124079124344077,
+          "ns_particle_step": 4.2009080200498845,
+          "share": 0.08614416491166677
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.007164989637479705,
+          "ns_particle_step": 0.7298468706380613,
+          "share": 0.014966299877178096
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.042940330042953216,
+          "ns_particle_step": 4.374028029583972,
+          "share": 0.08969417804683573
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.01187991500317828,
+          "ns_particle_step": 1.2101230046671343,
+          "share": 0.02481488173030968
+        },
+        "rebalance": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "sort": {
+          "seconds_per_step": 0.001156875025017641,
+          "ns_particle_step": 0.11784268497915824,
+          "share": 0.0024164917774985367
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.012255423324673775,
+          "ns_particle_step": 1.2483733842501592,
+          "share": 0.025599247155833758
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.011486332316822674,
+          "ns_particle_step": 1.1700315172389677,
+          "share": 0.023992762396088937
+        },
+        "other": {
+          "seconds_per_step": 0.002742445564351568,
+          "ns_particle_step": 0.27935355308361304,
+          "share": 0.005728446904964383
+        }
+      },
+      "step_p50": 0.4881171998567879,
+      "step_p95": 0.5099062551744282,
+      "rss": {
+        "max_rank_peak_rss_bytes": 922021888.0,
+        "sum_rank_peak_rss_bytes": 11620478976.0
+      }
+    },
+    "56b_1x16_sort0": {
+      "step_seconds": 1.5992027055703808,
+      "ns_particle_step": 162.8994805618474,
+      "particles_mean": 9814170.611940298,
+      "iterations": 19.616915422885572,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 1.1583614112132818e-07,
+          "ns_particle_step": 1.1799409263895072e-05,
+          "share": 7.243368255809284e-08
+        },
+        "sources": {
+          "seconds_per_step": 0.008636345408059916,
+          "ns_particle_step": 0.8797234872260168,
+          "share": 0.005400406951525027
+        },
+        "trace": {
+          "seconds_per_step": 0.5949242758282011,
+          "ns_particle_step": 60.600732582853965,
+          "share": 0.37201304985037026
+        },
+        "migration_exchange": {
+          "seconds_per_step": 1.1354397556081932e-06,
+          "ns_particle_step": 0.00011565922553381116,
+          "share": 7.10003648476333e-07
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 4.096637799668668e-06,
+          "ns_particle_step": 0.0004172955481450603,
+          "share": 2.561675130613e-06
+        },
+        "weight": {
+          "seconds_per_step": 3.0440394187448037e-06,
+          "ns_particle_step": 0.00031007478814041635,
+          "share": 1.9034731545549126e-06
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.13112898435286102,
+          "ns_particle_step": 13.357183153379545,
+          "share": 0.08199647480341887
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.16238737304634715,
+          "ns_particle_step": 16.54125435563097,
+          "share": 0.10154270780102835
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.0017229261094546732,
+          "ns_particle_step": 0.17550230955650353,
+          "share": 0.0010773656794434729
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.0012762405798395179,
+          "ns_particle_step": 0.13000161067990315,
+          "share": 0.0007980480369337085
+        },
+        "ksp": {
+          "seconds_per_step": 0.4614728294586327,
+          "ns_particle_step": 47.00697663302501,
+          "share": 0.28856431261104026
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.007571325794937302,
+          "ns_particle_step": 0.7712374640586317,
+          "share": 0.004734437834906532
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.06926714363901769,
+          "ns_particle_step": 7.055754520359186,
+          "share": 0.04331354830613076
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.05553990340471935,
+          "ns_particle_step": 5.657457546544769,
+          "share": 0.03472974577347915
+        },
+        "rebalance": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "sort": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.10040363829249321,
+          "ns_particle_step": 10.227409237988525,
+          "share": 0.0627835595467447
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.004318214151359612,
+          "ns_particle_step": 0.43986596555963714,
+          "share": 0.00270022939325847
+        },
+        "other": {
+          "seconds_per_step": 0.0005451135513423687,
+          "ns_particle_step": 0.055526866013664196,
+          "share": 0.00034086582610423074
+        }
+      },
+      "step_p50": 1.6001647915691137,
+      "step_p95": 1.6518184719607234,
+      "rss": {
+        "max_rank_peak_rss_bytes": 6344806400.0,
+        "sum_rank_peak_rss_bytes": 6344806400.0
+      }
+    },
+    "56b_1x16_sort10": {
+      "step_seconds": 1.1373354570791867,
+      "ns_particle_step": 115.8523272487154,
+      "particles_mean": 9814170.611940298,
+      "iterations": 19.616915422885572,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 1.1415420035224649e-07,
+          "ns_particle_step": 1.1628081841383315e-05,
+          "share": 1.0036985978209817e-07
+        },
+        "sources": {
+          "seconds_per_step": 0.04590354073533223,
+          "ns_particle_step": 4.675869366459206,
+          "share": 0.04036059937251759
+        },
+        "trace": {
+          "seconds_per_step": 0.1531465568056154,
+          "ns_particle_step": 15.599957695526967,
+          "share": 0.13465381374718946
+        },
+        "migration_exchange": {
+          "seconds_per_step": 1.1688260482021825e-06,
+          "ns_particle_step": 0.00011906005127185098,
+          "share": 1.0276880413135693e-06
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 2.310307816931264e-06,
+          "ns_particle_step": 0.0002353347339928669,
+          "share": 2.0313336778090177e-06
+        },
+        "weight": {
+          "seconds_per_step": 1.7963845597867349e-06,
+          "ns_particle_step": 0.00018298500287629947,
+          "share": 1.579467648357737e-06
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.09685877449254492,
+          "ns_particle_step": 9.866319008674466,
+          "share": 0.08516289005997388
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.11390954471744634,
+          "ns_particle_step": 11.60316050046346,
+          "share": 0.10015474678858571
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.001605589431594705,
+          "ns_particle_step": 0.16355005121698032,
+          "share": 0.0014117114010654785
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.0003035548814938436,
+          "ns_particle_step": 0.030920991032042766,
+          "share": 0.0002669000422033872
+        },
+        "ksp": {
+          "seconds_per_step": 0.4606263383027555,
+          "ns_particle_step": 46.92075055979972,
+          "share": 0.4050048166841637
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.007387979558451259,
+          "ns_particle_step": 0.7525612783677792,
+          "share": 0.006495866731724405
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.060607149564563784,
+          "ns_particle_step": 6.173622110575608,
+          "share": 0.05328871898552269
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.054703255786342705,
+          "ns_particle_step": 5.572234164935836,
+          "share": 0.04809773180449962
+        },
+        "rebalance": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "sort": {
+          "seconds_per_step": 0.041687673004112434,
+          "ns_particle_step": 4.2464287075977545,
+          "share": 0.03665380582714915
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.0969115109762075,
+          "ns_particle_step": 9.871690901659244,
+          "share": 0.08520925851119408
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.0031376669289942703,
+          "ns_particle_step": 0.3196119610909194,
+          "share": 0.002758787576228542
+        },
+        "other": {
+          "seconds_per_step": 0.0005409322211064806,
+          "ns_particle_step": 0.055100943445429935,
+          "share": 0.00047561360875502745
+        }
+      },
+      "step_p50": 1.0966279949061573,
+      "step_p95": 1.4627264272421598,
+      "rss": {
+        "max_rank_peak_rss_bytes": 6388744192.0,
+        "sum_rank_peak_rss_bytes": 6388744192.0
+      }
+    },
+    "56b_1x16_sort50": {
+      "step_seconds": 1.4086339790814217,
+      "ns_particle_step": 143.48759084439473,
+      "particles_mean": 9814170.611940298,
+      "iterations": 19.616915422885572,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 1.3531746333511316e-07,
+          "ns_particle_step": 1.3783833913896944e-05,
+          "share": 9.606289876902901e-08
+        },
+        "sources": {
+          "seconds_per_step": 0.015844262795828616,
+          "ns_particle_step": 1.6139431044830077,
+          "share": 0.011247962942197908
+        },
+        "trace": {
+          "seconds_per_step": 0.4332279842300572,
+          "ns_particle_step": 44.12987381156394,
+          "share": 0.3075518485735859
+        },
+        "migration_exchange": {
+          "seconds_per_step": 9.546751406655383e-07,
+          "ns_particle_step": 9.724601138931761e-05,
+          "share": 6.777311600051614e-07
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 3.305463055473062e-06,
+          "ns_particle_step": 0.00033670416694354526,
+          "share": 2.346573421172598e-06
+        },
+        "weight": {
+          "seconds_per_step": 2.4028076090622896e-06,
+          "ns_particle_step": 0.0002447570342664577,
+          "share": 1.7057714386736391e-06
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.11597271966261428,
+          "ns_particle_step": 11.813321554909777,
+          "share": 0.08232991776773747
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.14089807191984124,
+          "ns_particle_step": 14.35229108102446,
+          "share": 0.10002461534523091
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.001607684944455155,
+          "ns_particle_step": 0.16376350630637518,
+          "share": 0.0011413077977172861
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.00031075806621072897,
+          "ns_particle_step": 0.03165472856555523,
+          "share": 0.00022060952016319816
+        },
+        "ksp": {
+          "seconds_per_step": 0.45999539268680323,
+          "ns_particle_step": 46.85648058780468,
+          "share": 0.3265542358894174
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.007508723049040013,
+          "ns_particle_step": 0.7648605646493872,
+          "share": 0.005330499732752786
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.06587221342097245,
+          "ns_particle_step": 6.709936965688379,
+          "share": 0.046763186462339984
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.05504523356449767,
+          "ns_particle_step": 5.6070690249764645,
+          "share": 0.0390770309263681
+        },
+        "rebalance": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "sort": {
+          "seconds_per_step": 0.008969681156771396,
+          "ns_particle_step": 0.9136780447868907,
+          "share": 0.006367645030556892
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.09970394057912094,
+          "ns_particle_step": 10.156135975592434,
+          "share": 0.07078058747676841
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.0031401319336609463,
+          "ns_particle_step": 0.319863053699996,
+          "share": 0.0022292035974516558
+        },
+        "other": {
+          "seconds_per_step": 0.0005303828082793388,
+          "ns_particle_step": 0.054026349296865776,
+          "share": 0.0003765227987934839
+        }
+      },
+      "step_p50": 1.4433395890519023,
+      "step_p95": 1.6625758949667215,
+      "rss": {
+        "max_rank_peak_rss_bytes": 6363602944.0,
+        "sum_rank_peak_rss_bytes": 6363602944.0
+      }
+    },
+    "c1_8_sort_base": {
+      "step_seconds": 0.07429825014142848,
+      "ns_particle_step": 84.20468025390322,
+      "particles_mean": 882351.567164179,
+      "iterations": 18.950248756218905,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 0.0024462506680086775,
+          "ns_particle_step": 2.7724173170763655,
+          "share": 0.03292474134117804
+        },
+        "sources": {
+          "seconds_per_step": 0.0007808627977744857,
+          "ns_particle_step": 0.8849778034288531,
+          "share": 0.010509841029742893
+        },
+        "trace": {
+          "seconds_per_step": 0.022541088842096466,
+          "ns_particle_step": 25.54656637148986,
+          "share": 0.3033865373570571
+        },
+        "migration_exchange": {
+          "seconds_per_step": 0.0076919078099453335,
+          "ns_particle_step": 8.717495182538562,
+          "share": 0.1035274423731865
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 0.000137088718402445,
+          "ns_particle_step": 0.15536720821179384,
+          "share": 0.0018451136889697053
+        },
+        "weight": {
+          "seconds_per_step": 9.094457610033045e-07,
+          "ns_particle_step": 0.0010307051561480906,
+          "share": 1.2240473487224166e-05
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.0029649147370005425,
+          "ns_particle_step": 3.360236572651214,
+          "share": 0.03990557962477928
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.007664137047284574,
+          "ns_particle_step": 8.686021652733956,
+          "share": 0.1031536682586159
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.0017938400706767443,
+          "ns_particle_step": 2.0330186685480167,
+          "share": 0.024143772797638265
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.00650317524675632,
+          "ns_particle_step": 7.370264996091411,
+          "share": 0.08752797319421887
+        },
+        "ksp": {
+          "seconds_per_step": 0.00937019887412736,
+          "ns_particle_step": 10.619558315430988,
+          "share": 0.1261160102195
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.0010160314781007481,
+          "ns_particle_step": 1.1515022975442755,
+          "share": 0.013675039131698367
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.0025333443457325596,
+          "ns_particle_step": 2.871123481365782,
+          "share": 0.03409695841975119
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.004769273058265744,
+          "ns_particle_step": 5.405175924740842,
+          "share": 0.06419092036740193
+        },
+        "rebalance": {
+          "seconds_per_step": 7.954665427258358e-05,
+          "ns_particle_step": 0.09015287137369321,
+          "share": 0.0010706396734938529
+        },
+        "sort": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.003509266176886523,
+          "ns_particle_step": 3.9771681807859838,
+          "share": 0.047232151096513735
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 9.422396675715992e-05,
+          "ns_particle_step": 0.10678715821622059,
+          "share": 0.0012681855437752891
+        },
+        "other": {
+          "seconds_per_step": 0.00040219020357920755,
+          "ns_particle_step": 0.4558155465192534,
+          "share": 0.0054131854089918535
+        }
+      },
+      "step_p50": 0.07311175670474768,
+      "step_p95": 0.07720019202679396,
+      "rss": {
+        "max_rank_peak_rss_bytes": 288772096.0,
+        "sum_rank_peak_rss_bytes": 2157289472.0
+      }
+    },
+    "c1_16_sort_base": {
+      "step_seconds": 0.05204057209054703,
+      "ns_particle_step": 58.97931276676581,
+      "particles_mean": 882351.567164179,
+      "iterations": 19.18407960199005,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 0.0024765096257315642,
+          "ns_particle_step": 2.80671080117622,
+          "share": 0.04758805536231629
+        },
+        "sources": {
+          "seconds_per_step": 0.0006789233493827172,
+          "ns_particle_step": 0.769446433029837,
+          "share": 0.013046039313354147
+        },
+        "trace": {
+          "seconds_per_step": 0.011091487843598893,
+          "ns_particle_step": 12.570352405776628,
+          "share": 0.2131315509810396
+        },
+        "migration_exchange": {
+          "seconds_per_step": 0.00795015111908465,
+          "ns_particle_step": 9.010170921635961,
+          "share": 0.15276832670578505
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 0.00023326957690997504,
+          "ns_particle_step": 0.26437217699310517,
+          "share": 0.004482456044182257
+        },
+        "weight": {
+          "seconds_per_step": 1.4255073533129336e-06,
+          "ns_particle_step": 0.0016155749382632176,
+          "share": 2.7392230639445095e-05
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.0028609233579380594,
+          "ns_particle_step": 3.2423796809148615,
+          "share": 0.05497486370749823
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.004436384506560677,
+          "ns_particle_step": 5.027902247323772,
+          "share": 0.08524857295653229
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.0011735501286772947,
+          "ns_particle_step": 1.3300234279958867,
+          "share": 0.02255067693405441
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.004583412809158439,
+          "ns_particle_step": 5.194534317190184,
+          "share": 0.08807383595214162
+        },
+        "ksp": {
+          "seconds_per_step": 0.005413981353799205,
+          "ns_particle_step": 6.135845298233443,
+          "share": 0.10403385543839234
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.0007542524815754807,
+          "ns_particle_step": 0.8548194462303025,
+          "share": 0.01449354707828986
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.0027771455940063024,
+          "ns_particle_step": 3.1474315521119323,
+          "share": 0.05336500892369629
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.004397310029289022,
+          "ns_particle_step": 4.983617841453041,
+          "share": 0.0844977265360958
+        },
+        "rebalance": {
+          "seconds_per_step": 0.00011766328017658262,
+          "ns_particle_step": 0.13335171240284716,
+          "share": 0.002260991289101445
+        },
+        "sort": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.002316863706974841,
+          "ns_particle_step": 2.625778766879832,
+          "share": 0.04452033507517282
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 9.587929764790321e-05,
+          "ns_particle_step": 0.10866319982021695,
+          "share": 0.0018423951504814321
+        },
+        "other": {
+          "seconds_per_step": 0.0006814385226821128,
+          "ns_particle_step": 0.7722969626594799,
+          "share": 0.013094370321226609
+        }
+      },
+      "step_p50": 0.05111188115552068,
+      "step_p95": 0.05687757721170783,
+      "rss": {
+        "max_rank_peak_rss_bytes": 243314688.0,
+        "sum_rank_peak_rss_bytes": 3744448512.0
+      }
+    },
+    "56b_16_sort_base": {
+      "step_seconds": 0.5834693647619912,
+      "ns_particle_step": 59.43390172641028,
+      "particles_mean": 9814170.611940298,
+      "iterations": 19.55223880597015,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 0.0229176553568585,
+          "ns_particle_step": 2.3344596281158485,
+          "share": 0.03927824962362347
+        },
+        "sources": {
+          "seconds_per_step": 0.0061414966090994685,
+          "ns_particle_step": 0.6255908672552087,
+          "share": 0.010525825313218816
+        },
+        "trace": {
+          "seconds_per_step": 0.08890372264055323,
+          "ns_particle_step": 9.055994082373259,
+          "share": 0.15237084928498146
+        },
+        "migration_exchange": {
+          "seconds_per_step": 0.19353138581752333,
+          "ns_particle_step": 19.71367489079174,
+          "share": 0.331690740775171
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 0.00035410842844354573,
+          "ns_particle_step": 0.0360705236772669,
+          "share": 0.0006069014927424573
+        },
+        "weight": {
+          "seconds_per_step": 1.4841088571062136e-06,
+          "ns_particle_step": 0.00015117568340632058,
+          "share": 2.543593454493727e-06
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.024266110010333915,
+          "ns_particle_step": 2.4718171762535657,
+          "share": 0.04158934723202228
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.03670649912291721,
+          "ns_particle_step": 3.7390317184552595,
+          "share": 0.06291075648485936
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.009147163438819238,
+          "ns_particle_step": 0.9317569108704825,
+          "share": 0.0156771957385467
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.05315100617095161,
+          "ns_particle_step": 5.414117463926785,
+          "share": 0.09109476757641417
+        },
+        "ksp": {
+          "seconds_per_step": 0.04152553235713522,
+          "ns_particle_step": 4.229912585483561,
+          "share": 0.07117003027926637
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.00719126752712092,
+          "ns_particle_step": 0.7325236135912249,
+          "share": 0.01232501303655314
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.0220355245085498,
+          "ns_particle_step": 2.2446031912323097,
+          "share": 0.03776637787579221
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.04313640003625433,
+          "ns_particle_step": 4.3940002944827645,
+          "share": 0.07393087390946487
+        },
+        "rebalance": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "sort": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.012516613822634243,
+          "ns_particle_step": 1.2749790148542388,
+          "share": 0.02145204971942275
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.00033535787937653003,
+          "ns_particle_step": 0.034160537724499986,
+          "share": 0.0005747651884230961
+        },
+        "other": {
+          "seconds_per_step": 0.02160803692656296,
+          "ns_particle_step": 2.2010580516388525,
+          "share": 0.037033712876043304
+        }
+      },
+      "step_p50": 0.5765785248950124,
+      "step_p95": 0.6213496578857303,
+      "rss": {
+        "max_rank_peak_rss_bytes": 926904320.0,
+        "sum_rank_peak_rss_bytes": 11684569088.0
+      }
+    },
+    "56b_1x16_sort_base": {
+      "step_seconds": 2.0964890319427743,
+      "ns_particle_step": 213.55452508772544,
+      "particles_mean": 9814170.611940298,
+      "iterations": 19.616915422885572,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 0.05521380596224274,
+          "ns_particle_step": 5.624240304098296,
+          "share": 0.02633631997162285
+        },
+        "sources": {
+          "seconds_per_step": 0.01879852872100932,
+          "ns_particle_step": 1.9148733011223746,
+          "share": 0.00896667162794031
+        },
+        "trace": {
+          "seconds_per_step": 0.5427545762542098,
+          "ns_particle_step": 55.28657388860656,
+          "share": 0.2588873912453766
+        },
+        "migration_exchange": {
+          "seconds_per_step": 1.1491941390049399e-06,
+          "ns_particle_step": 0.00011706028738980605,
+          "share": 5.481517534771001e-07
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 4.644229989591523e-06,
+          "ns_particle_step": 0.00047307489555827145,
+          "share": 2.215241729782773e-06
+        },
+        "weight": {
+          "seconds_per_step": 2.9798870470689897e-06,
+          "ns_particle_step": 0.000303540039301886,
+          "share": 1.4213702059331013e-06
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.32409651438237647,
+          "ns_particle_step": 33.013422038930464,
+          "share": 0.1545901311403679
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.16082857282304053,
+          "ns_particle_step": 16.382470390476424,
+          "share": 0.07671329082699942
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.02516604727365781,
+          "ns_particle_step": 2.5634874268247247,
+          "share": 0.012003901232117076
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 1.5332451581361875e-05,
+          "ns_particle_step": 0.0015618085122315372,
+          "share": 7.313394607723561e-06
+        },
+        "ksp": {
+          "seconds_per_step": 0.460575557818905,
+          "ns_particle_step": 46.91557791069582,
+          "share": 0.21968898992621913
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.00828690134192729,
+          "ns_particle_step": 0.8441280891816383,
+          "share": 0.003952752061024609
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.06884801598608642,
+          "ns_particle_step": 7.013060947672128,
+          "share": 0.03283967382471176
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.21249001793591166,
+          "ns_particle_step": 21.644856793805786,
+          "share": 0.10135517748881397
+        },
+        "rebalance": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "sort": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.21502024775593362,
+          "ns_particle_step": 21.902593428410004,
+          "share": 0.10256206661700426
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.003796909989057044,
+          "ns_particle_step": 0.3867643937838882,
+          "share": 0.0018110803019744507
+        },
+        "other": {
+          "seconds_per_step": 0.000589229935659698,
+          "ns_particle_step": 0.06002069038284982,
+          "share": 0.0002810555775308161
+        }
+      },
+      "step_p50": 2.0897851809859276,
+      "step_p95": 2.1637770691886544,
+      "rss": {
+        "max_rank_peak_rss_bytes": 4580724736.0,
+        "sum_rank_peak_rss_bytes": 4580724736.0
+      }
+    },
+    "56b_amdahl_1x1": {
+      "step_seconds": 5.256186477054578,
+      "ns_particle_step": 535.4105792004707,
+      "particles_mean": 9814170.611940298,
+      "iterations": 19.616915422885572,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 2.0165218790965293e-07,
+          "ns_particle_step": 2.0540883622959094e-05,
+          "share": 3.83647324519303e-08
+        },
+        "sources": {
+          "seconds_per_step": 0.03369577577689765,
+          "ns_particle_step": 3.4323506032509865,
+          "share": 0.006410688799568586
+        },
+        "trace": {
+          "seconds_per_step": 3.22586702182194,
+          "ns_particle_step": 328.5962813757013,
+          "share": 0.6137276589984355
+        },
+        "migration_exchange": {
+          "seconds_per_step": 1.2057731437742413e-06,
+          "ns_particle_step": 0.00012282359085066298,
+          "share": 2.2940075452762922e-07
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 2.6002225109297244e-06,
+          "ns_particle_step": 0.0002648662954985435,
+          "share": 4.946975382781354e-07
+        },
+        "weight": {
+          "seconds_per_step": 1.862455177959518e-06,
+          "ns_particle_step": 0.00018971514993223996,
+          "share": 3.543358261906999e-07
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.3227422137383316,
+          "ns_particle_step": 32.87546900103788,
+          "share": 0.061402352284728574
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.7155036743781275,
+          "ns_particle_step": 72.88330396784748,
+          "share": 0.13612600646906195
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.007769755641489628,
+          "ns_particle_step": 0.7914501105347468,
+          "share": 0.0014782115656299137
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.00031515368172407745,
+          "ns_particle_step": 0.032102478860986765,
+          "share": 5.9958618876984915e-05
+        },
+        "ksp": {
+          "seconds_per_step": 0.4581169485976336,
+          "ns_particle_step": 46.665136760455994,
+          "share": 0.08715766660819646
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.0288315399420165,
+          "ns_particle_step": 2.9368652666689385,
+          "share": 0.005485258193916457
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.19517471951511295,
+          "ns_particle_step": 19.88106968370616,
+          "share": 0.03713238112215598
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.053635539670025385,
+          "ns_particle_step": 5.46347346803996,
+          "share": 0.010204268799093533
+        },
+        "rebalance": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "sort": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.21082368838040166,
+          "ns_particle_step": 21.475119575320644,
+          "share": 0.040109628777581244
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.0031113401402844422,
+          "ns_particle_step": 0.31693023713512924,
+          "share": 0.0005919386905062682
+        },
+        "other": {
+          "seconds_per_step": 0.0005932356675725375,
+          "ns_particle_step": 0.06042872599059276,
+          "share": 0.00011286427339712087
+        }
+      },
+      "step_p50": 5.207553869113326,
+      "step_p95": 5.5774636580608785,
+      "rss": {
+        "max_rank_peak_rss_bytes": 4615196672.0,
+        "sum_rank_peak_rss_bytes": 4615196672.0
+      }
+    },
+    "56b_4x4_accepted_pair_kick": {
+      "step_seconds": 0.8713006092216912,
+      "ns_particle_step": 88.75323694804004,
+      "particles_mean": 9814170.611940298,
+      "iterations": 19.616915422885572,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 1.0562634364289431e-07,
+          "ns_particle_step": 1.075940933137536e-05,
+          "share": 1.2122835967858142e-07
+        },
+        "sources": {
+          "seconds_per_step": 0.005341929941906116,
+          "ns_particle_step": 0.5441446601504569,
+          "share": 0.006130983825063448
+        },
+        "trace": {
+          "seconds_per_step": 0.23708990321666076,
+          "ns_particle_step": 24.15067329859077,
+          "share": 0.27211033793313494
+        },
+        "migration_exchange": {
+          "seconds_per_step": 0.258785768592758,
+          "ns_particle_step": 26.360677813837924,
+          "share": 0.2970108890706781
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 9.742528617159644e-05,
+          "ns_particle_step": 0.00992402555077089,
+          "share": 0.00011181592798221932
+        },
+        "weight": {
+          "seconds_per_step": 1.5108392050313712e-06,
+          "ns_particle_step": 0.00015389851508805703,
+          "share": 1.7340045318928012e-06
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.03131863155601481,
+          "ns_particle_step": 3.1902077170155008,
+          "share": 0.035944691446951796
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.056482952403191906,
+          "ns_particle_step": 5.75351928497258,
+          "share": 0.06482602193248387
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.001287787777385605,
+          "ns_particle_step": 0.13117784210800826,
+          "share": 0.001478006285954454
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.046168400933827035,
+          "ns_particle_step": 4.702848803528707,
+          "share": 0.05298791306374501
+        },
+        "ksp": {
+          "seconds_per_step": 0.12217924594693813,
+          "ns_particle_step": 12.445536535717482,
+          "share": 0.14022628316084557
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.005944042079688156,
+          "ns_particle_step": 0.6054775694452137,
+          "share": 0.006822033654949243
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.03285416723252158,
+          "ns_particle_step": 3.3466218871615685,
+          "share": 0.03770704035415435
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.027111453117700805,
+          "ns_particle_step": 2.7616521750287726,
+          "share": 0.031116072720204703
+        },
+        "rebalance": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "sort": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.04336239242537031,
+          "ns_particle_step": 4.417020542428626,
+          "share": 0.04976743039822356
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.002035324943636484,
+          "ns_particle_step": 0.20732417156254176,
+          "share": 0.002335961804794999
+        },
+        "other": {
+          "seconds_per_step": 0.0012395673023712873,
+          "ns_particle_step": 0.12626596301668552,
+          "share": 0.0014226631879421714
+        }
+      },
+      "step_p50": 0.8645496927201748,
+      "step_p95": 0.9168480532243848,
+      "rss": {
+        "max_rank_peak_rss_bytes": 2567000064.0,
+        "sum_rank_peak_rss_bytes": 8295542784.0
+      }
+    },
+    "56b_4x4_accepted_pair_accepted": {
+      "step_seconds": 0.830494639795014,
+      "ns_particle_step": 84.59662115426079,
+      "particles_mean": 9814170.611940298,
+      "iterations": 19.616915422885572,
+      "phases": {
+        "advance_kick": {
+          "seconds_per_step": 1.02512668169553e-07,
+          "ns_particle_step": 1.044224121036186e-05,
+          "share": 1.2343567707415378e-07
+        },
+        "sources": {
+          "seconds_per_step": 0.004161552905999309,
+          "ns_particle_step": 0.42390799137382973,
+          "share": 0.005010932890580101
+        },
+        "trace": {
+          "seconds_per_step": 0.24181042931075045,
+          "ns_particle_step": 24.631519939249493,
+          "share": 0.2911643467926958
+        },
+        "migration_exchange": {
+          "seconds_per_step": 0.23196961123042217,
+          "ns_particle_step": 23.629105331016728,
+          "share": 0.27931500110305085
+        },
+        "migration_allreduce": {
+          "seconds_per_step": 8.005483669057414e-05,
+          "ns_particle_step": 0.008154620591832237,
+          "share": 9.639416421800578e-05
+        },
+        "weight": {
+          "seconds_per_step": 1.6694443661775161e-06,
+          "ns_particle_step": 0.00017005450224036743,
+          "share": 2.0101807840560837e-06
+        },
+        "deposit_index": {
+          "seconds_per_step": 0.03196952889084964,
+          "ns_particle_step": 3.2565100296456353,
+          "share": 0.038494563792417114
+        },
+        "deposit_accum": {
+          "seconds_per_step": 0.05516313666023722,
+          "ns_particle_step": 5.619078980303395,
+          "share": 0.0664220261239167
+        },
+        "deposit_vecset": {
+          "seconds_per_step": 0.0012802212633452011,
+          "ns_particle_step": 0.13040709478338686,
+          "share": 0.0015415165878267323
+        },
+        "deposit_assembly": {
+          "seconds_per_step": 0.04787099417252698,
+          "ns_particle_step": 4.876279947201898,
+          "share": 0.057641545024712845
+        },
+        "ksp": {
+          "seconds_per_step": 0.12165659875493144,
+          "ns_particle_step": 12.392298158994857,
+          "share": 0.14648691626108412
+        },
+        "gather_cellE": {
+          "seconds_per_step": 0.005905788498397787,
+          "ns_particle_step": 0.6015809473971607,
+          "share": 0.007111169916587874
+        },
+        "finish_kick": {
+          "seconds_per_step": 0.03290875309114506,
+          "ns_particle_step": 3.3521821629069852,
+          "share": 0.039625485240058544
+        },
+        "diagnostics": {
+          "seconds_per_step": 0.026582150773344495,
+          "ns_particle_step": 2.7077358849578035,
+          "share": 0.032007612692004375
+        },
+        "rebalance": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "sort": {
+          "seconds_per_step": 0.0,
+          "ns_particle_step": 0.0,
+          "share": 0.0
+        },
+        "routing_compaction": {
+          "seconds_per_step": 0.026729804206528325,
+          "ns_particle_step": 2.7227762969612592,
+          "share": 0.03218540244055745
+        },
+        "field_rhs_residual": {
+          "seconds_per_step": 0.0012407728948106813,
+          "ns_particle_step": 0.12638876820045775,
+          "share": 0.0014940167405739474
+        },
+        "other": {
+          "seconds_per_step": 0.001163470348000378,
+          "ns_particle_step": 0.1185145039326175,
+          "share": 0.001400936613254422
+        }
+      },
+      "step_p50": 0.824602815322578,
+      "step_p95": 0.8681123438291252,
+      "rss": {
+        "max_rank_peak_rss_bytes": 2558808064.0,
+        "sum_rank_peak_rss_bytes": 8301256704.0
+      }
+    }
+  },
+  "jobs": {
+    "accepted4x4": "26679991",
+    "build_base": "26673858",
+    "build_final": "26676974",
+    "build_kick": "26673880",
+    "build_openmp": "26673907",
+    "build_passes": "26673876",
+    "build_scatter": "26673866",
+    "case_compare": "26680106",
+    "cases1": "26680091",
+    "cases2": "26680094",
+    "cases4": "26680100",
+    "final_audit": "26682215",
+    "ladder16": "26673944",
+    "ladder1x16": "26674364",
+    "ladder4x4": "26676682",
+    "openmp8": "26673921",
+    "passes8": "26673908",
+    "rebuild_final_tests": "26681071",
+    "repair_kick": "26673898",
+    "repair_openmp": "26673913",
+    "repair_scatter": "26673881",
+    "scatter8": "26673877",
+    "scatter8_retry": "26673892",
+    "smoke": "26673917",
+    "sort16": "26677142",
+    "sort1x16": "26677444",
+    "sort8": "26676975"
+  },
+  "code_sha256": {
+    "src/averages.cpp": "78b5fb05a48f42c733b38e89ddb11920d3e7dacf7622194c04537a9d49f1ae00",
+    "src/averages_verification.cpp": "b68eb818ae1e43ce1535fb160b8a9cbeac0612f185ae159a108ead9d9676e07d",
+    "src/balance.cpp": "1fd306f230a465aa1c1105d67919b656bff2847c20def0244aa6cae96e649a3e",
+    "src/boundary_verification.cpp": "adf42da23246a6426c2b726c5767617033dbfc36ba792270167289aa26481958",
+    "src/defect_verification.cpp": "7b3367f96d7fd0e50d5023f4e40d4bd48b56b2b417e712133273c2ad9967851c",
+    "src/distributed_mesh.cpp": "7e601f9125840abfb9ceaa49f4444e60db7fdea039a7efacbc15ffe170a65a82",
+    "src/extension_verification.cpp": "bf030a76e6a7316db974dc1a4d79c4e5a3ff40da9e8467396f069de8deea488d",
+    "src/exterior.cpp": "553d79d251647a05271f933f78e7e7414aedb91a4e6c85e29b3c2842a3d7fe87",
+    "src/field.cpp": "f036b8d070ee715068ab9f3cbea08c05031e5ff9fbd523fc9d421af9ab42c49e",
+    "src/floating_verification.cpp": "21bd24d96645ac81b77bad2020b3c0ecec86b9e16ac839d600fb909f53cf6b6c",
+    "src/free_space.cpp": "186ac38769cf9f94be880ed205c0e9661df5115394644f76930e0bef963eb22e",
+    "src/hybrid_verification.cpp": "d8c9902b6a39a7cbde71d231fb2bb994c5f33ff6dd39d31b015e1bf0de4a2986",
+    "src/io_verification.cpp": "d20b085a816531d0a646d88bc8e2c168afd4e4b288b49d5250784defab463538",
+    "src/main.cpp": "f5aad6b2288c6f1556b9c384e2407182b01c856e4bd9dd1de43cd096e5a6ba59",
+    "src/mesh.cpp": "e38ae09d36643d907cc3ef3b0baaaa62a860c1304f8e81c9657b86fe01119907",
+    "src/models.cpp": "5d98717b34dc4d549cd3baecabe68aa080fd986831ce1c256d72fb07f53089dc",
+    "src/observable_verification.cpp": "ac589634e012df58e51cd9c0068f4188e2b2cd0fd503a5799d90d7c7bc6874ee",
+    "src/output.cpp": "51c133ea4a3dfd62fbe707781a9b114d7d6bfccf8fc8a98285cf56fa086cce13",
+    "src/particles.cpp": "2febc67ac8d6f62c01625bedaa428602c727b74d5da86b8ad302a9a7447d7e97",
+    "src/physics_verification.cpp": "5190670920a3af38b16fd1b7d30c3953f6026ba63f30454629abc5cac56293cb",
+    "src/reservoir.cpp": "d8d85cc34b4e7ced36dbf9a76d9df1a31e64c1d5e895ab461ff03d3bb0d9dae1",
+    "src/reservoir_verification.cpp": "19a8eff425bfd3f31a72860469e472a42e0006692920189738c389eeb6f7b983",
+    "src/shadow.cpp": "4eac614696e95bd3ec3ea9845e1b6b4f000774cc0f6f469121295331fa83f04d",
+    "src/shadow_verification.cpp": "ace8af82384d220baad9670ab434b6c4bf5bf52d31a9f431e670ec1f4f999586",
+    "src/slab_geometry.cpp": "ac2aa4d29cf102964c693023fdd1b9716689b67e3999f9e98ac3eb2651e8be65",
+    "src/sources.cpp": "11bbf2c677ec41000674e5ffb6f7421a2b26dab45b05389529abd7bce0286d8b",
+    "src/state_io.cpp": "dd29702bf06704300f43649c5edeb8192bce0fda29027a40ba21f27250cc8ace",
+    "src/surface.cpp": "a91b41ccf00e32389e333b6f3a08e35138243ff8eebaa710b05357dc85de46e4",
+    "src/verification.cpp": "33c666d58bd37ee3952d2b579d9079f01aeceeea2b9909dd2664924c2b32c8cf",
+    "src/weight_verification.cpp": "bfdd215ce766fc23acf91e814641f742d984841729f90002171e3eca4c1eb266",
+    "src/weights.cpp": "4da35e746ee98f459d07f0d5a5b2d60267fcf1670651311d354cb30a9474ad4a",
+    "include/plasmasim/averages.hpp": "41cf77be095d54344d19f72a94f2986cad64bf31fad129b1b341b386cc512bb2",
+    "include/plasmasim/balance.hpp": "5d4e67730339f0719d2cb379b713215c94499a9116abbc37f693217aeb77b687",
+    "include/plasmasim/distributed.hpp": "645e61a11ed3bdae9410c839f9e48181e2276eeda1e6d5e35e0485dd0bb2ee23",
+    "include/plasmasim/exterior.hpp": "62b5e5de0b64e5d5c97fb66272457773832f15e86bb8ffdfac1da9ba7e14bd8e",
+    "include/plasmasim/field.hpp": "8e64200662e913031778aa07f9eec4586568866bbb7f99608a0187c7f5ca25fd",
+    "include/plasmasim/floating_verification.hpp": "8e24fbe07eeea27b885819d10a02f47232f2f4498d8f64e0b95d8a529d10a5a2",
+    "include/plasmasim/mesh.hpp": "583967dd10a60d5adb92310e053c466eaa78c5744e6f198cbbe55aa3616c5862",
+    "include/plasmasim/models.hpp": "77bf79467bc1ad99a65ff7c296d245b8a951f87af763fa7cd8528fbe8cd2de55",
+    "include/plasmasim/numeric.hpp": "82f1736e4c7d2b8dddc94f265bd87a486788e76f1f3f2503e2b271f3ccfb2c92",
+    "include/plasmasim/output.hpp": "c6cea88ed096f1106d342e1b1bd2189aa7164e483dd6ae37ddb8ebed25280db6",
+    "include/plasmasim/parallel.hpp": "3ca0c06910f9940c9f139065863963acbbb5118e2c5fc7aeeeca110984b0902d",
+    "include/plasmasim/particles.hpp": "756c368863871403c099f66473ce10eb74382babf923b6ec4cf8f80b61440cfa",
+    "include/plasmasim/random.hpp": "ddd7aa59da15d22076e277bf56010ff396aee250fd41d5cc9128d4dd2c79a078",
+    "include/plasmasim/shadow.hpp": "9bd89bed5077d7c65790e65c87fc89a33e8acb5571a5394626ffb396de0977d3",
+    "include/plasmasim/state_io.hpp": "510fcc45642f07963cde54842b0abda8dc10fa4868b9740e1c38dc54c2b33be3",
+    "include/plasmasim/surface.hpp": "b1e8c7ebab59b14bf76eae7190bfec29a9e0f933f4763dd58ebd67de5c7f2fe4",
+    "include/plasmasim/types.hpp": "96adcc6dfab03a1d6d32a789730fedc806eda1cb4be8a75c0c5246686bd1bb3a",
+    "include/plasmasim/weight_sum.hpp": "ffc8ab3e18863c4e29c3f743b81bc0b95ca6ed0ad0d6a8d03679a342af99b195",
+    "tests/physics_mutants.py": "628fa6f5f24335661afc37d03cc8052c22c19fe7ac759d033c9a4aa33895480c",
+    "tests/mutation_campaign.py": "70f0dd37585f1335d33f21743f8bbd2c5203fe58cadc5951fb5ec99d5c7f00ea"
+  },
+  "initial_validation_status": {
+    "suites-cases": 0,
+    "mutations": 1
+  },
+  "suite_recheck_output_collision": {
+    "status": {
+      "returncode": 8
+    },
+    "note": "The first post-test-fix rerun reused existing HDF5 fixtures and was rejected by the overwrite guard. Its logs and fixtures were preserved, then all fast/slow tests were rerun in fresh output directories."
+  },
+  "validation_status": {
+    "suites-cases": 0,
+    "mutations": 0
+  },
+  "ctest": {
+    "fast": {
+      "passed_percent": 100,
+      "failed": 0,
+      "total": 23
+    },
+    "slow": {
+      "passed_percent": 100,
+      "failed": 0,
+      "total": 2
+    }
+  },
+  "state_comparisons": {
+    "case-driven_charging": [
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/wt/P2/.p2-profile/runs/case_driven_charging_1x1/state_00000200.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/wt/P2/.p2-profile/runs/case_driven_charging_2x4/state_00000200.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 4.392970362476767e-14,
+          "cells/electric": 4.0621672692253696e-13,
+          "cells/surface_load": 6.518765562069095e-17,
+          "run/parameters": 0.0,
+          "run/ledger": 4.274358644806853e-15,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 1.2256862191861728e-13,
+          "particles/velocity": 6.611378111642807e-14,
+          "particles/weight": 0.0,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 64403,
+        "charge_defect": [
+          1.7763568394002505e-15,
+          -2.4702462297909733e-15
+        ],
+        "passed": true
+      }
+    ],
+    "case-periodic": [
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/wt/P2/.p2-profile/runs/case_periodic_1x1/state_00000100.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/wt/P2/.p2-profile/runs/case_periodic_2x4/state_00000100.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 4.638227735914713e-14,
+          "cells/electric": 2.7038093985964906e-13,
+          "cells/surface_load": 0.0,
+          "run/parameters": 1.6940658945086007e-21,
+          "run/ledger": 0.0,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 3.1086244689504383e-15,
+          "particles/velocity": 2.2648549702353193e-14,
+          "particles/weight": 0.0,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 73728,
+        "charge_defect": [
+          1.6940658945086007e-20,
+          8.639736061993863e-19
+        ],
+        "passed": true
+      }
+    ],
+    "restart-driven_charging": [
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/wt/P2/.p2-profile/runs/short_driven_charging_2x4/state_00000012.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/wt/P2/.p2-profile/runs/restart_driven_charging_4x2/state_00000012.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 1.3046367371843948e-14,
+          "cells/electric": 5.890427035026846e-14,
+          "cells/surface_load": 1.3552527156068805e-20,
+          "run/parameters": 0.0,
+          "run/ledger": 6.938893903907228e-18,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 2.220446049250313e-16,
+          "particles/velocity": 3.552713678800501e-15,
+          "particles/weight": 0.0,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 62765,
+        "charge_defect": [
+          2.6020852139652106e-18,
+          3.469446951953614e-18
+        ],
+        "passed": true
+      },
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/wt/P2/.p2-profile/runs/short_driven_charging_2x4/state_00000012.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/wt/P2/.p2-profile/runs/short_driven_charging_4x2/state_00000012.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 9.930804008989602e-15,
+          "cells/electric": 6.193635014584142e-14,
+          "cells/surface_load": 2.710505431213761e-20,
+          "run/parameters": 0.0,
+          "run/ledger": 8.673617379884035e-19,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 3.3306690738754696e-16,
+          "particles/velocity": 5.329070518200751e-15,
+          "particles/weight": 0.0,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 62765,
+        "charge_defect": [
+          2.6020852139652106e-18,
+          1.734723475976807e-18
+        ],
+        "passed": true
+      }
+    ],
+    "restart-periodic": [
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/wt/P2/.p2-profile/runs/short_periodic_2x4/state_00000008.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/wt/P2/.p2-profile/runs/restart_periodic_4x2/state_00000008.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 1.0547633729970918e-14,
+          "cells/electric": 8.404821977281429e-14,
+          "cells/surface_load": 0.0,
+          "run/parameters": 0.0,
+          "run/ledger": 0.0,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 1.1102230246251565e-16,
+          "particles/velocity": 1.7763568394002505e-15,
+          "particles/weight": 0.0,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 9216,
+        "charge_defect": [
+          1.8973538018496328e-19,
+          1.2332799712022613e-17
+        ],
+        "passed": true
+      },
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/wt/P2/.p2-profile/runs/short_periodic_2x4/state_00000008.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/wt/P2/.p2-profile/runs/short_periodic_4x2/state_00000008.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 5.038226509167937e-15,
+          "cells/electric": 3.5595549945088845e-14,
+          "cells/surface_load": 0.0,
+          "run/parameters": 2.710505431213761e-20,
+          "run/ledger": 0.0,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 2.220446049250313e-16,
+          "particles/velocity": 1.7763568394002505e-15,
+          "particles/weight": 0.0,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 9216,
+        "charge_defect": [
+          1.8973538018496328e-19,
+          1.2305694657710475e-17
+        ],
+        "passed": true
+      }
+    ],
+    "restart-free": [
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/wt/P2/.p2-profile/runs/short_free_2x4/state_00000004.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/wt/P2/.p2-profile/runs/restart_free_4x2/state_00000004.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 1.4159680372660688e-16,
+          "cells/electric": 3.7556763254897874e-16,
+          "cells/surface_load": 0.0,
+          "run/parameters": 0.0,
+          "run/ledger": 0.0,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 0.0,
+          "particles/velocity": 8.881784197001252e-16,
+          "particles/weight": 0.0,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 184,
+        "charge_defect": [
+          1.3877787807814457e-17,
+          1.3877787807814457e-17
+        ],
+        "passed": true
+      }
+    ]
+  },
+  "initial_mutation_campaign": {
+    "total": 82,
+    "killed": 81,
+    "survivors": [
+      "N13"
+    ],
+    "note": "N13 exposed a cancellation in the floating-body test. Independent collection/emission checks and P210 were added; the complete campaign was rerun."
+  },
+  "mutations": {
+    "total": 83,
+    "killed": 83,
+    "survivors": [],
+    "controls": [
+      "M20",
+      "M23"
+    ],
+    "noncontrol_total": 81,
+    "noncontrol_killed": 81,
+    "rejecting_checks": {
+      "N13": "plasmasim rank 0: Floating verification: collected particle charge credits the floating body with its sign",
+      "P210": "plasmasim rank 0: Physics verification failed: signed_surface_and_external_charge_ledgers",
+      "P201": "plasmasim rank 0: Hybrid verification failed: reverse scatter adds all shared/periodic nodal contributions exactly",
+      "P202": "plasmasim rank 1: Hybrid verification failed: reverse scatter adds all shared/periodic nodal contributions exactly",
+      "P203": "plasmasim rank 1: Particle outside its owning cell during deposition",
+      "P204": "plasmasim rank 1: Hybrid verification failed: fused final charge/kinetic diagnostics match independent particle sums",
+      "P205": "plasmasim rank 0: Hybrid verification failed: fused final charge/kinetic diagnostics match independent particle sums",
+      "P206": "plasmasim rank 1: Hybrid verification failed: stable index, routing, moments and fused kicks are thread independent",
+      "P207": "plasmasim rank 0: Physics verification failed: uniform_birth_times",
+      "P208": "plasmasim rank 0: Particle outside its owning cell during deposition",
+      "P209": "plasmasim rank 0: Hybrid verification failed: source scalar charge ledgers follow the canonical birth stream",
+      "M01": "plasmasim rank 0: Verification failed: dielectric sheet potential, both E sides, sign of jump",
+      "M02": "plasmasim rank 0: Verification failed: dielectric sheet potential, both E sides, sign of jump",
+      "M03": "plasmasim rank 0: Verification failed: barycentric hit position (no endpoint deposition)",
+      "M04": "plasmasim rank 0: Physics verification failed: impact_energy_leapfrog_phase_and_mass",
+      "M05": "plasmasim rank 0: Physics verification failed: bounce_position_velocity_remaining_kick",
+      "M06": "plasmasim rank 0: Physics verification failed: see_curve_threshold_peak_tail_mass_and_ledger",
+      "M07": "plasmasim rank 0: Physics verification failed: sphere_photo_cosine_and_dark_faces",
+      "M08": "plasmasim rank 0: Separate inflow density/drift/temperature failed",
+      "M09": "plasmasim rank 0: Physics verification failed: birth_half_kick_energy_and_mean_velocity",
+      "M10": "plasmasim rank 0: Verification failed: cold plasma mode converges to omega_pe=1",
+      "M11": "plasmasim rank 0: Physics verification failed: lambert_first_and_second_moments",
+      "M12": "plasmasim rank 0: Physics verification failed: reflection_channel_fractions",
+      "M13": "plasmasim rank 0: Physics verification failed: see_curve_threshold_peak_tail_mass_and_ledger",
+      "M14": "plasmasim rank 0: Physics verification failed: see_curve_threshold_peak_tail_mass_and_ledger",
+      "M15": "plasmasim rank 0: Physics verification failed: impact_energy_leapfrog_phase_and_mass",
+      "M16": "plasmasim rank 0: Separate inflow density/drift/temperature failed",
+      "M17": "plasmasim rank 0: Verification failed: cold plasma mode converges to omega_pe=1",
+      "M18": "plasmasim rank 0: Physics verification failed: uniform_birth_times",
+      "M19": "plasmasim rank 0: Physics verification failed: separate_photo_thermal_mean_energy",
+      "M20": "plasmasim rank 0: Verification failed: linear field and nonzero Dirichlet lifting",
+      "M21": "plasmasim rank 0: Physics verification failed: uniform_face_barycentric_second_moment",
+      "M22": "plasmasim rank 0: Physics verification failed: impact_energy_leapfrog_phase_and_mass",
+      "M23": "plasmasim rank 0: Extension verification failed: gyro and crossed E/B second-order trajectory",
+      "M24": "plasmasim rank 0: Physics verification failed: bounce_position_velocity_remaining_kick",
+      "N01": "plasmasim rank 0: Defect verification failed: finite parabolic hops avoid the sliding fallback",
+      "N02": "plasmasim rank 0: Defect verification failed: parabolic-hop survival and repeated surface-law draws",
+      "N03": "plasmasim rank 0: Defect verification failed: sliding tangent displacement and removed kinetic energy",
+      "N04": "plasmasim rank 0: Defect verification failed: sliding tangent displacement and removed kinetic energy",
+      "N05": "plasmasim rank 0: Physics verification failed: surface_event_counts_match_particle_events",
+      "N06": "plasmasim rank 0: Physics verification failed: signed_surface_and_external_charge_ledgers",
+      "N07": "plasmasim rank 0: Observable verification failed: plane sheet flux, volume RHS subtraction, Gauss law and unchanged pusher",
+      "N08": "plasmasim rank 0: Observable verification failed: plane sheet flux, volume RHS subtraction, Gauss law and unchanged pusher",
+      "N09": "plasmasim rank 0: Observable verification failed: equal weights, neutral pairs, floor/Bernoulli counts on a graded mesh",
+      "N10": "plasmasim rank 0: Observable verification failed: equal weights, neutral pairs, floor/Bernoulli counts on a graded mesh",
+      "N11": "plasmasim rank 0: Shadow verification failed: global occluder gather and local floor fractions",
+      "N12": "plasmasim rank 0: Shadow verification failed: shadow_lit_fraction_weights_actual_births",
+      "N14": "plasmasim rank 0: Floating verification: consistent body flux equals prescribed charge",
+      "N15": "plasmasim rank 0: Floating verification: adjacent plasma nodal loads contribute to merged row",
+      "N16": "plasmasim rank 0: Physics verification failed: reservoir_uses_current_step_flux_scale",
+      "N17": "plasmasim rank 0: Physics verification failed: birth_half_kick_energy_and_mean_velocity",
+      "N18": "plasmasim rank 0: Split/merge weight, charge, center, momentum or diagonal energy not conserved",
+      "N19": "plasmasim rank 0: Single-merge conservation fixture did not merge",
+      "N20": "plasmasim rank 0: Split/merge weight, charge, center, momentum or diagonal energy not conserved",
+      "N21": "plasmasim rank 0: Split/merge weight, charge, center, momentum or diagonal energy not conserved",
+      "N22": "plasmasim rank 0: Physics verification failed: preonly_has_zero_initial_guess",
+      "N23": "plasmasim rank 0: Physics verification failed: explicit_cold_start_is_preserved",
+      "N24": "plasmasim rank 0: Hybrid verification failed: secondary IDs/RNG/trajectories independent of input and migration arrival order",
+      "N25": "plasmasim rank 0: Split children lost the unfinished source/surface kick",
+      "N26": "plasmasim rank 0: Observable verification failed: diagnostic_restart_override_resets_only_averages",
+      "N27": "plasmasim rank 0: Observable verification failed: diagnostic_restart_override_resets_only_averages",
+      "N28": "FAIL: test_rectangular_pit_both_backends (test_terrain.TerrainTests.test_rectangular_pit_both_backends) (mode='kuhn')",
+      "N29": "FAIL: test_nonperiodic_open_and_bottom_wall (test_terrain.TerrainTests.test_nonperiodic_open_and_bottom_wall)",
+      "E01": "plasmasim rank 0: EMA verification failed: constant first sample / electric / bias weight",
+      "E02": "plasmasim rank 0: EMA verification failed: density-weighted first/second EMA moments and central temperature",
+      "E03": "plasmasim rank 0: EMA verification failed: constant first sample / electric / bias weight",
+      "E04": "plasmasim rank 0: EMA verification failed: constant first sample / electric / bias weight",
+      "E05": "plasmasim rank 0: EMA verification failed: Maxwellian density, drift and diagonal temperature (6 sigma)",
+      "E06": "plasmasim rank 0: EMA verification failed: Maxwellian density, drift and diagonal temperature (6 sigma)",
+      "E07": "plasmasim rank 0: EMA verification failed: Maxwellian density, drift and diagonal temperature (6 sigma)",
+      "E08": "plasmasim rank 0: EMA verification failed: Maxwellian density, drift and diagonal temperature (6 sigma)",
+      "E09": "plasmasim rank 0: EMA verification failed: Maxwellian density, drift and diagonal temperature (6 sigma)",
+      "E10": "plasmasim rank 0: EMA verification failed: unfiltered consistent flux / sigma / signed interval flux",
+      "E11": "plasmasim rank 0: EMA verification failed: unfiltered consistent flux / sigma / signed interval flux",
+      "E12": "plasmasim rank 0: EMA verification failed: unfiltered consistent flux / sigma / signed interval flux",
+      "E13": "plasmasim rank 0: EMA verification failed: density and velocity moments normalized by cell volume and bias weight",
+      "E14": "plasmasim rank 0: EMA verification failed: unfiltered consistent flux / sigma / signed interval flux",
+      "E15": "plasmasim rank 0: EMA verification failed: unfiltered consistent flux / sigma / signed interval flux",
+      "E16": "plasmasim rank 0: EMA verification failed: constant first sample / electric / bias weight",
+      "E17": "plasmasim rank 0: EMA verification failed: Maxwellian density, drift and diagonal temperature (6 sigma)",
+      "N30": "plasmasim rank 0: Physics verification failed: flux_sampler_first_and_second_moments",
+      "N31": "plasmasim rank 0: Physics verification failed: flux_sampler_first_and_second_moments",
+      "N32": "plasmasim rank 0: Particle lost during cell walk"
+    }
+  },
+  "mutation_baseline": [
+    {
+      "name": "BASE-averages",
+      "passed": true,
+      "job_ids": [
+        "26680714"
+      ]
+    },
+    {
+      "name": "BASE-physics",
+      "passed": true,
+      "job_ids": [
+        "26680718"
+      ]
+    },
+    {
+      "name": "BASE-verify",
+      "passed": true,
+      "job_ids": [
+        "26680722"
+      ]
+    },
+    {
+      "name": "BASE-extensions",
+      "passed": true,
+      "job_ids": [
+        "26680727"
+      ]
+    },
+    {
+      "name": "BASE-defects",
+      "passed": true,
+      "job_ids": [
+        "26680731"
+      ]
+    },
+    {
+      "name": "BASE-shadowing",
+      "passed": true,
+      "job_ids": [
+        "26680736"
+      ]
+    },
+    {
+      "name": "BASE-floating",
+      "passed": true,
+      "job_ids": [
+        "26680737"
+      ]
+    },
+    {
+      "name": "BASE-weights",
+      "passed": true,
+      "job_ids": [
+        "26680741"
+      ]
+    },
+    {
+      "name": "BASE-hybrid",
+      "passed": true,
+      "job_ids": [
+        "26680746"
+      ]
+    },
+    {
+      "name": "BASE-io",
+      "passed": true,
+      "job_ids": [
+        "26680752"
+      ]
+    },
+    {
+      "name": "BASE-terrain",
+      "passed": true,
+      "job_ids": [
+        "26680754"
+      ]
+    }
+  ],
+  "mutation_restored": {
+    "passed": true,
+    "job_ids": [
+      "26682189"
+    ]
+  }
+}
