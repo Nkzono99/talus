@@ -42,6 +42,10 @@ void Cell::geometry() {
   grad[2] = (1 / det) * cross(c, a);
   grad[3] = (1 / det) * cross(a, b);
   grad[0] = -1. * (grad[1] + grad[2] + grad[3]);
+  double gradient_norm = 1;
+  for (const auto &g : grad)
+    gradient_norm = std::max(gradient_norm, std::abs(g[0]) + std::abs(g[1]) + std::abs(g[2]));
+  walk_error_scale = 64 * std::numeric_limits<double>::epsilon() * gradient_norm;
 }
 std::array<double, 4> Cell::barycentric(const V3 &p) const {
   // Subtract the cell-local origin before applying the inverse element map.
@@ -65,6 +69,23 @@ double Cell::barycentric_tolerance(const V3 &p, double floor) const {
 }
 V3 Cell::center() const {
   return .25 * (x[0] + x[1] + x[2] + x[3]);
+}
+std::array<double, 4> WalkCell::barycentric(const V3 &p) const {
+  std::array<double, 4> l{};
+  for (int i = 1; i < 4; ++i) l[i] = dot(grad[i], p - x0);
+  l[0] = 1 - l[1] - l[2] - l[3];
+  return l;
+}
+double WalkCell::barycentric_tolerance(const V3 &p, double floor) const {
+  double error = 0;
+  for (const auto &g : grad) {
+    double scale = 1;
+    for (int d = 0; d < 3; ++d) scale += std::abs(g[d]) * (std::abs(p[d]) + std::abs(x0[d]));
+    error = std::max(error, 8 * std::numeric_limits<double>::epsilon() * scale);
+  }
+  require(is_finite(error) && error < .01,
+          "Cell coordinates cannot resolve particle positions: translate mesh closer to origin");
+  return std::max(floor, error);
 }
 
 RawMesh make_slab(int n, double amplitude, double grading, bool dielectric) {
@@ -564,6 +585,7 @@ Mesh distribute(RawMesh raw, MPI_Comm comm, MeshOptions options) {
 }
 
 void Mesh::refresh_local_nodes() {
+  refresh_walk_cells();
   std::map<PetscInt, Node> nodes;
   for (const auto &node : field_nodes)
     nodes.emplace(node.vertex, node);
@@ -580,5 +602,10 @@ void Mesh::refresh_local_nodes() {
   for (auto &c : cells)
     for (int i = 0; i < 4; ++i)
       c.node[i] = index.at(c.vertex[i]);
+}
+void Mesh::refresh_walk_cells() {
+  walk_cells.clear();
+  walk_cells.reserve(cells.size());
+  for (const auto &c : cells) walk_cells.emplace_back(c);
 }
 } // namespace ps

@@ -141,3 +141,38 @@ site PETScの56Bでは、saved post-A2から最終実装へのadvance時間は
 この値は複数の変更を合わせた比較であり、個々の最適化の寄与を分離したものではない。
 試験コマンド、job ID、全実測値、丸め差は
 [性能検証reference](results/performance_validation.json)とTask BのREPORT.mdに記録した。
+
+## 2026-11-09 P1 粒子カーネル
+
+SysB gr20001b、optimized PETSc 3.22.4、base300748c、各20 warm-up後の201 step。最終採用版と同一allocationのbaseを比較。
+
+| ケース | base ms/step | 採用版 ms/step | 短縮率 | ns/particle-step (base → 採用版) |
+|---|---:|---:|---:|---:|
+| C1 8×1 | 105.601 | 84.044 | 20.41% | 119.635 → 95.250 |
+| C1 16×1 | 58.660 | 45.137 | 23.05% | 66.456 → 51.155 |
+| 56B 16×1 | 645.212 | 554.734 | 14.02% | 65.723 → 56.507 |
+
+訪問数を使う負荷モデル、affine endpointと安全slow path、面ごとの並列出生と同分布の新flux sampler、280B walk cacheを採用した。
+`-balance_walk_weight 1` が既定で、有限・非負を起動時に検証する。0で旧粒子数モデル。threshold=1.15とmin_improvement=.05は維持する。
+samplerの乱数消費列は旧版と変わる。KS各100万標本×8条件は最大D=.001815<.0035、出生時刻・速度momentも合格。
+面のstream keyとID/台帳の確定順はthread数・workerの訪問順に依存しない。分布と再開時の注意は[乱数の説明](random_numbers.md)を参照。
+
+逐次試作の差分（正は短縮率、8-rankは項目ごとのpair、16-rankは同一allocation）。
+
+| 項目 | C1 8×1 ms/step (短縮率) | C1 16×1 | 56B 16×1 |
+|---|---:|---:|---:|
+| load | 105.388 → 98.844 (+6.21%) | 57.168 → 57.075 (+0.16%) | 622.221 → 620.809 (+0.23%) |
+| walk | 105.017 → 100.447 (+4.35%) | 57.075 → 54.984 (+3.66%) | 620.809 → 636.206 (-2.48%) |
+| sources | 100.447 → 92.455 (+7.96%) | 54.984 → 49.355 (+10.24%) | 636.206 → 580.769 (+8.71%) |
+| diagnostics | 85.452 → 84.654 (+0.93%) | 49.355 → 48.533 (+1.67%) | 580.769 → 572.736 (+1.38%) |
+| hot | 84.654 → 82.002 (+3.13%) | 48.533 → 48.529 (+0.01%) | 572.736 → 530.416 (+7.39%) |
+
+diagnosticsのdeposit momentsは全ケース2%未満のため撤去した。最終版のkickループとdeposit本体はbaseと同じ。
+56B walk の独立repeatは 645.399 → 661.263 ms/step（-2.46%）。
+初回56B walkの全stepは2.48%増えた一方、traceは9.995→9.709 ns/particle-step。ケースごとの数値を区別し、共通の改善率とはしない。
+C1 walk traceは8rankで35.453→30.512、16rankで14.519→13.024 ns/particle-step。hot cache追加のtraceは各28.737→25.662、12.868→12.238、56B10.397→9.065。
+hot追加前後のdeposit全phase合計は各26.409→26.515、15.929→16.111、13.609→13.630 ns/particle-step。
+
+walk cacheはx0/grad/material/boundary/neighbor/shiftを280Bで保持し、既存の448B CellをAPI互換のため併存させる。Cell自体の省メモリ化ではない。
+生成/restart/retag/rebalanceで更新される。外部コードでmesh.cellsを直接編集した場合は `refresh_local_nodes()`（node変更を含まなければ `refresh_walk_cells()`）を呼ぶ。
+非source段階の診断差は最大2.56e-13（floor=1相対）、fast 20/20 PASS。詳細・raw・棄却prototypeはP1成果物 `.p1-profile/REPORT.md`、`runs/`、`stage-metrics.json`。

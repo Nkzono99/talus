@@ -223,6 +223,7 @@ int main(int argc, char **argv) {
       "-weight_merge_max_ratio 1 : merged/birth weight cap (0 disables)\n"
       "-balance_initial true -balance_every 20 -balance_threshold 1.15\n"
       "-balance_cell_weight 4 -balance_particle_weight 1 -balance_min_improvement 0.05\n"
+      "-balance_walk_weight 1 (previous-step visits; 0 restores particle counts)\n"
       "-particle_sort_every 0 : stable cell sort interval (0 disables)\n"
       "-options_file cases/dielectric.opts : load a PETSc options file\n"
       "-allow_unused_options false : reject unknown or mode-inapplicable options at startup\n"
@@ -406,6 +407,7 @@ int main(int argc, char **argv) {
     balance.every = int_option("-balance_every", balance.every);
     balance.cell_weight = real_option("-balance_cell_weight", balance.cell_weight);
     balance.particle_weight = real_option("-balance_particle_weight", balance.particle_weight);
+    balance.walk_weight = real_option("-balance_walk_weight", balance.walk_weight);
     balance.threshold = real_option("-balance_threshold", balance.threshold);
     balance.min_improvement = real_option("-balance_min_improvement", balance.min_improvement);
     balance.validate();
@@ -605,6 +607,7 @@ int main(int argc, char **argv) {
                << "\nbalance_initial=" << balance.initial << "\nbalance_every=" << balance.every
                << "\nbalance_cell_weight=" << balance.cell_weight
                << "\nbalance_particle_weight=" << balance.particle_weight
+               << "\nbalance_walk_weight=" << balance.walk_weight
                << "\nbalance_threshold=" << balance.threshold
                << "\nbalance_min_improvement=" << balance.min_improvement << '\n';
         config << "particle_sort_every=" << particle_sort_every << '\n';

@@ -56,6 +56,31 @@ bit fieldは重ならず、各用途のstream番号は衝突しない。上限�
 `std::normal_distribution` は使わない。整数列の再現性と、libm・場solverを含む
 浮動小数計算全体のbitwise再現性は区別する。
 
+## 2026-11-09: 境界源と流束速度
+
+流入・光電子・熱電子の標本生成を面単位で並列化した。面の stream key は従来どおり
+`(seed, cell_id, face, step)`。worker は位置・速度・出生時刻だけを作り、完了後に
+セル・面・粒子種・出生順で ID、粒子配列、表面電荷、観測量、エネルギー台帳を更新する。
+`-verify_hybrid` は1 threadの順方向と指定thread数の逆方向生成を比較し、
+出生位置・速度・残り時間・ID・RNG状態・台帳のbit一致を検査する。
+
+法線速度は `v>0` で `v exp(-(v-mean)^2/(2 sigma^2))` に比例する流束分布を保つ。
+`mean=0` は Rayleigh 逆変換、`mean>0` は Gaussian と shifted Rayleigh の混合棄却法を使い、
+60回の erfc 二分探索を除いた。`mean<0` の既存 Gamma-envelope 法と冷たい流入は維持する。
+正の `a=mean/sigma` では、質量 `a sqrt(2 pi)` の全 Gaussian と質量1の shifted Rayleigh を提案する。
+Gaussian は `x>0` で `min(x/a,1)` の確率で受理する。両成分の受理密度の和は
+`x exp(-(x-a)^2/2)` に厳密に比例するため、旧 inverse-CDF と同じ目標分布になる。
+
+旧 sampler と独立streamで各100万標本、8組の mean/sigma を比較した two-sample KS 検査は
+全て `D<0.0035`、最大 `D=0.001815`。閾値の同時棄却確率の保守的上限は8組合計で `8e-5` 未満。
+KSは有限標本の実装検査であり、分布の同一性は上の受理密度から確認する。
+異方的流入・出生時刻・面位置・出生時の半kickのmoment検査も維持する。
+
+**同じseedでも旧 samplerとの粒子列・以後の出生数や確率過程は一致しない。**
+変わるのは標本化の列で、分布や保存則ではない。PCG recurrence、stream割当、保存するRNG状態の形式と
+`random_algorithm` 名は変えない。旧checkpointを読めるが、再開後の新しい標本から新samplerを使う。
+測定条件・数値差は[性能記録](performance.md)を参照する。
+
 ## メモリと checkpoint
 
 本家 `pcg64` は128-bit状態とstream情報を持つ。粒子に常駐させるのは

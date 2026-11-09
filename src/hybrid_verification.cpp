@@ -129,6 +129,49 @@ void emission_order(MPI_Comm comm) {
   if (!mesh.rank)
     std::cout << "PASS secondary_birth_order count=" << count << " fingerprint=" << fingerprint << '\n';
 }
+void source_order(MPI_Comm comm) {
+  auto mesh = distribute_slab(6, 0, 1, false, comm);
+  Field field(mesh);
+  std::fill(field.electric.begin(), field.electric.end(), V3{.1, -.2, .3});
+  Physics model;
+  Species electron, ion;
+  electron.name = "electron"; electron.ppc = 0; electron.macro_weight = 1e-4;
+  electron.inflow_tags = {11}; electron.drift = {.2, -.1, -.7};
+  ion = electron; ion.name = "ion"; ion.charge = 1; ion.mass = 25;
+  model.species = {electron, ion}; model.magnetic = {.1, .2, .3};
+  auto &law = model.surfaces[10];
+  law.photo_flux = .7; law.thermal_flux = .4; law.emitted_species = 0;
+  law.photo_temperature = .2; law.thermal_temperature = .1;
+  ParticleSet serial(mesh), reversed(mesh);
+  serial.configure(model); reversed.configure(model);
+#ifdef _OPENMP
+  const int threads = thread_count();
+  omp_set_num_threads(1);
+#endif
+  serial.inject_sources(field, .2, 17);
+#ifdef _OPENMP
+  omp_set_num_threads(threads);
+#endif
+  reversed.inject_sources(field, .2, 17, true);
+  bool same = serial.particles.size() == reversed.particles.size() &&
+              serial.birth_counter == reversed.birth_counter && serial.surface == reversed.surface &&
+              serial.external_charge == reversed.external_charge && serial.external_energy == reversed.external_energy &&
+              serial.emitted_energy == reversed.emitted_energy && serial.electrode_charge == reversed.electrode_charge &&
+              serial.injected == reversed.injected && serial.emitted == reversed.emitted;
+  std::uint64_t fingerprint = 0;
+  for (std::size_t i = 0; same && i < serial.particles.size(); ++i) {
+    const auto &a = serial.particles[i], &b = reversed.particles[i];
+    same = a.id == b.id && a.random_state == b.random_state && a.x == b.x && a.v == b.v &&
+           a.species == b.species && a.cell == b.cell && a.remaining == b.remaining &&
+           a.end_kick == b.end_kick && a.segment_electric == b.segment_electric;
+    fingerprint ^= a.id * 0x9e3779b97f4a7c15ULL ^ a.random_state[0] ^ a.random_state[1];
+  }
+  const auto count = serial.count();
+  check(same && count > 1000, "source births/IDs/ledgers independent of threads and face traversal", comm);
+  MPI_Allreduce(MPI_IN_PLACE, &fingerprint, 1, MPI_UINT64_T, MPI_BXOR, comm);
+  if (!mesh.rank)
+    std::cout << "PASS source_birth_order count=" << count << " fingerprint=" << fingerprint << '\n';
+}
 } // namespace
 void verify_hybrid(MPI_Comm comm) {
   int rank;
@@ -168,6 +211,7 @@ void verify_hybrid(MPI_Comm comm) {
   compare_meshes(4, true, {}, true, comm);
   matrix_free(comm);
   emission_order(comm);
+  source_order(comm);
   if (!rank)
     std::cout << "HYBRID VERIFICATIONS PASSED threads=" << active << '\n';
 }
