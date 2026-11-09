@@ -34,7 +34,7 @@ MPI 領域分割と rank 内 OpenMP に対応し、組込メッシュは初期�
 - [数値条件の起動時報告・捕捉反射・入力検査・異常終了の診断](docs/defect_fixes.md)
 - [表面の種別電流・時間平均・consistent flux・等重み初期ロード](docs/surface_observables.md)
 - [地形の光電子放出と幾何学的な影](docs/photo_shadowing.md): 方向付き光源は既定で影を計算する。
-- [複数物体・基本形状・OBJ の入力と局所細分化](docs/geometry.md)
+- [複数物体・基本形状・OBJ の入力、局所細分化と実メッシュの可視化](docs/geometry.md)
 - [次の開発段階と合格条件](docs/roadmap.md)
 
 初期 MVP (`5f5094b`) の測定: 1/2/4 rank の数値・出力比較、Gmsh 球形誘電体の 40 step、

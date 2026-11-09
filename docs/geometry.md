@@ -161,6 +161,77 @@ JSON は展開済み設定、入力 TOML/OBJ とメッシュの SHA256、Gmsh �
 
 検証コマンドと結果は [geometry_validation.md](geometry_validation.md) を参照。
 
+## 実際のメッシュを可視化する
+
+既存の生成器で作った球状誘電体のメッシュを示す。青はプラズマ、橙は誘電体。
+1,115節点・5,738個の四面体を持つ、[保存済みの実データ](manuscript/figures/data/mesh_sphere.msh)である。
+
+![球状誘電体の実メッシュ：3D表示と中央断面](manuscript/figures/generated/mesh_sphere.png)
+
+| パネル | 表示しているもの |
+| --- | --- |
+| (a) 表面 | プラズマと誘電体が共有する元の三角形762枚 |
+| (b) 3D切り開き | 重心が y≥0.5 にある四面体だけを残した露出面。凹凸は元の要素面 |
+| (c) 中央断面 | 元の全四面体と平面 y=0.5 の交差。三角形573個と四角形162個 |
+| (d) 界面の拡大 | (c) の破線枠。両材料の面が一致し、表面の近くで細かくなる |
+
+三次元の四面体を切るため、断面には四角形も現れる。これは六面体要素や別に生成した
+二次元メッシュではない。誘電体内部にも要素があるのは、内部の電位も FEM で解くため。
+形状と格子分割を示す例で、電場・粒子・帯電を計算した結果ではない。
+
+[単独の PDF](manuscript/figures/generated/mesh_sphere.pdf) と
+[回転できる HTML](manuscript/build/mesh_sphere.html) も作成している。
+HTML は生成物なので checkout のみでは存在しない場合がある。
+手元のブラウザーで開くと、ドラッグで回転、スクロールで拡大でき、
+「表面の三角形」「四面体の切り開き」「平面との交差」を切り替えられる。
+JavaScript をファイル内に含め、外部 CDN に接続しない。
+
+任意の一次四面体 Gmsh メッシュにも `scripts/plot_mesh.py` を使える。
+対応する体積タグは1（プラズマ）と2（誘電体）、表示する共有界面は tag 30。
+切断軸は `--slice-axis x|y|z`、位置は `--slice-value` で指定する。
+位置を省略すると、その軸のメッシュ範囲の中央となる。
+大規模なメッシュの全体を読むため、描画も計算ノードで実行する。
+
+```bash
+# リポジトリルートから、通常PCまたは計算ノード内で実行
+# 静止画: requirements-tools.txt の gmsh / numpy / matplotlib を使用
+.venv/bin/python scripts/plot_mesh.py runs/objects.msh \
+  --output runs/objects_view --slice-axis y --slice-value 0.5
+# -> objects_view.png / objects_view.pdf / objects_view.json
+```
+
+原稿の図を再生成する場合:
+
+```bash
+# 保存済みメッシュを使うなら生成器の呼び出しは不要。
+# --force はこの例の既存メッシュ・JSONを明示的に更新する指定。
+.venv/bin/python scripts/make_geometry.py \
+  docs/manuscript/figures/data/mesh_sphere.toml \
+  docs/manuscript/figures/data/mesh_sphere.msh --quiet --force
+.venv/bin/python scripts/plot_mesh.py \
+  docs/manuscript/figures/data/mesh_sphere.msh \
+  --output docs/manuscript/figures/generated/mesh_sphere
+```
+
+HTML の生成には追加で `plotly` が必要。今回使用した版は7.1.0で、
+既存の仮想環境を変えず、原稿の `build/` 内へ隔離した。
+
+```bash
+uv pip install --python .venv/bin/python \
+  --target docs/manuscript/build/mesh-tools plotly==7.1.0
+PYTHONPATH=docs/manuscript/build/mesh-tools .venv/bin/python scripts/plot_mesh.py \
+  docs/manuscript/figures/data/mesh_sphere.msh \
+  --output docs/manuscript/figures/generated/mesh_sphere \
+  --html docs/manuscript/build/mesh_sphere.html
+```
+
+生成器の目標寸法は表面で0.045、遠方で0.18（いずれも規格化長さ）。
+設定と元のメッシュを原稿に同梱し、Gmsh の版・入力と出力のハッシュを
+[生成記録](manuscript/figures/data/mesh_sphere.mesh.json)へ保存している。
+Gmsh の版や設定を変えると節点・要素数が変わりうるので、再生成時は図と本文の数値を
+合わせて更新する。切り出しの面積と元メッシュの材料共有面は
+[作図記録](manuscript/figures/generated/mesh_sphere.json)で確認できる。
+
 ## 地面・掘削・接地物体の terrain generator
 
 `scripts/make_terrain.py` は地面 `z=0`、その下の固体、上方 reservoir を一体で作る。
