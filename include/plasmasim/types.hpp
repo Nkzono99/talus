@@ -1,4 +1,5 @@
 #pragma once
+#include "numeric.hpp"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -37,9 +38,14 @@ inline void require(bool condition, const std::string &message) {
   if (!condition)
     throw std::runtime_error(message);
 }
+// Literal diagnostics must not allocate a std::string on successful hot paths.
+inline void require(bool condition, const char *message) {
+  if (!condition)
+    throw std::runtime_error(message);
+}
 inline int mpi_count(std::size_t n) {
   require(n <= static_cast<std::size_t>(std::numeric_limits<int>::max()),
-          "MPI message exceeds INT_MAX; split the mesh/run (MVP I/O limit)");
+          "MPI record/index count exceeds INT_MAX");
   return static_cast<int>(n);
 }
 inline double global_sum(double x, MPI_Comm comm) {

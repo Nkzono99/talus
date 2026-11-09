@@ -1,0 +1,355 @@
+"""Prepare a conforming plasma/dielectric Gmsh mesh from a TOML scene.
+
+Usage: python scripts/make_geometry.py cases/geometry/objects.toml runs/objects.msh
+Python >= 3.11, numpy and gmsh are required. Run on a compute node on KUDPC.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import tempfile
+import tomllib
+
+import gmsh
+import numpy as np
+
+from obj_surface import read_obj
+
+
+def _table(value, allowed, label):
+    if not isinstance(value, dict):
+        raise ValueError(f"{label}: expected a table")
+    unknown = set(value) - set(allowed)
+    if unknown:
+        raise ValueError(f"{label}: unknown keys {sorted(unknown)}")
+    return value
+
+
+def _number(value, label, positive=False):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{label}: expected a finite number")
+    if positive and value <= 0:
+        raise ValueError(f"{label}: must be positive")
+    return float(value)
+
+
+def _vector(value, label, positive=False):
+    if not isinstance(value, list) or len(value) != 3:
+        raise ValueError(f"{label}: expected three numbers")
+    return [_number(v, label, positive) for v in value]
+
+
+def read_scene(path):
+    path = Path(path).resolve()
+    scene = _table(tomllib.loads(path.read_text()), {"domain", "mesh", "objects"}, "scene")
+    domain = _table(scene.get("domain", {}), {"min", "max", "boundary"}, "domain")
+    lo = _vector(domain.get("min", [0, 0, 0]), "domain.min")
+    hi = _vector(domain.get("max", [1, 1, 1]), "domain.max")
+    if any(b <= a for a, b in zip(lo, hi)):
+        raise ValueError("domain.max must exceed domain.min in every direction")
+    boundary = domain.get("boundary", "electrodes")
+    if boundary not in ("electrodes", "open"):
+        raise ValueError("domain.boundary must be 'electrodes' or 'open'")
+    span = min(b - a for a, b in zip(lo, hi))
+    mesh = _table(scene.get("mesh", {}),
+                  {"surface_size", "bulk_size", "distance_min", "distance_max"}, "mesh")
+    sizes = {key: _number(mesh.get(key, default * span), f"mesh.{key}", positive=True)
+             for key, default in (("surface_size", .05), ("bulk_size", .14),
+                                  ("distance_max", .25))}
+    sizes["distance_min"] = _number(mesh.get("distance_min", .04 * span), "mesh.distance_min")
+    if sizes["surface_size"] > sizes["bulk_size"]:
+        raise ValueError("mesh.surface_size must not exceed mesh.bulk_size")
+    if not 0 <= sizes["distance_min"] < sizes["distance_max"]:
+        raise ValueError("require 0 <= mesh.distance_min < mesh.distance_max")
+    objects = scene.get("objects", [])
+    if not isinstance(objects, list) or not objects:
+        raise ValueError("at least one [[objects]] table is required")
+    normalized, names = [], set()
+    params = {"sphere": {"radius"}, "ellipsoid": {"radii"}, "box": {"size"},
+              "cylinder": {"radius", "height"}, "obj": {"path"}}
+    for index, obj in enumerate(objects):
+        label = f"objects[{index}]"
+        if (not isinstance(obj, dict) or not isinstance(obj.get("shape"), str)
+                or obj["shape"] not in params):
+            raise ValueError(f"{label}.shape must be one of {sorted(params)}")
+        shape = obj["shape"]
+        _table(obj, {"name", "shape", "position", "scale", "rotation_deg", "surface_size"}
+               | params[shape], label)
+        name = obj.get("name", f"object_{index}")
+        if not isinstance(name, str) or not name.strip() or name in names:
+            raise ValueError(f"{label}.name must be a unique, nonempty string")
+        names.add(name)
+        item = {"name": name, "shape": shape}
+        for key, default in (("position", [0, 0, 0]), ("rotation_deg", [0, 0, 0])):
+            item[key] = _vector(obj.get(key, default), f"{label}.{key}")
+        scale = obj.get("scale", [1, 1, 1])
+        if isinstance(scale, (int, float)):
+            scale = [scale] * 3
+        item["scale"] = _vector(scale, f"{label}.scale", positive=True)
+        item["surface_size"] = _number(obj.get("surface_size", sizes["surface_size"]),
+                                       f"{label}.surface_size", positive=True)
+        if item["surface_size"] > sizes["bulk_size"]:
+            raise ValueError(f"{label}.surface_size must not exceed mesh.bulk_size")
+        for key in params[shape]:
+            if key not in obj:
+                raise ValueError(f"{label}.{key} is required for {shape}")
+            if key == "path":
+                if not isinstance(obj[key], str) or not obj[key]:
+                    raise ValueError(f"{label}.path must be a filename")
+                item[key] = str((path.parent / obj[key]).resolve())
+            elif key in ("size", "radii"):
+                item[key] = _vector(obj[key], f"{label}.{key}", positive=True)
+            else:
+                item[key] = _number(obj[key], f"{label}.{key}", positive=True)
+        normalized.append(item)
+    return {"domain": {"min": lo, "max": hi, "boundary": boundary},
+            "mesh": sizes, "objects": normalized}
+
+
+def _obj_volumes(path):
+    """Build planar OCC faces sharing edges, then one volume per closed shell."""
+    surface = read_obj(Path(path))
+    occ = gmsh.model.occ
+    used = sorted({v for face in surface.faces for v in face})
+    points = {v: occ.addPoint(*surface.vertices[v]) for v in used}
+    edges, faces = {}, []
+    for face in surface.faces:
+        curves = []
+        for a, b in zip(face, face[1:] + face[:1]):
+            key = min(a, b), max(a, b)
+            if key not in edges:
+                edges[key] = occ.addLine(points[key[0]], points[key[1]])
+            curves.append(edges[key] if a < b else -edges[key])
+        faces.append(occ.addPlaneSurface([occ.addCurveLoop(curves)]))
+    volumes = []
+    for shell, expected in zip(surface.shells, surface.volumes):
+        volume = occ.addVolume([occ.addSurfaceLoop([faces[i] for i in shell])])
+        actual = occ.getMass(3, volume)
+        if actual <= 0 or not math.isclose(actual, expected, rel_tol=1e-7, abs_tol=1e-15):
+            raise ValueError(f"{path}: CAD shell volume disagrees with OBJ; check surface intersections")
+        volumes.append(volume)
+    return volumes, {"vertices": len(used), "polygons": len(faces),
+                     "shells": len(volumes), "reference_volume": sum(surface.volumes),
+                     "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest()}
+
+
+def _object_volumes(obj):
+    occ = gmsh.model.occ
+    shape = obj["shape"]
+    details = {}
+    if shape == "obj":
+        volumes, details = _obj_volumes(obj["path"])
+    elif shape == "sphere":
+        volumes = [occ.addSphere(0, 0, 0, obj["radius"])]
+        details["reference_volume"] = 4 * math.pi * obj["radius"]**3 / 3
+    elif shape == "ellipsoid":
+        volumes = [occ.addSphere(0, 0, 0, 1)]
+        occ.dilate([(3, volumes[0])], 0, 0, 0, *obj["radii"])
+        details["reference_volume"] = 4 * math.pi * math.prod(obj["radii"]) / 3
+    elif shape == "box":
+        volumes = [occ.addBox(*[-v / 2 for v in obj["size"]], *obj["size"])]
+        details["reference_volume"] = math.prod(obj["size"])
+    else:  # cylinder, local axis z and midpoint at the origin
+        volumes = [occ.addCylinder(0, 0, -obj["height"] / 2, 0, 0, obj["height"], obj["radius"])]
+        details["reference_volume"] = math.pi * obj["radius"]**2 * obj["height"]
+    entities = [(3, v) for v in volumes]
+    if obj["scale"] != [1, 1, 1]:
+        occ.dilate(entities, 0, 0, 0, *obj["scale"])
+    for axis, degrees in enumerate(obj["rotation_deg"]):
+        if degrees:
+            direction = [int(d == axis) for d in range(3)]
+            occ.rotate(entities, 0, 0, 0, *direction, math.radians(degrees))
+    occ.translate(entities, *obj["position"])
+    details["reference_volume"] *= math.prod(obj["scale"])
+    return volumes, details
+
+
+def _surfaces(volumes):
+    return {tag for dim, tag in gmsh.model.getBoundary([(3, v) for v in volumes],
+                                                     combined=False, oriented=False) if dim == 2}
+
+
+def _build(scene):
+    occ = gmsh.model.occ
+    lo, hi = (np.array(scene["domain"][key]) for key in ("min", "max"))
+    tolerance = max(2e-7, float(np.max(hi - lo)) * 1e-8)
+    box = occ.addBox(*lo, *(hi - lo))
+    objects, sources, details = [], [], []
+    for obj in scene["objects"]:
+        volumes, extra = _object_volumes(obj)
+        for volume in volumes:
+            bounds = np.array(occ.getBoundingBox(3, volume))
+            if np.any(bounds[:3] <= lo + tolerance) or np.any(bounds[3:] >= hi - tolerance):
+                raise ValueError(f"{obj['name']}: object must lie strictly inside the domain with a gap")
+        objects.append(volumes)
+        sources.extend((3, v) for v in volumes)
+        details.append({**obj, **extra, "cad_volume": sum(occ.getMass(3, v) for v in volumes)})
+    _, mapping = occ.fragment([(3, box)], sources)
+    occ.synchronize()
+    domain = {tag for dim, tag in mapping[0] if dim == 3}
+    pieces, solid = [], set()
+    for mapped in mapping[1:]:
+        tags = {tag for dim, tag in mapped if dim == 3}
+        if not tags or not tags <= domain or solid & tags:
+            raise ValueError("objects overlap or shells are nested; use separate, disjoint solids")
+        solid.update(tags)
+        pieces.append(tags)
+    plasma = domain - solid
+    if len(plasma) != 1:
+        raise ValueError("geometry must leave one connected plasma volume")
+    # Reject contacts, including an edge/point contact, after Boolean fragmentation.
+    boundaries = []
+    for tags in pieces:
+        b = _surfaces(tags)
+        curves = {abs(t) for d, t in gmsh.model.getBoundary([(2, t) for t in b],
+                                                          combined=False) if d == 1}
+        points = {abs(t) for d, t in gmsh.model.getBoundary([(1, t) for t in curves],
+                                                          combined=False) if d == 0}
+        boundary = {(2, t) for t in b} | {(1, t) for t in curves} | {(0, t) for t in points}
+        if any(boundary & other for other in boundaries):
+            raise ValueError("objects touch; leave a finite plasma gap between closed shells")
+        boundaries.append(boundary)
+    interface = _surfaces(solid)
+    plasma_boundary = _surfaces(plasma)
+    if not interface <= plasma_boundary:
+        raise ValueError("every dielectric surface must border plasma; cavities/nested shells are unsupported")
+    exterior = plasma_boundary - interface
+    groups = {10: [], 11: [], 20: [], 30: sorted(interface), 50: []}
+    for surface in sorted(exterior):
+        z = occ.getCenterOfMass(2, surface)[2]
+        tag = (50 if scene["domain"]["boundary"] == "open" else
+               10 if abs(z - lo[2]) < tolerance else 11 if abs(z - hi[2]) < tolerance else 20)
+        groups[tag].append(surface)
+    for dim, tag, entities, name in [(3, 1, sorted(plasma), "plasma"), (3, 2, sorted(solid), "dielectric")]:
+        gmsh.model.addPhysicalGroup(dim, entities, tag, name)
+    for tag, surfaces in groups.items():
+        if surfaces:
+            gmsh.model.addPhysicalGroup(2, surfaces, tag)
+    offset, fields = 0, []
+    sizes = scene["mesh"]
+    for obj, original, info in zip(scene["objects"], objects, details):
+        volumes = set().union(*pieces[offset:offset + len(original)])
+        offset += len(original)
+        surfaces = sorted(_surfaces(volumes))
+        info["volume_entities"] = sorted(volumes)
+        info["surface_entities"] = surfaces
+        distance = gmsh.model.mesh.field.add("Distance")
+        gmsh.model.mesh.field.setNumbers(distance, "SurfacesList", surfaces)
+        gmsh.model.mesh.field.setNumber(distance, "Sampling", 100)
+        threshold = gmsh.model.mesh.field.add("Threshold")
+        for key, value in (("InField", distance), ("SizeMin", obj["surface_size"]),
+                           ("SizeMax", sizes["bulk_size"]), ("DistMin", sizes["distance_min"]),
+                           ("DistMax", sizes["distance_max"])):
+            gmsh.model.mesh.field.setNumber(threshold, key, value)
+        fields.append(threshold)
+    minimum = gmsh.model.mesh.field.add("Min")
+    gmsh.model.mesh.field.setNumbers(minimum, "FieldsList", fields)
+    gmsh.model.mesh.field.setAsBackgroundMesh(minimum)
+    return details, {1: sorted(plasma), 2: sorted(solid)}, groups
+
+
+def _measure(scene, materials, details, groups):
+    node_tags, coordinates, _ = gmsh.model.mesh.getNodes()
+    order = np.argsort(node_tags)
+    node_tags, points = node_tags[order], coordinates.reshape(-1, 3)[order]
+    counts, volumes, quality = {}, {}, []
+    for material, entities in materials.items():
+        counts[material], volumes[material] = 0, 0.0
+        for entity in entities:
+            types, element_tags, nodes = gmsh.model.mesh.getElements(3, entity)
+            if list(types) != [4] or len(element_tags[0]) == 0:
+                raise ValueError(f"volume {entity} was not meshed with linear tetrahedra")
+            x = points[np.searchsorted(node_tags, nodes[0])].reshape(-1, 4, 3)
+            determinants = np.einsum("ij,ij->i", x[:, 1] - x[:, 0],
+                                     np.cross(x[:, 2] - x[:, 0], x[:, 3] - x[:, 0]))
+            scale = np.max(np.linalg.norm(x[:, 1:] - x[:, :1], axis=2), axis=1)
+            if np.any(~np.isfinite(determinants)) or np.any(determinants <= 1e-12 * scale**3):
+                raise ValueError(f"volume {entity}: inverted or ill-conditioned tetrahedra")
+            counts[material] += len(x)
+            volumes[material] += float(np.sum(determinants) / 6)
+            quality.extend(gmsh.model.mesh.getElementQualities(element_tags[0]).tolist())
+    expected = math.prod(b - a for a, b in zip(scene["domain"]["min"], scene["domain"]["max"]))
+    if not math.isclose(sum(volumes.values()), expected, rel_tol=1e-8):
+        raise ValueError("tetrahedral volume does not match the domain; check surface intersections")
+    for info in details:
+        info["mesh_volume"] = float(sum(gmsh.model.mesh.getElementQualities(
+            gmsh.model.mesh.getElements(3, entity)[1][0], "volume").sum()
+            for entity in info["volume_entities"]))
+        # OCC mass integration itself is approximate for transformed curved CAD.
+        # Use analytic primitive volumes / signed OBJ polygon integrals instead.
+        info["relative_volume_error"] = info["mesh_volume"] / info["reference_volume"] - 1
+    triangles = {}
+    for tag, entities in groups.items():
+        if entities:
+            triangles[tag] = sum(len(gmsh.model.mesh.getElementsByType(2, entity)[0]) for entity in entities)
+    return {"nodes": len(node_tags), "tetrahedra": counts, "volume": volumes,
+            "boundary_triangles": triangles, "min_sicn": min(quality)}
+
+
+def generate(config, output, *, force=False, quiet=False):
+    config, output = Path(config).resolve(), Path(output).resolve()
+    if output.suffix.lower() != ".msh":
+        raise ValueError("output filename must end in .msh")
+    report_path = output.with_suffix(".mesh.json")
+    scene = read_scene(config)
+    inputs = {config} | {Path(o["path"]) for o in scene["objects"] if o["shape"] == "obj"}
+    if output in inputs or report_path in inputs:
+        raise ValueError("output must not replace an input file")
+    for path in (output, report_path):
+        if path.exists() and not force:
+            raise FileExistsError(f"{path} already exists; choose a new path or use --force")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    gmsh.initialize([], readConfigFiles=False)
+    temporary = []
+    try:
+        gmsh.option.setNumber("General.Terminal", 0 if quiet else 1)
+        gmsh.option.setNumber("General.NumThreads", 1)
+        gmsh.model.add(config.stem)
+        details, materials, groups = _build(scene)
+        for name, value in (("Mesh.MeshSizeExtendFromBoundary", 0), ("Mesh.MeshSizeFromPoints", 0),
+                            ("Mesh.MeshSizeFromCurvature", 0), ("Mesh.ElementOrder", 1),
+                            ("Mesh.Algorithm3D", 1), ("Mesh.MshFileVersion", 2.2), ("Mesh.Binary", 0)):
+            gmsh.option.setNumber(name, value)
+        gmsh.model.mesh.generate(3)
+        report = {"schema": 1, "gmsh_version": gmsh.__version__, "config": str(config),
+                  "config_sha256": hashlib.sha256(config.read_bytes()).hexdigest(),
+                  "scene": scene, "objects": details,
+                  "mesh": _measure(scene, materials, details, groups)}
+        # Only publish after meshing and checks succeeded. Keep prior output on failure.
+        for destination in (output, report_path):
+            fd, name = tempfile.mkstemp(prefix=f".{output.stem}-", suffix=destination.suffix,
+                                        dir=output.parent)
+            os.close(fd)
+            temporary.append(Path(name))
+        gmsh.write(str(temporary[0]))
+        report["mesh_sha256"] = hashlib.sha256(temporary[0].read_bytes()).hexdigest()
+        temporary[1].write_text(json.dumps(report, indent=2) + "\n")
+        os.replace(temporary[0], output)
+        os.replace(temporary[1], report_path)
+        return report
+    finally:
+        gmsh.finalize()
+        for path in temporary:
+            path.unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("config", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--force", action="store_true", help="replace an existing mesh/report only on success")
+    parser.add_argument("--quiet", action="store_true", help="hide Gmsh progress messages")
+    args = parser.parse_args()
+    try:
+        report = generate(args.config, args.output, force=args.force, quiet=args.quiet)
+    except Exception as error:
+        parser.exit(2, f"geometry error: {error}\n")
+    print(f"Wrote {args.output}: {report['mesh']['nodes']} nodes, "
+          f"{sum(report['mesh']['tetrahedra'].values())} tetrahedra; "
+          f"report {args.output.with_suffix('.mesh.json')}")
+
+
+if __name__ == "__main__":
+    main()

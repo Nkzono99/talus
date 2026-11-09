@@ -1,0 +1,24 @@
+# Conductor partly buried in dielectric ground. Use -floating_tags 123.
+[domain]
+x = [-1.0, 1.0]
+y = [-1.0, 1.0]
+z_bottom = -0.75
+z_top = 2.0
+
+[ground]
+eps_r = 4.0
+bottom_tag = 10
+
+[mesh]
+surface_size = 0.12
+bulk_size = 0.4
+distance_max = 0.5
+
+[[features]]
+name = "floating_probe"
+shape = "boulder"
+center = [0.0, 0.0]
+radius = 0.3
+burial_fraction = 0.25
+material = "hole"
+boundary_tag = 123

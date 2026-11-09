@@ -1,0 +1,130 @@
+\chapter{流入分布と上流 reservoir}
+\label{ch:reservoirs}
+
+\section{体積の Maxwell 分布と入射流束}
+初期ロードと外部から供給する分布は独立に指定できる。
+各分布は平均速度 $\vect{u}$、Cartesian 軸に沿う共分散
+$C=\operatorname{diag}(T_x,T_y,T_z)/m$ の Maxwell 分布である。
+正定値の場合の全空間分布は
+\begin{equation}
+ f_M(\vect{v})=\frac{n}{(2\pi)^{3/2}\sqrt{\det C}}
+ \exp\left[-\frac12(\vect{v}-\vect{u})^{\mathsf T}
+                  C^{-1}(\vect{v}-\vect{u})\right].
+ \label{eq:maxwell}
+\end{equation}
+温度ゼロの方向は対応する冷たい極限として扱う。非対角の共分散や任意の分布表は
+現在の流入モデルには含まれない。
+
+境界の内向き法線を $\vect{n}_{\rm in}$ とし、
+$\mu=\vect{n}_{\rm in}\cdot\vect{u}$、
+$s^2=\vect{n}_{\rm in}^{\mathsf T}C\vect{n}_{\rm in}$、$a=\mu/s$ とおく。
+標準正規密度を $\varphi(a)=\exp(-a^2/2)/\sqrt{2\pi}$、累積分布を $\Phi(a)$ とすると
+\begin{equation}
+ \Gamma=\int_{\vect{n}_{\rm in}\cdot\vect{v}>0}
+     (\vect{n}_{\rm in}\cdot\vect{v})f_M(\vect{v})\dd^3v
+ =n\{s\varphi(a)+\mu\Phi(a)\}.
+ \label{eq:influx}
+\end{equation}
+$s=0$ では $\Gamma=n\max(\mu,0)$ である。
+粒子が境界を通過する速度の分布は
+\begin{equation}
+ p_{\rm entry}(\vect{v})=
+ \frac{(\vect{n}_{\rm in}\cdot\vect{v})f_M(\vect{v})}{\Gamma},
+ \quad\vect{n}_{\rm in}\cdot\vect{v}>0
+ \label{eq:entry-distribution}
+\end{equation}
+であり、体積分布を半分に切るだけではない。速い法線速度ほど多く通過する。
+無ドリフト・等方温度の法線速度 $v_n$ は
+\begin{equation}
+ p(v_n)=\frac{v_n}{s^2}\exp\left(-\frac{v_n^2}{2s^2}\right),
+ \quad v_n>0
+ \label{eq:half-flux}
+\end{equation}
+となり、表面放出にもこの流束分布を使う。
+
+\section{斜め面での条件付き標本化}
+異方的 Maxwell 分布を斜めの面へ投影すると、法線と接線の速度に相関が生じる。
+法線の流束分布から $v_n$ を選び、独立に
+$\vect{z}\sim\mathcal N(\vect{u},C)$ を発生させて
+\begin{equation}
+ \vect{v}=\vect{z}+\frac{C\vect{n}_{\rm in}}{s^2}
+                  (v_n-\vect{n}_{\rm in}\cdot\vect{z})
+ \label{eq:conditional}
+\end{equation}
+とすれば、必要な条件付き平均と共分散を保てる。
+$s=0$ の場合は通常の冷たい法線成分を持つ Maxwell 標本を使う。
+外向きドリフトに逆らう流入も式\eqref{eq:influx}の裾として扱い、
+単に負のドリフトだから流入ゼロとはしない。
+
+面積 $A_f$ の三角形から一ステップに注入する期待マクロ粒子数は
+\begin{equation}
+ \nu_f=\frac{\Gamma A_f\Delta t}{w_s},\qquad
+ N_f=\lfloor\nu_f\rfloor+\operatorname{Bernoulli}(\nu_f-\lfloor\nu_f\rfloor).
+ \label{eq:source-count}
+\end{equation}
+面内位置と出生時刻は一様に選ぶ。この個数抽選は平均流束を満たすが、
+分散は端数 $r$ に対して $r(1-r)$ であり、Poisson 個数過程の分散 $\nu_f$ とは異なる。
+物理粒子の shot noise をそのまま模擬するものではない。
+
+\section{電位、流出、密度制御}
+reservoir の速度分布と電位は別々の境界条件である。
+指定電位を与えるか、通常の自然境界を保持するかは計算条件として定める。
+reservoir に指定した面から外へ出る粒子は供給源へ戻ったとみなし、
+その面で反射・二次放出を評価しない。流入密度 $n$ は全 Maxwell 分布の規格化であり、
+領域内の定常密度を直接指定する量ではない。
+
+任意に選べる密度制御では、平面境界からの距離が所定の帯に入る
+重心を持つプラズマ要素を集合 $\mathcal L$ とする。
+入射・戻りを含む全粒子について
+\begin{equation}
+ n_{{\rm meas},s}=\frac{\sum_{p\in\mathcal L,s}w_p}
+                         {\sum_{T\in\mathcal L}|T|}
+ \label{eq:layer-density}
+\end{equation}
+を測る。境界と交差する四面体を切断積分せず、選択要素の全体積を使う。
+面内の入口パッチで投影を制限する処理もないので、制御層の意味はメッシュと
+境界形状を確認して解釈する必要がある。
+
+倍率を $a_s=\exp I_s$ とし、前ステップ完了時の粒子で測った密度から
+\begin{align}
+ I_s^{n+1}&=\operatorname{clip}\left[
+ I_s^n+\frac{\Delta t}{\tau_c}
+       \left(1-\frac{n_{{\rm meas},s}^n}{n_{{\rm target},s}}\right),
+ -\log a_{\max},\log a_{\max}\right],
+ \label{eq:feedback}\\
+ \Gamma_s^{n+1}&=\exp(I_s^{n+1})\Gamma_{M,s}
+ \label{eq:scaled-flux}
+\end{align}
+と更新してから注入する。粒子の削除や既存重みの変更で密度を合わせる方法ではない。
+初期倍率は 1 であり、積分制御の飽和も記録する。
+\input{figures/reservoir}
+
+これは暫定の供給制御であり、外部プラズマの運動方程式ではない。
+制御時間 $\tau_c$ は粒子の通過時間や帯電応答に比べて十分長く選ぶ。
+平均密度が目標に近づいても、Bohm 速度、準中性、境界電場ゼロ、温度分布は拘束されない。
+複数種の独立した制御は流束比も変える。壁電位の理論値と比較するときには
+最終的な倍率を含めた流束を用いる。
+
+\section{一次元シース解からの準備処理}
+外部の定常一次元シースを解く sheath-model を用い、上端高さ $H$ の電位と
+背景電子・イオン・戻り放出電子の内向き数流束を求める準備処理がある。
+この処理は三次元 PIC の実行中に外部解を更新する連成ではない。
+上端は平面で $+z$ 側に置き、流入を $-z$ 向きに与える。
+
+局所の目標数流束を $\Gamma_s^{\rm sh}(H)$、採用する Maxwell 分布の単位密度当たり
+流束を $g_s(\vect{u}_s,T_s)$ とすれば、その規格化密度を
+\begin{equation}
+ n_{M,s}=\frac{\Gamma_s^{\rm sh}(H)}{g_s(\vect{u}_s,T_s)},\qquad
+ \phi_{\rm top}=\phi_{\rm sh}(H)
+ \label{eq:sheath-match}
+\end{equation}
+として与える。上端へ戻る放出電子の流束がゼロなら、その成分の注入もゼロである。
+温かいイオンの外部流体モデルは速度分布を決めないため、局所流速と指定温度から
+ドリフト Maxwell 分布を仮定する。
+
+一致させるのは数流束であり、切断された分布の密度、圧力、エネルギー cutoff を
+一般に再現するわけではない。無ドリフト電子の単純な片側入射で厳密に写せる条件もあるが、
+電位極小の下側やドリフトを持つ集団へ一般化できない。
+また、外部モデルの放出集団は一個の集約源であり、異温度の光電子と二次電子の
+独立した自己無撞着 closure を構成してはいない。
+上端の高さと分布近似を変え、内部の三次元解がそれらに敏感でないか確認する。

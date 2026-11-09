@@ -1,0 +1,7 @@
+# 本番計算向けの暫定設定。通常の既定 rtol=1e-11 は変更しない。
+# 既往の56B slab試験では rtol=1e-6 の phi L2 相対差は約1.2e-6、
+# 電荷収支は維持された。ここでは2桁厳しい1e-8を選ぶ。
+# Task Bのdielectric 40stepではrtol=1e-11に対してphi L2差7.4e-10。
+# 場の精度・長時間の捕捉・FEM-BEMは対象ケースで収束確認すること。
+-ksp_initial_guess_nonzero true
+-ksp_rtol 1e-8

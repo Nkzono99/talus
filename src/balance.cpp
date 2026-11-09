@@ -1,10 +1,14 @@
 #include "plasmasim/balance.hpp"
+#include "plasmasim/distributed.hpp"
 #include <algorithm>
 #include <numeric>
 #include <type_traits>
 
 namespace ps {
 namespace {
+double particle_work(const Particle &p, const BalanceOptions &options) {
+  return options.particle_weight * (1 + options.walk_weight * std::max(0, p.crossings - 1));
+}
 int owner(const std::vector<PetscInt> &cuts, PetscInt order) {
   require(order >= 0 && order < cuts.back(), "Invalid Morton cell index");
   return static_cast<int>(std::upper_bound(cuts.begin(), cuts.end(), order) - cuts.begin()) - 1;
@@ -14,31 +18,6 @@ std::uint64_t sum_count(std::uint64_t n, MPI_Comm comm) {
   MPI_Allreduce(&n, &total, 1, MPI_UINT64_T, MPI_SUM, comm);
   return total;
 }
-template <class T>
-std::vector<T> exchange_packets(const std::vector<std::vector<T>> &outgoing, MPI_Comm comm) {
-  static_assert(std::is_trivially_copyable<T>::value, "Repartition wire format must be POD");
-  const int size = mpi_count(outgoing.size());
-  std::vector<int> sc(size), rc(size), sd(size), rd(size);
-  for (int r = 0; r < size; ++r)
-    sc[r] = mpi_count(outgoing[r].size() * sizeof(T));
-  MPI_Alltoall(sc.data(), 1, MPI_INT, rc.data(), 1, MPI_INT, comm);
-  std::size_t ns = 0, nr = 0;
-  for (int r = 0; r < size; ++r) {
-    sd[r] = mpi_count(ns);
-    rd[r] = mpi_count(nr);
-    ns += sc[r];
-    nr += rc[r];
-  }
-  mpi_count(ns);
-  mpi_count(nr);
-  std::vector<T> send(ns / sizeof(T)), receive(nr / sizeof(T));
-  for (int r = 0; r < size; ++r)
-    std::copy(outgoing[r].begin(), outgoing[r].end(), send.begin() + sd[r] / sizeof(T));
-  MPI_Alltoallv(send.data(), sc.data(), sd.data(), MPI_BYTE, receive.data(), rc.data(), rd.data(),
-                MPI_BYTE, comm);
-  return receive;
-}
-
 std::vector<PetscInt> weighted_cuts(const Mesh &mesh, const std::vector<double> &weights,
                                     double total) {
   std::vector<double> prefix(weights.size() + 1, 0);
@@ -85,15 +64,20 @@ std::vector<PetscInt> weighted_cuts(const Mesh &mesh, const std::vector<double> 
 struct CellPacket {
   Cell cell;
   CellSurface surface;
+  std::uint64_t birth_counter;
+  std::array<double, 4> plasma_load;
+  unsigned char weight_selected = 0;
 };
 } // namespace
 
 void BalanceOptions::validate() const {
   require(every >= 0, "balance_every must be nonnegative");
-  require(std::isfinite(cell_weight) && cell_weight > 0 && std::isfinite(particle_weight) &&
+  require(is_finite(cell_weight) && cell_weight > 0 && is_finite(particle_weight) &&
               particle_weight >= 0,
           "Balance weights require cell > 0 and particle >= 0");
-  require(std::isfinite(threshold) && threshold >= 1 && std::isfinite(min_improvement) &&
+  require(is_finite(walk_weight) && walk_weight >= 0,
+          "balance_walk_weight must be finite and nonnegative");
+  require(is_finite(threshold) && threshold >= 1 && is_finite(min_improvement) &&
               min_improvement >= 0 && min_improvement < 1,
           "Balance threshold must be >= 1; min_improvement must be in [0,1)");
 }
@@ -103,10 +87,11 @@ LoadStats load_stats(const Mesh &mesh, const ParticleSet &particles,
   const std::uint64_t n = particles.particles.size();
   stats.total_particles = sum_count(n, mesh.comm);
   MPI_Allreduce(&n, &stats.max_particles, 1, MPI_UINT64_T, MPI_MAX, mesh.comm);
-  const double work = options.cell_weight * mesh.cells.size() + options.particle_weight * n;
+  double work = options.cell_weight * mesh.cells.size();
+  for (const auto &p : particles.particles) work += particle_work(p, options);
   stats.total_work = global_sum(work, mesh.comm);
   stats.max_work = global_max(work, mesh.comm);
-  require(std::isfinite(stats.total_work) && stats.total_work > 0, "Nonfinite balance cost");
+  require(is_finite(stats.total_work) && stats.total_work > 0, "Nonfinite balance cost");
   stats.work_imbalance = stats.max_work * mesh.size / stats.total_work;
   if (stats.total_particles > 0)
     stats.particle_imbalance =
@@ -133,7 +118,7 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   std::vector<double> weights(mesh.cells.size(), options.cell_weight);
   for (const auto &p : particles.particles) {
     require(p.remaining == 0, "Cannot rebalance during a particle drift");
-    weights.at(p.cell) += options.particle_weight;
+    weights.at(p.cell) += particle_work(p, options);
   }
   const auto cuts = weighted_cuts(mesh, weights, result.before.total_work);
   if (cuts == mesh.cell_offsets)
@@ -151,7 +136,9 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   std::vector<CellPacket> retained_cells;
   for (std::size_t i = 0; i < mesh.cells.size(); ++i) {
     const int destination = owner(cuts, mesh.cells[i].order);
-    CellPacket packet{mesh.cells[i], particles.surface.at(i)};
+    CellPacket packet{mesh.cells[i], particles.surface.at(i), particles.birth_counter.at(i),
+                      field.plasma_load.at(i), particles.weight_selected.empty() ?
+                          static_cast<unsigned char>(0) : particles.weight_selected.at(i)};
     if (destination == mesh.rank)
       retained_cells.push_back(packet);
     else {
@@ -172,17 +159,22 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
       ++result.moved_particles;
     }
   }
-  auto received_cells = exchange_packets(outgoing_cells, mesh.comm);
+  auto received_cells = exchange_records(std::move(outgoing_cells), mesh.comm);
   retained_cells.insert(retained_cells.end(), received_cells.begin(), received_cells.end());
   std::sort(retained_cells.begin(), retained_cells.end(),
             [](const auto &a, const auto &b) { return a.cell.order < b.cell.order; });
-  auto received_particles = exchange_packets(outgoing_particles, mesh.comm);
+  auto received_particles = exchange_records(std::move(outgoing_particles), mesh.comm);
   retained_particles.insert(retained_particles.end(), received_particles.begin(),
                             received_particles.end());
   require(retained_cells.size() == static_cast<std::size_t>(cuts[mesh.rank + 1] - cuts[mesh.rank]),
           "Lost or duplicated cells in rebalance");
+  particles.averages.redistribute(mesh, cuts);
   mesh.cells.resize(retained_cells.size());
   particles.surface.resize(retained_cells.size());
+  particles.birth_counter.resize(retained_cells.size());
+  if (!particles.weight_selected.empty()) particles.weight_selected.resize(retained_cells.size());
+  field.plasma_load.resize(retained_cells.size());
+  particles.observables.redistribute(mesh, cuts);
   for (std::size_t i = 0; i < retained_cells.size(); ++i) {
     auto &packet = retained_cells[i];
     require(packet.cell.order == cuts[mesh.rank] + static_cast<PetscInt>(i),
@@ -197,6 +189,9 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
     }
     mesh.cells[i] = packet.cell;
     particles.surface[i] = packet.surface;
+    particles.birth_counter[i] = packet.birth_counter;
+    if (!particles.weight_selected.empty()) particles.weight_selected[i] = packet.weight_selected;
+    field.plasma_load[i] = packet.plasma_load;
   }
   mesh.cell_offsets = cuts;
   particles.particles = std::move(retained_particles);

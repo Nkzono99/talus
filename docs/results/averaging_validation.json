@@ -1,0 +1,210 @@
+{
+  "schema": 1,
+  "system": "KUDPC SysB gr20001b",
+  "compiler": "mpiicpx Release, optimized PETSc 3.22.4",
+  "fast_passed": [
+    "averages_mpi4",
+    "averages_python",
+    "averages_serial",
+    "extensions_mpi4",
+    "extensions_serial",
+    "floating_mpi4",
+    "hybrid_mpi2_omp4",
+    "io_mpi4",
+    "numeric_guard_test",
+    "pcg_random_portable_test",
+    "pcg_random_test",
+    "peak_rss_o2_test",
+    "peak_rss_test",
+    "physics_analytic",
+    "python_geometry",
+    "python_package",
+    "python_sheath_reservoir",
+    "python_terrain",
+    "verification_mpi2",
+    "verification_mpi4",
+    "verification_serial",
+    "weights_mpi2_omp4"
+  ],
+  "mutant_ids": [
+    "E01",
+    "E02",
+    "E03",
+    "E04",
+    "E05",
+    "E06",
+    "E07",
+    "E08",
+    "E09",
+    "E10",
+    "E11",
+    "E12",
+    "E13",
+    "E14",
+    "E15",
+    "E16",
+    "E17"
+  ],
+  "rank_max_absolute_errors": {
+    "restart1_1": 0.0,
+    "restart1_4": 7.662382013606805e-14,
+    "restart4_1": 1.227131460682096e-13,
+    "full4": 8.323376710084318e-14
+  },
+  "maxwellian": {
+    "N": 98304,
+    "density": 3.0,
+    "mean": [
+      0.39925980317886545,
+      -0.29679779498920017,
+      0.2004428801253242
+    ],
+    "temperature": [
+      0.20030698131968366,
+      0.6976880744271043,
+      1.311409528803504
+    ],
+    "mean_standard_errors": [
+      -0.7338931100594897,
+      1.6970737089841663,
+      0.17223250092087067
+    ],
+    "temperature_standard_errors": [
+      0.3402926353066431,
+      -0.7322281244476315,
+      1.9457854599964806
+    ]
+  },
+  "cavity": {
+    "rows": [
+      {
+        "every": 0.0,
+        "ranks": 8.0,
+        "threads": 1.0,
+        "steps": 200.0,
+        "warmup": 20.0,
+        "initial_particles": 882535.0,
+        "mean_particles": 882690.51,
+        "cells": 122880.0,
+        "advance_seconds": 21.855169520247728,
+        "ema_sample_seconds": 0.00019231438636779785,
+        "ns_per_particle_step": 123.79859799471349
+      },
+      {
+        "every": 1.0,
+        "ranks": 8.0,
+        "threads": 1.0,
+        "steps": 200.0,
+        "warmup": 20.0,
+        "initial_particles": 882535.0,
+        "mean_particles": 882690.51,
+        "cells": 122880.0,
+        "advance_seconds": 22.922705518547446,
+        "ema_sample_seconds": 0.8576160832308233,
+        "ns_per_particle_step": 129.84565518070116
+      },
+      {
+        "every": 10.0,
+        "ranks": 8.0,
+        "threads": 1.0,
+        "steps": 200.0,
+        "warmup": 20.0,
+        "initial_particles": 882535.0,
+        "mean_particles": 882690.51,
+        "cells": 122880.0,
+        "advance_seconds": 22.02753635402769,
+        "ema_sample_seconds": 0.09187609469518065,
+        "ns_per_particle_step": 124.77496984774248
+      },
+      {
+        "every": 0.0,
+        "ranks": 8.0,
+        "threads": 1.0,
+        "steps": 200.0,
+        "warmup": 20.0,
+        "initial_particles": 882535.0,
+        "mean_particles": 882690.51,
+        "cells": 122880.0,
+        "advance_seconds": 21.895462156273425,
+        "ema_sample_seconds": 0.0001756078563630581,
+        "ns_per_particle_step": 124.02683561350074
+      }
+    ],
+    "baseline_seconds": 21.875315838260576,
+    "every1_overhead_percent": 4.787997979233527,
+    "every10_overhead_percent": 0.6958551679554503
+  },
+  "slab": {
+    "rows": [
+      {
+        "every": 0.0,
+        "ranks": 4.0,
+        "threads": 4.0,
+        "steps": 200.0,
+        "warmup": 20.0,
+        "initial_particles": 10536960.0,
+        "mean_particles": 9815589.815,
+        "cells": 1053696.0,
+        "advance_seconds": 240.90989781962708,
+        "ema_sample_seconds": 0.00019583571702241898,
+        "ns_per_particle_step": 122.71799370195416,
+        "ema_array_bytes_per_cell": 0.0,
+        "ema_faces": 0.0
+      },
+      {
+        "every": 1.0,
+        "ranks": 4.0,
+        "threads": 4.0,
+        "steps": 200.0,
+        "warmup": 20.0,
+        "initial_particles": 10536960.0,
+        "mean_particles": 9815589.815,
+        "cells": 1053696.0,
+        "advance_seconds": 249.44278168911114,
+        "ema_sample_seconds": 6.76981592271477,
+        "ns_per_particle_step": 127.0645913238537,
+        "ema_array_bytes_per_cell": 253.03578261661806,
+        "ema_faces": 12544.0
+      },
+      {
+        "every": 10.0,
+        "ranks": 4.0,
+        "threads": 4.0,
+        "steps": 200.0,
+        "warmup": 20.0,
+        "initial_particles": 10536960.0,
+        "mean_particles": 9815589.815,
+        "cells": 1053696.0,
+        "advance_seconds": 242.13041013898328,
+        "ema_sample_seconds": 0.8040633387863636,
+        "ns_per_particle_step": 123.33971503626003,
+        "ema_array_bytes_per_cell": 253.03578261661806,
+        "ema_faces": 12544.0
+      },
+      {
+        "every": 0.0,
+        "ranks": 4.0,
+        "threads": 4.0,
+        "steps": 200.0,
+        "warmup": 20.0,
+        "initial_particles": 10536960.0,
+        "mean_particles": 9815589.815,
+        "cells": 1053696.0,
+        "advance_seconds": 241.32570027839392,
+        "ema_sample_seconds": 0.00021576648578047752,
+        "ns_per_particle_step": 122.92980087126529,
+        "ema_array_bytes_per_cell": 0.0,
+        "ema_faces": 0.0
+      }
+    ],
+    "baseline_seconds": 241.1177990490105,
+    "every1_overhead_percent": 3.4526620070916003,
+    "every10_overhead_percent": 0.4199653007644466
+  },
+  "cavity_array_bytes_per_cell": 253.8953125,
+  "invalid_options": "five explicit startup rejections (negative tau/start, zero/negative every, NaN tau)",
+  "physical_invariance": "bit-identical cells/nodes/particles/surface arrays, 1 rank",
+  "benchmark_definition": "20 warmup + 200 steps; exclude setup/output; off/on(K=1)/on(K=10)/off in same allocation",
+  "velocity_phase": "deposition, before final Verlet kick",
+  "temperature_definition": "mass * (EMA(n*v^2)/EMA(n) - (EMA(n*v)/EMA(n))^2)"
+}

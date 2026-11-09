@@ -1,0 +1,26 @@
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[ps diagram]
+ \fill[PSBlue!5] (0,0) rectangle (12,5.6);
+ \fill[PSTeal!20] (0,0)--(12,0)--(12,1.6)--(8,2.0)--(4,1.5)--(0,1.8)--cycle;
+ \draw (0,0) rectangle (12,5.6);
+ \draw[PSTeal,thick] (0,1.8)--(4,1.5)--(8,2.0)--(12,1.6);
+ \node[ps note] at (3,4.4) {プラズマ $\Omega_{\rm p}$\\粒子と体積電荷 $\rho$};
+ \node[ps note] at (3,0.65) {誘電体 $\Omega_{\rm d}$\\内部でも $\phi$ を解く};
+ \node[ps note,fill=white] at (6.5,1.8) {$\Gamma_{\rm d},\ \sigma_{\rm f}$};
+ \draw[ps arrow,PSTeal] (5,1.6)--(5,2.8) node[above] {$\vect n_{\rm d}$};
+ \draw[fill=black!12] (9.3,3.7) circle (0.9);
+ \node[ps note] at (9.3,3.7) {$V_b,\ Q_b$\\内部は穴};
+ \node[ps note] at (9.3,2.45) {浮遊導体 $\Gamma_b$};
+ \draw[ps arrow,PSBlue] (2,6.4)--(2,5.1);
+ \draw[ps arrow,PSBlue] (3.4,5.1)--(3.4,6.4);
+ \node[ps note,anchor=west] at (4,6.05) {流入・流出と電位の境界条件};
+ \foreach \x/\y in {1/3.1,2.5/2.7,6.4/3.3,7/4.5}
+   \node[ps dot,fill=PSBlue] at (\x,\y) {};
+ \draw[ps arrow,PSOrange] (2.5,2.7)--(3.1,1.7);
+\end{tikzpicture}
+\caption{領域と物理量の分担を示す断面模式図。粒子はプラズマ中だけを移動する。
+誘電体界面には局所電荷が残り、導体には全電荷と単一電位を割り当てる。
+実際の格子や数値解ではない。}
+\label{fig:domain}
+\end{figure}

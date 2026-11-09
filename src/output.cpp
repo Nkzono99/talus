@@ -61,6 +61,10 @@ void write_output(const Mesh &m, const Field &f, const ParticleSet &p, const std
   for (const auto &n : m.nodes)
     out << n.gid << ' ';
   end_array(out);
+  begin_array(out, "global_vertex", "Int64");
+  for (const auto &n : m.nodes)
+    out << n.vertex << ' ';
+  end_array(out);
   out << "</PointData>\n<CellData>\n";
   begin_array(out, "E", "Float64", 3);
   for (const auto &e : f.electric)
@@ -83,9 +87,9 @@ void write_output(const Mesh &m, const Field &f, const ParticleSet &p, const std
   require(bool(out), "Field output failed");
   std::vector<std::pair<int, int>> faces;
   for (std::size_t c = 0; c < m.cells.size(); ++c)
-    if (m.cells[c].material == 1)
       for (int face = 0; face < 4; ++face)
-        if (m.cells[c].boundary[face] == 30)
+        if ((m.cells[c].material == 1 && m.cells[c].boundary[face] == 30) ||
+            f.options.floating.count(m.cells[c].boundary[face]))
           faces.emplace_back(static_cast<int>(c), face);
   std::ofstream surface(dir + "/surface_" + piece(step, m.rank) + ".vtp");
   require(bool(surface), "Cannot write surface output");
@@ -112,36 +116,44 @@ void write_output(const Mesh &m, const Field &f, const ParticleSet &p, const std
     surface << 3 * i << ' ';
   end_array(surface);
   surface << "</Polys><CellData>\n";
+  const auto surface_values = surface_fields(f, p, p.observables.options.filter);
+  begin_array(surface, "boundary_tag", "Int32");
+  for (auto [ci, face] : faces) surface << m.cells[ci].boundary[face] << ' ';
+  end_array(surface);
   begin_array(surface, "charge");
   for (auto [ci, face] : faces) {
-    double q = 0;
-    for (double v : p.surface[ci][face])
-      q += v;
+    const double q = m.cells[ci].area(face) * face_sigma(m, surface_values, ci, face);
     surface << q << ' ';
   }
   end_array(surface);
   begin_array(surface, "sigma_mean");
   for (auto [ci, face] : faces) {
-    double q = 0;
-    for (double v : p.surface[ci][face])
-      q += v;
-    surface << q / m.cells[ci].area(face) << ' ';
+    surface << face_sigma(m, surface_values, ci, face) << ' ';
   }
   end_array(surface);
   begin_array(surface, "E_normal_plasma");
   for (auto [ci, face] : faces)
     surface << -dot(f.electric[ci], m.cells[ci].outward(face)) << ' ';
   end_array(surface);
+  const char *observable_names[] = {"potential", "normal_electric_raw", "normal_electric_flux", "normal_electric_filtered"};
+  for (int k = 0; k < 4; ++k) {
+    begin_array(surface, observable_names[k]);
+    for (auto [ci, face] : faces)
+      surface << face_fields(f, surface_values, ci, face)[k] << ' ';
+    end_array(surface);
+  }
   surface << "</CellData></Piece></PolyData></VTKFile>\n";
   surface.close();
   require(bool(surface), "Surface output failed");
   std::ofstream particles(dir + "/particles_" + piece(step, m.rank) + ".csv");
   require(bool(particles), "Cannot write particle output");
   particles << std::setprecision(17) << "id,species,cell,x,y,z,vx,vy,vz,weight,charge,mass\n";
-  for (const auto &a : p.particles)
+  for (const auto &a : p.particles) {
     particles << a.id << ',' << a.species << ',' << m.cells[a.cell].id << ',' << a.x[0] << ','
               << a.x[1] << ',' << a.x[2] << ',' << a.v[0] << ',' << a.v[1] << ',' << a.v[2] << ','
               << a.weight << ',' << a.charge << ',' << a.mass << '\n';
+    particles.flush();
+  }
   particles.close();
   require(bool(particles), "Particle output failed");
   MPI_Barrier(m.comm);
@@ -156,6 +168,7 @@ void write_output(const Mesh &m, const Field &f, const ParticleSet &p, const std
     master << "</PPoints><PPointData>\n";
     p_array(master, "phi");
     p_array(master, "global_node", "Int64");
+    p_array(master, "global_vertex", "Int64");
     master << "</PPointData><PCellData>\n";
     p_array(master, "E", "Float64", 3);
     p_array(master, "epsilon_r");
@@ -173,9 +186,11 @@ void write_output(const Mesh &m, const Field &f, const ParticleSet &p, const std
           "byte_order=\"LittleEndian\"><PPolyData GhostLevel=\"0\"><PPoints>\n";
     p_array(sm, "Points", "Float64", 3);
     sm << "</PPoints><PCellData>\n";
+    p_array(sm, "boundary_tag", "Int32");
     p_array(sm, "charge");
     p_array(sm, "sigma_mean");
     p_array(sm, "E_normal_plasma");
+    for (const auto *name : observable_names) p_array(sm, name);
     sm << "</PCellData>\n";
     for (int r = 0; r < m.size; ++r)
       sm << "<Piece Source=\"surface_" << piece(step, r) << ".vtp\"/>\n";

@@ -1,14 +1,22 @@
-# 粒子数に応じた負荷分散
+# 粒子の仕事量に応じた負荷分散
 
 四面体の Morton 順を保ったまま MPI rank の担当区間を変える、重み付き SFC
 (space-filling curve) 分割を実装した。外部の分割ライブラリは追加しない。
 初期化時だけでなく、PIC の実行途中でも要素・粒子・蓄積した表面電荷を移せる。
 OhHelp を組み込む方式ではなく、各要素を一つの rank が所有する方式である。
+以下の性能測定は静電拡張前の `5f5094b` の記録。流入・放出・磁場・自由空間境界を
+含む現在の検証は [es_validation.md](es_validation.md)に分ける。
 
 ## コストと実行条件
 
-要素 T の見積もりコストは `w_T = cell_weight + particle_weight * N_particles(T)`。
-粒子が存在しない誘電体内部にも正の cell cost を与える。既定は 4 と 1。
+要素 T の見積もりコストは
+`w_T = cell_weight + particle_weight * sum_p(1 + walk_weight * max(0, crossings_p - 1))`。
+和は現在 T に所属する粒子について取り、`crossings` は直前の drift のセル訪問試行数
+（最後のセルや反射後の再訪も含む）を使う。電子・イオンの速度や経路の違いを
+個々の粒子の実績で反映し、実行時間やスレッドの完了順には依存しない。
+初期化・restart 直後など訪問履歴がない粒子はコスト1とする。
+粒子が存在しない誘電体内部にも正の cell cost を与える。既定は cell=4、particle=1、walk=1。
+`-balance_walk_weight 0` は従来の粒子数モデルに戻す。
 これは要素処理と粒子処理の相対重みであり、秒単位の実測コストではない。
 `work_imbalance = max_rank(work) / mean_rank(work)`、粒子の不均衡も同じ定義。
 
@@ -22,6 +30,7 @@ OhHelp を組み込む方式ではなく、各要素を一つの rank が所有�
 | `-balance_every` | 20 | 途中の確認間隔。0 で無効 |
 | `-balance_cell_weight` | 4 | 要素一つのコスト。有限の正数 |
 | `-balance_particle_weight` | 1 | 粒子一つのコスト。有限の非負数 |
+| `-balance_walk_weight` | 1 | 最初の訪問を超えるセル訪問の重み。有限の非負数 |
 | `-balance_threshold` | 1.15 | 実行途中で候補分割を作る不均衡の下限 |
 | `-balance_min_improvement` | 0.05 | 移送に必要な最大 rank コストの改善率 |
 
@@ -39,13 +48,14 @@ mpiexec -n 16 ./build/plasmasim -n 24 -steps 40 \
 
 ## 分散アルゴリズムと保存量
 
-1. 各 rank が局所要素の粒子数を集計し、コストの prefix sum を作る。
+1. 各 rank が局所要素の粒子コストを集計し、コストの prefix sum を作る。
 2. `MPI_Exscan` で自 rank より前のコストを求め、全体コストの r/P に近い
    切断位置を各 rank から提案する。`MINLOC` で同値時も一定の候補を選ぶ。
    各 rank に少なくとも一要素を残す。
 3. 候補に対する rank ごとの予測コストを reduction し、最大値の改善を確認する。
 4. 移動する要素と、その全 face の三節点への charge load を一緒に `Alltoallv` で渡す。
    粒子の位置・速度・ID・weight・species を保持して、新しい owner へ渡す。
+   静電拡張ではセル別出生カウンタ、粒子乱数状態、周期面の座標 shift も保持する。
 5. 保存してある隣接要素の Morton index と新しい区間境界から、隣接 rank/local ID を
    再構築する。局所節点参照と場の `VecScatter` を更新し、既存の φ を gather する。
 
@@ -84,6 +94,10 @@ bash scripts/benchmark_balance_kudpc.sh gr20001c 16 runs/lb_bench
 ```
 
 ## 2026-11-07 の測定
+
+この節の既往測定は粒子数モデルによる。2026-11-09 の訪問数モデルの比較は
+[性能記録](performance.md)を参照する。C1 8-rank では threshold=1.15/1.10/1.05 が
+同じ一回の再分割を選んだため、既定の threshold=1.15 と min_improvement=0.05 を維持した。
 
 SysC、Intel MPI、PETSc 3.22.4、Release build、各 rank 1 thread。
 1/2/4 rank の全数値 suite は job 3685089/3685090/3685091、出力比較は 3685092 で成功。

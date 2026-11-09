@@ -1,0 +1,96 @@
+\chapter{表面の吸収、反射、電子放出}
+\label{ch:surfaces}
+
+\section{衝突チャネルと電荷の行先}
+物理面の表面則は、鏡面反射、拡散反射、逆反射の確率
+$p_{\rm sp},p_{\rm diff},p_{\rm back}$ を持ち、
+\begin{equation}
+ p_{\rm abs}=1-p_{\rm sp}-p_{\rm diff}-p_{\rm back}\ge0
+ \label{eq:reflection-prob}
+\end{equation}
+を吸収確率とする。入射速度を $\vect{v}_{\rm hit}$、
+プラズマから面へ向く外向き法線を $\vect{n}_\Omega$ とすると、鏡面反射は
+\begin{equation}
+ \vect{v}_{\rm sp}=\vect{v}_{\rm hit}
+             -2(\vect{v}_{\rm hit}\cdot\vect{n}_\Omega)\vect{n}_\Omega
+ \label{eq:specular}
+\end{equation}
+である。逆反射は $-\vect{v}_{\rm hit}$、拡散反射は内向き半球の Lambert 分布
+$p(\Omega)=\cos\theta/\pi$ から方向を選ぶ。
+全反射チャネルで速度の大きさを $\sqrt{1-\ell}$ 倍し、運動エネルギーの割合
+$\ell\in[0,1]$ を失う。失ったエネルギーを記録するが、材料の温度を発展させない。
+
+誘電体と帯電可能な絶縁外壁への吸収は局所表面負荷へ、
+浮遊導体への吸収は物体全電荷へ入れる。
+固定電極への吸収は電極に渡った粒子電荷の収支へ記録し、固定電位を解く右辺へ
+局所自由電荷として戻さない。この電極収支は電極の誘導電荷や電源電流の全量ではない。
+reservoir と周期面にはこの反射・吸収の選択を適用しない。
+
+\section{光電子と熱電子}
+光電子と熱電子は指定した数流束と温度から生成する。
+無ドリフト・等方 Maxwell 分布に対応する半空間の\textbf{流束}速度分布
+\eqref{eq:half-flux}を用いるため、法線速度を単に半正規分布で選ばない。
+出生位置は三角形内、出生時刻はステップ内で一様である。
+放出する種は負電荷を持つものとし、生成粒子の全電荷の負号を表面へ与える。
+
+熱電子流束は外部から指定する。Richardson--Dushman 則、仕事関数、表面温度の
+熱輸送から流束を自動計算するモデルではない。
+光電子流束も光スペクトルや量子収率を内部で積分して求めるものではなく、
+それらを反映した源強度を入力する。
+
+光子の進行方向の単位ベクトルを $\hat{\vect{\ell}}$、基準流束を $\Gamma_{\rm ph,0}$、
+面の照明率を $L_f\in[0,1]$ とすると
+\begin{equation}
+ \Gamma_{{\rm ph},f}=\Gamma_{\rm ph,0}
+    \max(\vect{n}_\Omega\cdot\hat{\vect{\ell}},0)L_f.
+ \label{eq:photo-flux}
+\end{equation}
+光源方向を持たない一様指定流束では cosine 因子と遮蔽を用いない。
+方向付き光源では、光源へ向かう $-\hat{\vect{\ell}}$ 方向の ray によって遮蔽を判定する。
+\input{figures/shadow}
+
+\section{幾何学的遮蔽と部分影}
+照明率は、面の重心一点と固定した等面積層化標本による面積積分近似である。
+不透明面に先に当たる ray を遮蔽、光学領域から抜ける ray を照明と数える。
+誘電体界面や物体面は不透明、reservoir の開放面は透明とする。
+上端の高さを光学領域の終端とし、その外側の幾何は遮蔽に用いない。
+面群の探索には bounding volume hierarchy を用いる。
+
+横方向が周期の場合には ray を反対側へ移して追跡する。
+発射元の面を除くのは元の周期像だけであり、別の周期像の同じ面は遮蔽物となる。
+有限個の近傍像だけに遮蔽を制限しない。
+一方、縦方向の周期性は方向付き遮蔽と併用せず、脱出不能な水平周期 ray も扱わない。
+
+部分影では $L_f$ によって面全体の期待放出数を減らし、出生位置は引き続き面内一様とする。
+照射領域だけから粒子を発生させる空間分布ではない。
+そのため細い影の境界における局所電流は、標本数だけでなく表面三角形の大きさにも依存する。
+照明率の標本数と面メッシュを別々に収束確認する。
+回折、光の多重反射、半影、時間変化する光源、体積吸収は含まない。
+
+\section{二次電子収量と反射との併用}
+入射実粒子一個当たりの運動エネルギーを
+$\mathcal E=\tfrac12m_s|\vect{v}_{\rm hit}|^2$ とし、
+閾値 $\mathcal E_{\rm th}$ とエネルギー幅 $\mathcal E_*$ を使って
+\begin{equation}
+ x=\frac{\mathcal E-\mathcal E_{\rm th}}{\mathcal E_*},\qquad
+ \delta(\mathcal E)=
+ \begin{cases}
+  \delta_{\max}x\exp(1-x),&x>0,\\
+  0,&x\le0
+ \end{cases}
+ \label{eq:yield}
+\end{equation}
+とする。ピークは $\mathcal E=\mathcal E_{\rm th}+\mathcal E_*$ にある。
+期待放出マクロ粒子数は
+\begin{equation}
+ \nu_{\rm sec}=\delta(\mathcal E)\frac{w_{\rm incident}}{w_{\rm emitted}}
+ \label{eq:secondary-count}
+\end{equation}
+であり、式\eqref{eq:source-count}と同じ確率的丸めを行う。
+衝突点で指定温度の半 Maxwell 流束分布から速度を選び、出生後の残り時間を追跡する。
+
+二次放出は一次粒子が反射した場合にも、入射イベントとして評価する。
+この収量曲線は入射種や角度に依存しない指定モデルであり、特定材料の
+電子誘起・イオン誘起放出を校正済みとするものではない。
+二次電子の運動エネルギーを材料の内部エネルギーから差し引く熱モデルもない。
+放出流束の電荷収支は厳密に記録できても、材料を含む全エネルギー保存は別の問題である。

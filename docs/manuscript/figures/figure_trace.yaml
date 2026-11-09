@@ -1,0 +1,56 @@
+schema: 1
+date: "2026-11-09"
+kind: mixed
+note: "Eight model/algorithm schematics and one actual generated mesh; no field or particle solution."
+figures:
+  - file: domain.tex
+    label: "fig:domain"
+    source: "sections/01_scope.tex"
+    equations: ["eq:interface", "eq:floating-continuous"]
+    limitation: "Two-dimensional sketch of a three-dimensional domain; no actual mesh."
+  - file: deposition.tex
+    label: "fig:deposition"
+    source: "sections/03_fem.tex"
+    equations: ["eq:deposit", "eq:surface-deposit"]
+    limitation: "Arrows denote nodal load allocation, not physical currents."
+  - file: actual_mesh.tex
+    label: "fig:actual-mesh"
+    kind: generated_mesh
+    source: "sections/03_fem.tex"
+    data: "figures/data/mesh_sphere.msh"
+    config: "figures/data/mesh_sphere.toml"
+    geometry_report: "figures/data/mesh_sphere.mesh.json"
+    figure_report: "figures/generated/mesh_sphere.json"
+    mesh_sha256: "146bba25fdb5c85044517888fea3a27c6add53f2782223899d3197dee44dd7b2"
+    tools: ["../../scripts/make_geometry.py", "../../scripts/plot_mesh.py"]
+    limitation: "Whole-cell centroid cutaway and exact plane intersections of the same tetrahedra. Static geometry only; not a 2D remesh or a PIC solution."
+  - file: conductor.tex
+    label: "fig:conductor"
+    source: "sections/04_boundaries.tex"
+    equations: ["eq:floating-discrete", "eq:floating-update"]
+    limitation: "Algebraic identification leaves geometric vertices in place."
+  - file: exterior.tex
+    label: "fig:exterior"
+    source: "sections/04_boundaries.tex"
+    equations: ["eq:fem-bem-interior", "eq:fem-bem-exterior"]
+    limitation: "Dashed outline is not a calculated equipotential; escaping particles are removed."
+  - file: cycle.tex
+    label: "fig:cycle"
+    source: "sections/05_particles.tex"
+    equations: ["eq:first-kick", "eq:drift", "eq:last-kick"]
+    limitation: "Birth and reflected-particle kick durations depend on remaining time."
+  - file: reservoir.tex
+    label: "fig:reservoir"
+    source: "sections/06_reservoirs.tex"
+    equations: ["eq:layer-density", "eq:feedback", "eq:scaled-flux"]
+    limitation: "Layer selects entire cells by centroid; it does not set distribution shape."
+  - file: shadow.tex
+    label: "fig:shadow"
+    source: "sections/07_surfaces.tex"
+    equations: ["eq:photo-flux"]
+    limitation: "Area-averaged illumination reduces the rate; birth positions remain uniform."
+  - file: resampling.tex
+    label: "fig:resampling"
+    source: "sections/08_sampling_parallel.tex"
+    equations: ["eq:merge-moments", "eq:merge-pair", "eq:merge-deposition"]
+    limitation: "The split illustrates two children; point distances are not quantitative."

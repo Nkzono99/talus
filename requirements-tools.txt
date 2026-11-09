@@ -1,3 +1,6 @@
 # Optional mesh generation and report plots; the C++ solver does not need Python.
+# TOML geometry preparation (make_geometry.py) uses Python >= 3.11 / tomllib.
 gmsh>=4.13,<5
 matplotlib>=3.8,<4
+h5py>=3.11,<4
+numpy>=1.26,<3

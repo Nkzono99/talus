@@ -6,6 +6,9 @@ struct BalanceOptions {
   bool initial = true;
   int every = 20;
   double cell_weight = 4, particle_weight = 1;
+  // Previous drift's visited cells, including remote segments. Zero restores
+  // the particle-count model; one charges each visit like the first visit.
+  double walk_weight = 1;
   double threshold = 1.15, min_improvement = .05;
   void validate() const;
 };

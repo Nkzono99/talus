@@ -1,0 +1,21 @@
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[ps diagram]
+ \draw[dashed,PSBlue] (2,1.8) ellipse (3 and 2.1);
+ \draw[fill=PSBlue!7] (0,0.5) rectangle (4,3.2);
+ \node[ps note] at (2,1.85) {内部 FEM\\$-\nabla\cdot(\epsilon_r\nabla\phi)=\rho$};
+ \draw[ps arrow,PSOrange] (4,2.3)--(5.3,2.3);
+ \node[ps note] at (5,2.85) {$\vect n_\Omega,\ \eta$};
+ \node[ps note] at (2,3.65) {$\Gamma_\infty$};
+ \node[ps note] at (2,-0.7) {外部は無電荷の真空\\$\Delta\phi=0,\quad\phi(\infty)=0$};
+ \node[ps box,text width=55mm] at (9.2,2.8)
+   {境界電位：P1 の trace\\法線微分：面ごとの P0};
+ \node[ps box,text width=55mm] at (9.2,0.7)
+   {$K\vect\phi-M\vect\eta=\vect b$\\
+    $(\frac12I-\mathcal K)\gamma\phi+\mathcal V\eta=0$};
+\end{tikzpicture}
+\caption{有限要素領域と外部 Laplace 問題の接続を示す模式図。
+破線は外部領域の存在を表し、等電位線の数値解ではない。
+粒子の計算領域は内部に限り、外へ出た粒子の帰還は追わない。}
+\label{fig:exterior}
+\end{figure}

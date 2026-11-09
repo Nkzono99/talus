@@ -94,9 +94,9 @@ void linear_field(MPI_Comm comm) {
   f.solve();
   double err = 0;
   for (std::size_t i = 0; i < m.nodes.size(); ++i)
-    err = std::max(err, std::abs(f.potential[i] - m.nodes[i].x[2]));
+    err = finite_max(err, std::abs(f.potential[i] - m.nodes[i].x[2]));
   for (const auto &e : f.electric)
-    err = std::max(err, norm(e - V3{0, 0, -1}));
+    err = finite_max(err, norm(e - V3{0, 0, -1}));
   check(global_max(err, comm) < 1e-9, "linear field and nonzero Dirichlet lifting", comm);
   ParticleSet p(m);
   single_particle(p, {.311, .427, .72}, {.02, .03, .04});
@@ -107,7 +107,7 @@ void linear_field(MPI_Comm comm) {
   double trajectory = 0;
   for (const auto &a : p.particles) {
     trajectory =
-        std::max(norm(a.x - V3{.311 + .02 * dt, .427 + .03 * dt, .72 + .04 * dt - .5 * dt * dt}),
+        finite_max(norm(a.x - V3{.311 + .02 * dt, .427 + .03 * dt, .72 + .04 * dt - .5 * dt * dt}),
                  norm(a.v - V3{.02, .03, .04 - dt}));
   }
   check(p.count() == 1 && global_max(trajectory, comm) < 1e-10,
@@ -133,10 +133,10 @@ void dielectric_sheet(MPI_Comm comm) {
   double err = 0, eerr = 0;
   for (std::size_t i = 0; i < m.nodes.size(); ++i) {
     double z = m.nodes[i].x[2], phi = z <= h ? v * z / h : v * (1 - z) / (1 - h);
-    err = std::max(err, std::abs(f.potential[i] - phi));
+    err = finite_max(err, std::abs(f.potential[i] - phi));
   }
   for (std::size_t i = 0; i < m.cells.size(); ++i)
-    eerr = std::max(
+    eerr = finite_max(
         eerr, norm(f.electric[i] - V3{0, 0, m.cells[i].material == 2 ? -v / h : v / (1 - h)}));
   check(std::abs(p.surface_charge() - sigma) < 1e-12, "surface charge integral", comm);
   check(global_max(err, comm) < 2e-9 && global_max(eerr, comm) < 2e-8,
@@ -222,7 +222,7 @@ void tracing(MPI_Comm comm) {
   reflected.drift(1);
   double error = 0;
   for (const auto &a : reflected.particles)
-    error = std::max(error, norm(a.x - V3{.23, .57, .8}));
+    error = finite_max(error, norm(a.x - V3{.23, .57, .8}));
   check(reflected.count() == 1 && global_max(error, comm) < 1e-9,
         "multiple reflections and cross-rank flight", comm);
   if (m.size > 1)
@@ -263,7 +263,7 @@ void coupled_pic(MPI_Comm comm, const std::string &directory) {
         "nodal deposited charge", comm);
   check(global_sum(static_cast<double>(p.dielectric_hits), comm) > 0 && p.count() < n0,
         "curved-interface PIC absorption", comm);
-  check(f.energy() > 0 && std::isfinite(p.kinetic_energy()),
+  check(f.energy() > 0 && is_finite(p.kinetic_energy()),
         "nontrivial self-consistent PIC fields", comm);
   write_output(m, f, p, directory + "/io", 15);
   const double q = p.surface_charge(), u = f.energy(), k = p.kinetic_energy();
@@ -377,6 +377,17 @@ std::array<double, 2> plasma_mode(int n, MPI_Comm comm, const std::string &direc
   auto m = test_mesh(n, comm, false);
   Field f(m);
   ParticleSet p(m);
+  Physics model;
+  Species electron;
+  electron.name = "electron";
+  electron.density = 0;
+  electron.ppc = 0;
+  Species ion = electron;
+  ion.name = "fixed_ion";
+  ion.charge = 1;
+  ion.mass = 1e30;
+  model.species = {electron, ion};
+  p.configure(model);
   for (std::size_t ci = 0; ci < m.cells.size(); ++ci)
     for (int q = 0; q < 4; ++q)
       for (int species = 0; species < 2; ++species) {
@@ -417,17 +428,18 @@ std::array<double, 2> plasma_mode(int n, MPI_Comm comm, const std::string &direc
   const double dt = .04;
   for (int step = 0; step <= 160; ++step) {
     const double mode = moment() / initial, energy = f.energy() + p.kinetic_energy();
-    error = std::max(error, std::abs(mode - std::cos(step * dt)));
-    energy_error = std::max(energy_error, std::abs(energy / initial_energy - 1));
+    error = finite_max(error, std::abs(mode - std::cos(step * dt)));
+    energy_error = finite_max(energy_error, std::abs(energy / initial_energy - 1));
     if (m.rank == 0)
-      trace << step * dt << ',' << mode << ',' << std::cos(step * dt) << ',' << energy << '\n';
+      trace << step * dt << ',' << mode << ',' << std::cos(step * dt) << ',' << energy << std::endl;
     if (step == 160)
       break;
-    p.kick(f, .5 * dt);
-    p.drift(dt);
+    // Exercise the production API: a kick/drift-only oracle cannot detect a
+    // finish_step using E^n instead of the newly solved E^{n+1}.
+    p.advance(f, dt, step + 1);
     p.deposit(f);
     f.solve();
-    p.kick(f, .5 * dt);
+    p.finish_step(f);
   }
   if (m.rank == 0) {
     trace.close();

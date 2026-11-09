@@ -1,0 +1,107 @@
+\chapter{浮遊導体、周期境界、自由空間}
+\label{ch:boundaries}
+
+\section{浮遊導体の全電荷拘束}
+物体 $b$ の内部を除外し、その表面に
+\begin{equation}
+ \phi|_{\Gamma_b}=V_b,\qquad
+ \int_{\Gamma_b}\epsilon_r\vect{E}\cdot\vect{n}_b\dd A=Q_b
+ \label{eq:floating-continuous}
+\end{equation}
+を課す。$\vect{n}_b$ は物体から周囲の媒質へ向く法線である。
+$V_b$ は未知量、$Q_b$ は初期値と粒子イベントで決まる全自由電荷である。
+接地導体のように $V_b$ を先に与える問題とは異なる。
+理想導体の再配分は各 Poisson 求解で瞬時に達成されると仮定する。
+
+周期の同一視を済ませた節点電位を $\vect{\phi}=P\vect{u}$ と書く。
+$P$ は同じ導体上の全節点を一つの未知数へ写し、それ以外は通常の自由度を保つ。
+固定電位の持上げを省略した表記では、解く方程式は
+\begin{equation}
+ (P^{\mathsf T}KP)\vect{u}
+ =P^{\mathsf T}(\vect{b}^{\rm vol}+\vect{b}^{\rm surf})
+  +\sum_bQ_b\vect{e}_b.
+ \label{eq:floating-discrete}
+\end{equation}
+$\vect{e}_b$ は物体の縮約自由度に対応する単位ベクトルである。
+物体行には全電荷だけでなく通常の体積・界面負荷の縮約も残る。
+これを落とすと、物体付近の粒子が導体節点の基底に配置した電荷を失ってしまう。
+\input{figures/conductor}
+
+吸収電荷を $Q_{\rm abs}$、実際に放出した粒子の符号付き電荷を $Q_{\rm em}$ とすると
+\begin{equation}
+ Q_b^{n+1}=Q_b^n+\sum Q_{\rm abs}-\sum Q_{\rm em}.
+ \label{eq:floating-update}
+\end{equation}
+電子放出では $Q_{\rm em}<0$ なので物体が正に帯電する。
+局所電荷密度は等電位解から求める結果であり、衝突した面に電荷を固定する入力ではない。
+同じ物体として束ねた非連結表面も等電位となる。独立した導体には別の拘束が必要である。
+外部の抵抗、電圧源・電流源による物体間接続、有限導電率は含まない。
+
+通常の有限要素経路では、体積自由度の主小行列と物体の対角成分に分けた行列を
+前処理に用いる。これは大きな物体自由度が持つ多数の結合に対する暫定の数値的選択である。
+解く演算子\eqref{eq:floating-discrete}の体積・物体間結合は全て保持する。
+
+\section{周期性と電位の基準}
+周期境界では、対応する節点電位を一つの自由度へ同一視する。
+粒子は周期面を横切ると対応する座標へ平行移動し、その先の要素で残りの移動を続ける。
+三角形分割と節点位置が一致する平面の対向境界を前提とし、
+非一致メッシュ間の補間や回転周期は扱わない。
+
+固定電位を持たない全周期または純 Neumann 系では定数電位が零空間を成す。
+自然境界の指定も含めた右辺が整合しなければならず、外部流束がゼロの場合には
+\begin{equation}
+ Q_{\rm p}+Q_{\rm d}+\sum_b Q_b=0
+ \label{eq:neutrality}
+\end{equation}
+が必要である。$Q_{\rm p}$ はプラズマ粒子の全電荷、
+$Q_{\rm d}$ は誘電体・絶縁外壁に蓄積した自由電荷である。
+定数成分を除き、縮約未知数の算術平均をゼロとして基準電位を定める。
+この規約は体積平均電位ゼロと一般には同じではない。
+
+任意に選べる一様中和背景は
+\begin{equation}
+ \rho_{\rm bg}=-\frac{Q_{\rm p}+Q_{\rm d}+\sum_bQ_b}{|\Omega|}
+ \label{eq:background}
+\end{equation}
+を\textbf{誘電体も含む全体積}へ加えるモデルである。粒子や蓄積電荷を消去する操作ではない。
+導入した背景電荷を診断し、対象とする物理系に適するか判断する。
+
+\section{外部 Laplace 問題との連成}
+自由空間境界では、外側の閉境界 $\Gamma_\infty$ より外を無電荷の真空とし、
+$\phi\to0$ を無限遠で課す。有限箱の表面にゼロ電位を与える近似ではない。
+内部の穴として表した導体の拘束は保持する。自由空間と周期境界は同時に用いない。
+
+内部領域から外へ向く法線を $\vect{n}_\Omega$、
+$\eta=\partial_{n_\Omega}\phi$、境界上の電位を $\gamma\phi$ とする。
+Green 関数 $G(\vect{x},\vect{y})=(4\pi|\vect{x}-\vect{y}|)^{-1}$ により
+\begin{align}
+ (\mathcal V\eta)(\vect{x})&=\int_{\Gamma_\infty}G(\vect{x},\vect{y})\eta(\vect{y})\dd A_y,
+ \label{eq:single-layer}\\
+ (\mathcal K\gamma\phi)(\vect{x})&=
+ \int_{\Gamma_\infty}\partial_{n_y}G(\vect{x},\vect{y})\gamma\phi(\vect{y})\dd A_y
+ \label{eq:double-layer}
+\end{align}
+を定義すると、外部表現 $\phi_{\rm ext}=\mathcal K\gamma\phi-\mathcal V\eta$ の
+境界極限から
+\begin{align}
+ K\vect{\phi}-M\vect{\eta}&=\vect{b},
+ \label{eq:fem-bem-interior}\\
+ (\tfrac12 I-\mathcal K)\gamma\phi+\mathcal V\eta&=0
+ \label{eq:fem-bem-exterior}
+\end{align}
+を連成する。$M_{if}=\int_fN_i\dd A$ は体積側と外部の法線微分を結ぶ。
+符号はこの法線規約に依存する。外部表現と連成の背景は
+NG-BEM の解説\citep{NGBEM}にも示されているが、本手法はその対称 Galerkin 連成ではない。
+\input{figures/exterior}
+
+境界電位には体積 P1 の trace、$\eta$ には面ごとに一定の P0 を用い、
+各面の重心で境界積分方程式を満たす collocation 法とする。
+自己面の単層核の弱特異性を Duffy 変換で処理し、非自己面は Gauss 積分を行う。
+この非対称の連成系には GMRES を用いる。
+通常の有限要素経路の対称正定値性や収束特性をそのまま当てはめることはできない。
+
+密行列方式は境界面数 $N_\Gamma$ に対して $O(N_\Gamma^2)$ の行列記憶を必要とする。
+行列を保存せず境界データを巡回させる方式も選べるが、面対積分の計算量は二乗のままである。
+高速多重極法による遠方近似は現在のこの経路には含まれない。
+また、境界から外へ出た粒子は追跡を打ち切る。
+外部場の無限遠条件を正しく課しても、外へ出てから戻る粒子軌道まで再現することにはならない。

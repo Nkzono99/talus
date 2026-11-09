@@ -1,0 +1,18 @@
+# Geometry-only teaching example. Lengths are normalized by L0.
+# This is a dielectric, so both its interior and the plasma are meshed.
+[domain]
+min = [0.0, 0.0, 0.0]
+max = [1.0, 1.0, 1.0]
+boundary = "electrodes"
+
+[mesh]
+surface_size = 0.045
+bulk_size = 0.18
+distance_min = 0.025
+distance_max = 0.20
+
+[[objects]]
+name = "dielectric_sphere"
+shape = "sphere"
+radius = 0.22
+position = [0.5, 0.5, 0.5]

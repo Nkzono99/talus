@@ -1,74 +1,262 @@
 #include "plasmasim/field.hpp"
+#include "plasmasim/exterior.hpp"
+#include "plasmasim/distributed.hpp"
+#include "plasmasim/parallel.hpp"
 #include <algorithm>
+#include <set>
 
 namespace ps {
-Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)> &bc)
-    : mesh(m), eps_solid(eps) {
-  require(std::isfinite(eps) && eps > 0, "Dielectric relative permittivity must be positive");
-  PS_PETSC(MatCreate(mesh.comm, &stiffness));
-  PS_PETSC(MatSetSizes(stiffness, mesh.owned_nodes, mesh.owned_nodes, mesh.global_nodes,
-                       mesh.global_nodes));
-  PS_PETSC(MatSetType(stiffness, MATAIJ));
-  std::vector<PetscInt> rows, cols;
-  std::vector<PetscScalar> values;
-  rows.reserve(16 * mesh.cells.size());
-  cols.reserve(rows.capacity());
-  values.reserve(rows.capacity());
+void configure_initial_guess(KSP solver, bool production_default) {
+  const char *prefix = nullptr, *type = nullptr;
+  PS_PETSC(KSPGetOptionsPrefix(solver, &prefix));
+  PS_PETSC(KSPGetType(solver, &type));
+  const std::string option = "-" + std::string(prefix ? prefix : "") + "ksp_initial_guess_nonzero";
+  PetscBool set = PETSC_FALSE, value = PETSC_FALSE;
+  PS_PETSC(PetscOptionsGetBool(nullptr, nullptr, option.c_str(), &value, &set));
+  const bool uses_guess = std::string(type) != KSPPREONLY;
+  require(!(set && value && !uses_guess), option + " true is incompatible with preonly; use false or an iterative KSP");
+  if (!set && production_default)
+    PS_PETSC(KSPSetInitialGuessNonzero(solver, uses_guess ? PETSC_TRUE : PETSC_FALSE));
+}
+PetscInt Field::dof(PetscInt gid) const {
+  const auto body = floating_node_tags.find(gid);
+  if (body != floating_node_tags.end()) return floating_dof.at(body->second);
+  return gid - (std::lower_bound(removed_nodes.begin(), removed_nodes.end(), gid) - removed_nodes.begin());
+}
+Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)> &bc,
+             FieldOptions opts)
+    : mesh(m), eps_solid(eps), options(opts) {
+  require(is_finite(eps) && eps > 0, "Dielectric relative permittivity must be positive");
+  for (const auto &body : options.floating) {
+    require(valid_floating_tag(body.first), "Floating tag collides with a reserved tag");
+    require(is_finite(body.second), "Nonfinite floating initial charge");
+  }
+  struct Member { PetscInt gid; int tag; };
+  std::map<PetscInt, int> local_members;
+  std::vector<Member> reservoir_members;
+  for (const auto &entry : options.reservoir_potential) {
+    require(is_finite(entry.second), "Nonfinite reservoir potential");
+    require(!options.free_space || entry.first != 50,
+            "Reservoir Dirichlet potential on tag 50 is incompatible with free_space BEM");
+  }
   for (const auto &c : mesh.cells)
+    for (int f = 0; f < 4; ++f) {
+      const int tag = c.boundary[f];
+      require(tag == 0 || tag == 10 || tag == 11 || tag == 20 || tag == 30 || tag == 40 ||
+                  tag == 50 || options.floating.count(tag) ||
+                  std::find(options.reservoir_tags.begin(), options.reservoir_tags.end(), tag) != options.reservoir_tags.end(),
+              "Undeclared boundary tag; declare a floating or inflow tag");
+      if (options.reservoir_potential.count(tag)) {
+        require(c.material == 1 && c.neighbor_rank[f] < 0,
+                "Reservoir potential requires an exterior plasma boundary");
+        for (int i = 0; i < 4; ++i) if (i != f) reservoir_members.push_back({c.gid[i], tag});
+      }
+      if (!options.floating.count(tag)) continue;
+      require(c.neighbor_rank[f] < 0, "Floating conductor must be a hole boundary");
+      for (int i = 0; i < 4; ++i) if (i != f) {
+        require(c.node_boundary[i] != 10 && c.node_boundary[i] != 11,
+                "Floating conductor touches a fixed-potential boundary");
+        const auto member = local_members.emplace(c.gid[i], tag);
+        require(member.second || member.first->second == tag,
+                "Different floating conductors share a node");
+      }
+    }
+  if (!options.floating.empty()) {
+    std::vector<Member> members;
+    for (const auto &entry : local_members) members.push_back({entry.first, entry.second});
+    for (const auto &member : allgather_records(members, mesh.comm)) {
+      const auto entry = floating_node_tags.emplace(member.gid, member.tag);
+      require(entry.second || entry.first->second == member.tag,
+              "Different floating conductors share a periodic/geometric node");
+    }
+    std::map<int, PetscInt> representative;
+    for (const auto &entry : floating_node_tags) {
+      ++floating_nodes[entry.second];
+      if (!representative.emplace(entry.second, entry.first).second)
+        removed_nodes.push_back(entry.first);
+    }
+    for (const auto &body : options.floating) {
+      require(representative.count(body.first), "Floating tag is absent from the mesh: " + std::to_string(body.first));
+      const auto gid = representative.at(body.first);
+      floating_dof[body.first] = gid - (std::lower_bound(removed_nodes.begin(), removed_nodes.end(), gid) - removed_nodes.begin());
+    }
+    for (const auto &c : mesh.cells)
+      for (int f = 0; f < 4; ++f)
+        if (c.boundary[f] == 10 || c.boundary[f] == 11 || c.boundary[f] == 50)
+          for (int i = 0; i < 4; ++i) if (i != f)
+            require(!floating_node_tags.count(c.gid[i]),
+                    "Floating conductor touches a Dirichlet/open boundary");
+  }
+  std::map<PetscInt, double> reservoir_nodes;
+  if (!options.reservoir_potential.empty()) {
+    std::set<int> present;
+    for (const auto &member : allgather_records(reservoir_members, mesh.comm)) {
+      const double value = options.reservoir_potential.at(member.tag);
+      const auto inserted = reservoir_nodes.emplace(member.gid, value);
+      require(inserted.second || inserted.first->second == value,
+              "Conflicting reservoir potentials on a shared node");
+      require(!floating_node_tags.count(member.gid), "Floating conductor touches a reservoir potential");
+      present.insert(member.tag);
+    }
+    for (const auto &entry : options.reservoir_potential)
+      require(present.count(entry.first), "Reservoir potential tag is absent from the mesh");
+  }
+  algebra_nodes = mesh.global_nodes - static_cast<PetscInt>(removed_nodes.size());
+  algebra_owned = mesh.owned_nodes;
+  for (const auto &node : mesh.field_nodes)
+    if (std::binary_search(removed_nodes.begin(), removed_nodes.end(), node.gid)) --algebra_owned;
+  floating_charge = options.floating;
+  PS_PETSC(MatCreate(mesh.comm, &stiffness));
+  PS_PETSC(MatSetSizes(stiffness, algebra_owned, algebra_owned, algebra_nodes, algebra_nodes));
+  PS_PETSC(MatSetType(stiffness, MATAIJ));
+  std::vector<PetscInt> rows(16 * mesh.cells.size()), cols(rows.size());
+  parallel_for(mesh.cells.size(), [&](std::size_t ci) {
+    const auto &c = mesh.cells[ci];
     for (int i = 0; i < 4; ++i)
       for (int j = 0; j < 4; ++j) {
-        rows.push_back(c.gid[i]);
-        cols.push_back(c.gid[j]);
-        values.push_back(epsilon(c) * c.volume * dot(c.grad[i], c.grad[j]));
+        rows[16 * ci + 4 * i + j] = dof(c.gid[i]);
+        cols[16 * ci + 4 * i + j] = dof(c.gid[j]);
       }
+  });
   PS_PETSC(MatSetPreallocationCOO(stiffness, static_cast<PetscCount>(rows.size()), rows.data(),
                                   cols.data()));
+  std::vector<PetscInt>().swap(rows);
+  std::vector<PetscInt>().swap(cols);
+  std::vector<PetscScalar> values(16 * mesh.cells.size());
+  parallel_for(mesh.cells.size(), [&](std::size_t ci) {
+    const auto &c = mesh.cells[ci];
+    for (int i = 0; i < 4; ++i)
+      for (int j = 0; j < 4; ++j)
+        values[16 * ci + 4 * i + j] = epsilon(c) * c.volume * dot(c.grad[i], c.grad[j]);
+  });
   PS_PETSC(MatSetValuesCOO(stiffness, values.data(), ADD_VALUES));
+  std::vector<PetscScalar>().swap(values);
   PS_PETSC(MatSetOption(stiffness, MAT_SYMMETRIC, PETSC_TRUE));
-  PS_PETSC(MatCreateVecs(stiffness, &phi, &load));
-  PS_PETSC(VecDuplicate(phi, &rhs));
-  PS_PETSC(VecDuplicate(phi, &boundary_values));
-  PS_PETSC(VecDuplicate(phi, &lift));
+  PS_PETSC(MatCreateVecs(stiffness, &algebra_phi, &rhs));
+  if (options.floating.empty()) {
+    phi = algebra_phi;
+    PS_PETSC(VecDuplicate(phi, &load));
+  } else {
+    PS_PETSC(VecCreateMPI(mesh.comm, mesh.owned_nodes, mesh.global_nodes, &phi));
+    PS_PETSC(VecDuplicate(phi, &load));
+    PS_PETSC(MatCreate(mesh.comm, &prolongation));
+    PS_PETSC(MatSetSizes(prolongation, mesh.owned_nodes, algebra_owned, mesh.global_nodes, algebra_nodes));
+    PS_PETSC(MatSetType(prolongation, MATAIJ));
+    std::vector<PetscInt> r, c;
+    for (const auto &node : mesh.field_nodes) { r.push_back(node.gid); c.push_back(dof(node.gid)); }
+    std::vector<double> ones(r.size(), 1.);
+    PS_PETSC(MatSetPreallocationCOO(prolongation, r.size(), r.data(), c.data()));
+    PS_PETSC(MatSetValuesCOO(prolongation, ones.data(), INSERT_VALUES));
+    PS_PETSC(VecDuplicate(algebra_phi, &multiplicity));
+    PS_PETSC(VecSet(phi, 1.));
+    PS_PETSC(MatMultTranspose(prolongation, phi, multiplicity));
+  }
+  PS_PETSC(VecDuplicate(algebra_phi, &boundary_values));
+  PS_PETSC(VecDuplicate(algebra_phi, &lift));
+  PS_PETSC(VecSet(algebra_phi, 0));
   PS_PETSC(VecSet(phi, 0));
   PS_PETSC(VecSet(boundary_values, 0));
   PetscInt start, end;
-  PS_PETSC(VecGetOwnershipRange(phi, &start, &end));
+  PS_PETSC(VecGetOwnershipRange(algebra_phi, &start, &end));
   std::vector<PetscReal> coordinates;
-  for (const auto &node : mesh.nodes) {
-    if (node.gid < start || node.gid >= end)
-      continue;
+  for (const auto &node : mesh.field_nodes) {
+    if (std::binary_search(removed_nodes.begin(), removed_nodes.end(), node.gid)) continue;
+    const auto gid = dof(node.gid);
+    require(gid >= start && gid < end, "Invalid reduced node ownership");
     for (double x : node.x)
       coordinates.push_back(x);
-    if (node.boundary == 10 || node.boundary == 11) {
-      const double value = bc ? bc(node) : 0.;
-      require(std::isfinite(value), "Nonfinite Dirichlet potential");
-      fixed.push_back(node.gid);
-      PS_PETSC(VecSetValue(boundary_values, node.gid, value, INSERT_VALUES));
+    const auto reservoir = reservoir_nodes.find(node.gid);
+    if (node.boundary == 10 || node.boundary == 11 || reservoir != reservoir_nodes.end()) {
+      double value = bc ? bc(node) : 0.;
+      if (reservoir != reservoir_nodes.end()) {
+        if ((node.boundary == 10 || node.boundary == 11) && !options.reservoir_potential.count(node.boundary))
+          require(value == reservoir->second, "Conflicting electrode/reservoir potentials on a shared node");
+        value = reservoir->second;
+      }
+      require(is_finite(value), "Nonfinite Dirichlet potential");
+      fixed.push_back(gid);
+      PS_PETSC(VecSetValue(boundary_values, gid, value, INSERT_VALUES));
     }
   }
-  require(coordinates.size() == static_cast<std::size_t>(3 * mesh.owned_nodes),
+  require(coordinates.size() == static_cast<std::size_t>(3 * algebra_owned),
           "Invalid node ownership");
   PS_PETSC(VecAssemblyBegin(boundary_values));
   PS_PETSC(VecAssemblyEnd(boundary_values));
   PS_PETSC(MatMult(stiffness, boundary_values, lift));
-  PS_PETSC(MatDuplicate(stiffness, MAT_COPY_VALUES, &system));
+  if (options.free_space) {
+    require(!options.neutralizing_background,
+            "Free-space Poisson needs no neutralizing background");
+    PS_PETSC(MatZeroRowsColumns(stiffness, fixed.size(), fixed.data(), 1., nullptr, nullptr));
+    exterior = std::make_unique<Exterior>(mesh, stiffness, algebra_phi, rhs, options.bem_max_faces,
+                                          options.bem_matrix_free, fixed,
+                                          [this](PetscInt gid) { return dof(gid); }, options.warm_start);
+    refresh_mesh();
+    clear_load();
+    return;
+  }
+  // The uneliminated matrix is needed only for the already-computed lift.
+  // Without floating bodies, keep one sparse matrix throughout the solve.
+  system = stiffness;
+  stiffness = nullptr;
   PS_PETSC(MatZeroRowsColumns(system, static_cast<PetscInt>(fixed.size()), fixed.data(), 1.,
                               nullptr, nullptr));
-  PS_PETSC(MatSetOption(system, MAT_SPD, PETSC_TRUE));
+  singular = global_sum(static_cast<double>(fixed.size()), mesh.comm) == 0;
+  PS_PETSC(MatSetOption(system, MAT_SPD, singular ? PETSC_FALSE : PETSC_TRUE));
+  if (singular) {
+    PS_PETSC(MatNullSpaceCreate(mesh.comm, PETSC_TRUE, 0, nullptr, &nullspace));
+    PS_PETSC(MatSetNullSpace(system, nullspace));
+    PS_PETSC(MatSetTransposeNullSpace(system, nullspace));
+    PS_PETSC(VecDuplicate(algebra_phi, &volume_weights));
+    PS_PETSC(VecSet(volume_weights, 0));
+    for (const auto &c : mesh.cells) {
+      std::array<double, 4> w;
+      w.fill(c.volume / 4);
+      std::array<PetscInt, 4> ids;
+      for (int i = 0; i < 4; ++i) ids[i] = dof(c.gid[i]);
+      PS_PETSC(VecSetValues(volume_weights, 4, ids.data(), w.data(), ADD_VALUES));
+    }
+    PS_PETSC(VecAssemblyBegin(volume_weights));
+    PS_PETSC(VecAssemblyEnd(volume_weights));
+  }
   MatNullSpace near_null = nullptr;
   PS_PETSC(MatNullSpaceCreate(mesh.comm, PETSC_TRUE, 0, nullptr, &near_null));
   PS_PETSC(MatSetNearNullSpace(system, near_null));
   PS_PETSC(MatNullSpaceDestroy(&near_null));
+  if (!floating_dof.empty() && options.floating_block_pc) {
+    // Keep the physical operator coupled. AMG sees the SPD block diagonal
+    // approximation (volume principal block plus individual body diagonals),
+    // avoiding a squared graph with O(N_body_nodes^2) edges around one body.
+    PS_PETSC(MatDuplicate(system, MAT_COPY_VALUES, &preconditioner));
+    PS_PETSC(MatSetNullSpace(preconditioner, nullptr));
+    PS_PETSC(MatSetTransposeNullSpace(preconditioner, nullptr));
+    std::vector<PetscInt> bodies;
+    for (const auto &body : floating_dof)
+      if (body.second >= start && body.second < end) bodies.push_back(body.second);
+    Vec diagonal;
+    PS_PETSC(VecDuplicate(algebra_phi, &diagonal));
+    PS_PETSC(MatGetDiagonal(system, diagonal));
+    std::vector<double> values(bodies.size());
+    PS_PETSC(VecGetValues(diagonal, bodies.size(), bodies.data(), values.data()));
+    PS_PETSC(VecDestroy(&diagonal));
+    PS_PETSC(MatZeroRowsColumns(preconditioner, bodies.size(), bodies.data(), 1., nullptr, nullptr));
+    for (std::size_t i = 0; i < bodies.size(); ++i)
+      PS_PETSC(MatSetValue(preconditioner, bodies[i], bodies[i], values[i], INSERT_VALUES));
+    PS_PETSC(MatAssemblyBegin(preconditioner, MAT_FINAL_ASSEMBLY));
+    PS_PETSC(MatAssemblyEnd(preconditioner, MAT_FINAL_ASSEMBLY));
+    PS_PETSC(MatEliminateZeros(preconditioner, PETSC_TRUE));
+    PS_PETSC(MatSetOption(preconditioner, MAT_SPD, PETSC_TRUE));
+  }
   PS_PETSC(KSPCreate(mesh.comm, &ksp));
-  PS_PETSC(KSPSetOperators(ksp, system, system));
+  PS_PETSC(KSPSetOperators(ksp, system, preconditioner ? preconditioner : system));
   PS_PETSC(KSPSetType(ksp, KSPCG));
   PS_PETSC(KSPSetNormType(ksp, KSP_NORM_UNPRECONDITIONED));
   PS_PETSC(KSPSetTolerances(ksp, 1e-11, 1e-13, PETSC_DEFAULT, 2000));
   PC pc;
   PS_PETSC(KSPGetPC(ksp, &pc));
   PS_PETSC(PCSetType(pc, PCGAMG));
-  PS_PETSC(PCSetCoordinates(pc, 3, mesh.owned_nodes, coordinates.data()));
+  PS_PETSC(PCSetCoordinates(pc, 3, algebra_owned, coordinates.data()));
   PS_PETSC(KSPSetFromOptions(ksp));
+  configure_initial_guess(ksp, options.warm_start);
   PS_PETSC(KSPSetErrorIfNotConverged(ksp, PETSC_TRUE));
   refresh_mesh();
   clear_load();
@@ -90,29 +278,56 @@ void Field::refresh_mesh() {
   gather();
 }
 Field::~Field() {
+  exterior.reset();
   VecScatterDestroy(&scatter);
   VecDestroy(&local_phi);
   KSPDestroy(&ksp);
   VecDestroy(&load);
   VecDestroy(&rhs);
+  if (algebra_phi != phi) VecDestroy(&algebra_phi);
+  VecDestroy(&multiplicity);
+  MatDestroy(&prolongation);
   VecDestroy(&phi);
   VecDestroy(&boundary_values);
   VecDestroy(&lift);
+  VecDestroy(&volume_weights);
+  MatNullSpaceDestroy(&nullspace);
   MatDestroy(&system);
   MatDestroy(&stiffness);
+  MatDestroy(&preconditioner);
 }
 void Field::clear_load() {
   PS_PETSC(VecSet(load, 0));
+  plasma_load.assign(mesh.cells.size(), {});
 }
-void Field::add(const Cell &c, const std::array<double, 4> &q) {
+void Field::add(const Cell &c, const std::array<double, 4> &q, bool volume) {
   PS_PETSC(VecSetValues(load, 4, c.gid.data(), q.data(), ADD_VALUES));
+  if (volume && c.material == 1)
+    for (int i = 0; i < 4; ++i)
+      plasma_load.at(c.order - mesh.cell_offsets[mesh.rank])[i] += q[i];
 }
 void Field::assemble_load() {
   PS_PETSC(VecAssemblyBegin(load));
   PS_PETSC(VecAssemblyEnd(load));
 }
+void Field::setup_solver() {
+  if (exterior)
+    exterior->setup_solver();
+  else
+    PS_PETSC(KSPSetUp(ksp));
+}
 void Field::solve() {
-  PS_PETSC(VecWAXPY(rhs, -1., lift, load));
+  if (prolongation) {
+    PS_PETSC(MatMultTranspose(prolongation, load, rhs));
+    PS_PETSC(VecAXPY(rhs, -1., lift));
+    PetscInt first, last;
+    PS_PETSC(VecGetOwnershipRange(rhs, &first, &last));
+    for (const auto &body : floating_dof)
+      if (body.second >= first && body.second < last)
+        PS_PETSC(VecSetValue(rhs, body.second, floating_charge.at(body.first), ADD_VALUES));
+    PS_PETSC(VecAssemblyBegin(rhs));
+    PS_PETSC(VecAssemblyEnd(rhs));
+  } else PS_PETSC(VecWAXPY(rhs, -1., lift, load));
   if (!fixed.empty()) {
     std::vector<PetscScalar> vals(fixed.size());
     PS_PETSC(VecGetValues(boundary_values, static_cast<PetscInt>(fixed.size()), fixed.data(),
@@ -122,19 +337,60 @@ void Field::solve() {
   }
   PS_PETSC(VecAssemblyBegin(rhs));
   PS_PETSC(VecAssemblyEnd(rhs));
-  PS_PETSC(KSPSolve(ksp, rhs, phi));
+  if (exterior) {
+    exterior->solve(iterations, relative_residual);
+    if (prolongation) PS_PETSC(MatMult(prolongation, algebra_phi, phi));
+    gather();
+    return;
+  }
+  neutralizing_charge = 0;
+  if (singular) {
+    PetscScalar q, volume;
+    PetscReal magnitude;
+    PS_PETSC(VecSum(rhs, &q));
+    PS_PETSC(VecNorm(rhs, NORM_1, &magnitude));
+    if (options.neutralizing_background) {
+      PS_PETSC(VecSum(volume_weights, &volume));
+      neutralizing_charge = -q;
+      PS_PETSC(VecAXPY(rhs, -q / volume, volume_weights));
+    } else
+      require(std::abs(q) < 1e-11 * std::max(1., magnitude),
+              "Periodic/pure Neumann Poisson requires net zero charge; explicitly enable "
+              "-neutralizing_background to add uniform compensating charge");
+    PS_PETSC(MatNullSpaceRemove(nullspace, rhs));
+  }
+  PS_PETSC(KSPSolve(ksp, rhs, algebra_phi));
+  if (singular)
+    PS_PETSC(MatNullSpaceRemove(nullspace, algebra_phi));
   PS_PETSC(KSPGetIterationNumber(ksp, &iterations));
   Vec residual;
   PS_PETSC(VecDuplicate(rhs, &residual));
-  PS_PETSC(MatMult(system, phi, residual));
+  PS_PETSC(MatMult(system, algebra_phi, residual));
   PS_PETSC(VecAXPY(residual, -1., rhs));
   double nr, nb;
   PS_PETSC(VecNorm(residual, NORM_2, &nr));
   PS_PETSC(VecNorm(rhs, NORM_2, &nb));
   relative_residual = nr / std::max(nb, 1e-30);
   PS_PETSC(VecDestroy(&residual));
-  require(std::isfinite(nr), "Nonfinite Poisson residual");
+  require(is_finite(nr) && is_finite(nb) && is_finite(relative_residual),
+          "Nonfinite Poisson residual");
+  if (prolongation) PS_PETSC(MatMult(prolongation, algebra_phi, phi));
   gather();
+}
+void Field::restore_potential() {
+  if (!prolongation) return;
+  PS_PETSC(MatMultTranspose(prolongation, phi, algebra_phi));
+  PS_PETSC(VecPointwiseDivide(algebra_phi, algebra_phi, multiplicity));
+  Vec expanded;
+  PS_PETSC(VecDuplicate(phi, &expanded));
+  PS_PETSC(MatMult(prolongation, algebra_phi, expanded));
+  PS_PETSC(VecAXPY(expanded, -1., phi));
+  PetscReal error, scale;
+  PS_PETSC(VecNorm(expanded, NORM_INFINITY, &error));
+  PS_PETSC(VecNorm(phi, NORM_INFINITY, &scale));
+  PS_PETSC(VecDestroy(&expanded));
+  require(is_finite(error) && error <= 1e-11 * std::max(1., scale),
+          "Checkpoint floating surface is not equipotential");
 }
 void Field::gather() {
   PS_PETSC(VecScatterBegin(scatter, phi, local_phi, INSERT_VALUES, SCATTER_FORWARD));
@@ -143,22 +399,33 @@ void Field::gather() {
   PS_PETSC(VecGetArrayRead(local_phi, &a));
   std::copy(a, a + potential.size(), potential.begin());
   PS_PETSC(VecRestoreArrayRead(local_phi, &a));
-  for (std::size_t c = 0; c < mesh.cells.size(); ++c) {
+  if (!floating_dof.empty()) {
+    PetscInt first, last;
+    PS_PETSC(VecGetOwnershipRange(algebra_phi, &first, &last));
+    for (const auto &body : floating_dof) {
+      double value = 0;
+      if (body.second >= first && body.second < last)
+        PS_PETSC(VecGetValues(algebra_phi, 1, &body.second, &value));
+      floating_potential[body.first] = global_sum(value, mesh.comm);
+    }
+  }
+  parallel_for(mesh.cells.size(), [&](std::size_t c) {
     electric[c] = {0, 0, 0};
     const auto &cell = mesh.cells[c];
     for (int i = 0; i < 4; ++i)
       electric[c] = electric[c] - potential[cell.node[i]] * cell.grad[i];
-  }
+  });
 }
 double Field::energy() const {
   double u = 0;
   for (std::size_t i = 0; i < mesh.cells.size(); ++i)
     u += .5 * epsilon(mesh.cells[i]) * mesh.cells[i].volume * dot(electric[i], electric[i]);
-  return global_sum(u, mesh.comm);
+  return global_sum(u, mesh.comm) + (exterior ? exterior->energy(algebra_phi) : 0);
 }
 double Field::load_sum() const {
   PetscScalar q;
   PS_PETSC(VecSum(load, &q));
+  for (const auto &body : floating_charge) q += body.second;
   return q;
 }
 } // namespace ps

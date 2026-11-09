@@ -1,0 +1,91 @@
+\chapter{粒子の時間積分と幾何イベント}
+\label{ch:particles}
+
+\section{同時刻の位置・速度を持つ分割積分}
+完了時刻 $t_n$ に位置と速度 $\vect{x}^n,\vect{v}^n$ を保持する。
+時間 $h$ の Lorentz 速度写像を $\mathcal B_h$ と書き、
+一様に固定した $\vect{E},\vect{B}_0$ の下で Boris 回転\citep{Qin2013}を用いる。
+\begin{align}
+ \vect{v}^{-}&=\vect{v}+\frac{q}{m}\vect{E}\frac{h}{2},&
+ \vect{t}&=\frac{q}{m}\vect{B}_0\frac{h}{2},&
+ \vect{s}&=\frac{2\vect{t}}{1+|\vect{t}|^2},\nonumber\\
+ \vect{v}'&=\vect{v}^{-}+\vect{v}^{-}\times\vect{t},&
+ \mathcal B_h(\vect{v})&=\vect{v}^{-}+\vect{v}'\times\vect{s}
+                         +\frac{q}{m}\vect{E}\frac{h}{2}.
+ \label{eq:boris}
+\end{align}
+イベントのない粒子の一ステップは
+\begin{align}
+ \vect{v}^{*}&=\mathcal B_{\Delta t/2}(\vect{v}^n;\vect{E}^n,\vect{B}_0),
+ \label{eq:first-kick}\\
+ \vect{x}^{n+1}&=\vect{x}^{n}+\Delta t\vect{v}^{*},
+ \label{eq:drift}\\
+ \vect{v}^{n+1}&=\mathcal B_{\Delta t/2}
+                  (\vect{v}^{*};\vect{E}^{n+1},\vect{B}_0).
+ \label{eq:last-kick}
+\end{align}
+式\eqref{eq:drift}の後で粒子電荷と更新された表面電荷を配置し直し、
+Poisson 方程式から $\vect{E}^{n+1}$ を求める。
+$\vect{B}_0=0$ では velocity Verlet に戻る。
+半整数時刻の速度を恒常的に保持する標準 leapfrog とは保存状態の規約が異なる。
+磁場だけの速度回転は速度の大きさを保つが、自己無撞着な PIC 全体の
+厳密なエネルギー保存を保証するものではない。
+\input{figures/cycle}
+
+\section{四面体内の面交差}
+移動区間を $\vect{x}(\tau)=\vect{x}_0+\tau\vect{v}^{*}$ とする。
+重心座標は区間に沿って線形であるため、
+\begin{equation}
+ N_i(\vect{x}(\tau))=N_i(\vect{x}_0)
+                   +\tau\nabla N_i\cdot\vect{v}^{*},\qquad
+ \tau_i=-\frac{N_i(\vect{x}_0)}{\nabla N_i\cdot\vect{v}^{*}}
+ \label{eq:crossing}
+\end{equation}
+から外向きに横切る最初の面を選べる。内部面なら隣接要素へ、
+分割境界なら担当するプロセスへ、周期面なら対応する周期座標へ移る。
+残り時間を引き継ぎ、一つのステップで複数の要素を横切れる。
+内部面の通過だけでは速度キックを追加しない。
+
+物理表面では交差位置で吸収、反射、流出、二次放出を決める。
+ステップ終点だけの内外判定と異なり、薄い物体を通り抜ける見落としを避けられる。
+ただし正確なのは直線区間と平面三角形との交差である。
+真の磁化軌道の曲率や曲面の幾何まで厳密に積分しているわけではない。
+
+\section{出生と衝突の時刻}
+境界流入と光・熱放出の出生時刻はステップ内で一様に標本化する。
+出生後の残り時間 $r$ に対して、初期速度へ $r/2$ の Lorentz 写像を適用し、
+$r$ だけ追跡し、場更新後に $r/2$ の終端キックを与える。
+二次電子は一次粒子が衝突した時刻に出生する。
+
+衝突時の運動エネルギーを、移動に使った中間速度からそのまま計算しない。
+その区間で保持した電場と磁場を用い、終端キックの予定時間を $h$、
+衝突後の残り時間を $r$ として
+\begin{equation}
+ \vect{v}_{\rm hit}=\mathcal B_{h-r}
+        (\vect{v}^{*};\vect{E}_{\rm segment},\vect{B}_0)
+ \label{eq:hit-velocity}
+\end{equation}
+で衝突時刻へ補正する。写像の時間は負の場合もある。
+反射後は新しい速度と残り時間から区間を再開する。
+局所場を固定する近似と区間の直線近似が残るため、衝突エネルギーと放出収量について
+時間刻みを変えた確認が必要である。
+
+\section{壁に捕捉された反射の暫定処理}
+反射直後の粒子を半キックすると再び壁向きになり、移動時間ゼロの再衝突を
+繰り返すことがある。壁から離れる法線速度を $u>0$、電場による壁向き加速度を
+$a_n>0$ とすると、一定電場の法線運動の往復時間は
+\begin{equation}
+ \tau_{\rm hop}=\frac{2u}{a_n}.
+ \label{eq:hop}
+\end{equation}
+解像可能な場合はこの往復をステップ内で処理し、その間の接線移動を通常の面追跡で扱う。
+各再衝突で反射・吸収・二次放出を再評価する。
+
+現在は一粒子・一ステップ当たりの往復回数を 1000、最短往復時間を
+$10^{-6}\Delta t$ としている。これを超える場合や、電場による往復で表せない捕捉では、
+半キック後の法線速度を除去し、残りの移動を面に沿わせる。
+除去した運動エネルギーを記録する。この滑り処理は暫定近似であり、
+材料の摩擦係数から導いた物理モデルではない。
+磁場を伴う往復も法線の帰還時間を電場の放物運動から決めるため、
+強い磁化や曲がった壁では精度に制約がある。
+往復・滑りの頻度と除去エネルギーを確認し、必要なら時間刻みを小さくする。

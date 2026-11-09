@@ -1,0 +1,78 @@
+\chapter{支配方程式と規格化}
+\label{ch:equations}
+
+\section{無衝突の静電系}
+まず SI 単位で式を示す。種 $s$ の分布関数 $f_s(\vect{x},\vect{v},t)$ を、
+$n_s=\int f_s\dd^3v$ となるように定義する。体積内部では
+\begin{align}
+ \frac{\partial f_s}{\partial t}
+ +\vect{v}\cdot\nabla_{\!x} f_s
+ +\frac{q_s}{m_s}(\vect{E}+\vect{v}\times\vect{B}_0)
+     \cdot\nabla_{\!v}f_s &=0,
+ \label{eq:vlasov}\\
+ -\nabla\cdot(\eps\epsilon_r\nabla\phi)&=\rho,
+ &\rho&=\sum_s q_s\int f_s\dd^3v,
+ \label{eq:poisson-si}\\
+ \vect{E}&=-\nabla\phi.
+ \label{eq:electric}
+\end{align}
+粒子の生成・消滅は体積衝突項ではなく、境界の流入出と表面イベントで与える。
+$\epsilon_r=1$ をプラズマ領域に、指定した正の一定値を誘電体に用いる。
+誘電体体積中の移動自由電荷は解かない。$\vect{B}_0$ は外部から指定する一様磁場であり、
+Amp\`ere 則や Faraday 則を時間積分しない。
+
+\section{基準量と無次元式}
+基準密度 $n_0$、基準温度 $T_0$、電子質量 $m_e$、正の素電荷 $e$ を用いて
+\begin{align}
+ L_0&=\sqrt{\frac{\eps\kb T_0}{n_0e^2}},&
+ t_0&=\sqrt{\frac{\eps m_e}{n_0e^2}},&
+ v_0&=\frac{L_0}{t_0}=\sqrt{\frac{\kb T_0}{m_e}},
+ \label{eq:units-basic}\\
+ \phi_0&=\frac{\kb T_0}{e},&
+ E_0&=\frac{\phi_0}{L_0},& B_0^{\rm unit}&=\frac{m_e}{e t_0}.
+ \label{eq:units-field}
+\end{align}
+温度を eV で指定する場合には、$\kb T_0$ をその温度に $e$ を掛けたエネルギーと読む。
+以後、明示した場合を除き無次元量を用い、上付き記号は省略する。
+粒子の電荷と質量はそれぞれ $q_s/e$、$m_s/m_e$、温度は $T_s/T_0$ である。
+式\eqref{eq:poisson-si}と粒子軌道は
+\begin{align}
+ -\nabla\cdot(\epsilon_r\nabla\phi)&=\rho,
+ &\rho&=\sum_s q_sn_s,
+ \label{eq:poisson}\\
+ \dot{\vect{x}}_p&=\vect{v}_p,
+ &\dot{\vect{v}}_p&=\frac{q_s}{m_s}
+                  (\vect{E}+\vect{v}_p\times\vect{B}_0).
+ \label{eq:orbit}
+\end{align}
+
+\begin{table}[htbp]
+\centering
+\caption{診断量を SI 単位へ戻すために掛ける基準量。}
+\label{tab:units}
+\begin{tabular}{lll}
+\toprule
+量 & 基準量 & 次元 \\
+\midrule
+体積電荷密度 & $e n_0$ & $\mathrm{C\,m^{-3}}$ \\
+全電荷 & $Q_0=e n_0L_0^3$ & $\mathrm{C}$ \\
+表面電荷密度 & $\sigma_0=e n_0L_0$ & $\mathrm{C\,m^{-2}}$ \\
+数流束 & $n_0v_0$ & $\mathrm{m^{-2}\,s^{-1}}$ \\
+電流 & $Q_0/t_0$ & $\mathrm{A}$ \\
+電流密度 & $e n_0v_0$ & $\mathrm{A\,m^{-2}}$ \\
+エネルギー & $U_0=n_0L_0^3\kb T_0$ & $\mathrm{J}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{マクロ粒子の意味}
+重み $w_p$ のマクロ粒子は $w_p n_0L_0^3$ 個の実粒子を代表する。
+無次元の電荷と運動エネルギーへの寄与は
+\begin{equation}
+ Q_p=q_sw_p,\qquad K_p=\frac12m_sw_p|\vect{v}_p|^2.
+ \label{eq:macro}
+\end{equation}
+加速度に重みは掛からない。表面放出の収量は実粒子一個当たりで定義し、
+放出するマクロ粒子数へ変換するときに入射側と放出側の重みの比を用いる。
+分布はデルタ関数粒子の集合で近似し、その電荷を有限要素基底へ投影する。
+この投影の結果である節点負荷は、節点上の密度の値そのものではない。

@@ -1,0 +1,129 @@
+% XeLaTeX + BibTeX. Build with make in this directory.
+\documentclass[11pt,a4paper,oneside,openany]{book}
+\usepackage{fontspec}
+\usepackage{xeCJK}
+\setmainfont{texgyretermes-regular.otf}[
+  BoldFont=texgyretermes-bold.otf,ItalicFont=texgyretermes-italic.otf,
+  BoldItalicFont=texgyretermes-bolditalic.otf]
+\setsansfont{texgyreheros-regular.otf}[
+  BoldFont=texgyreheros-bold.otf,ItalicFont=texgyreheros-italic.otf,
+  BoldItalicFont=texgyreheros-bolditalic.otf]
+\setmonofont{texgyrecursor-regular.otf}[Scale=0.88,
+  BoldFont=texgyrecursor-bold.otf,ItalicFont=texgyrecursor-italic.otf,
+  BoldItalicFont=texgyrecursor-bolditalic.otf]
+\setCJKmainfont{Noto Serif CJK JP}
+\setCJKsansfont{Noto Sans CJK JP}
+\setCJKmonofont{Noto Sans Mono CJK JP}
+\usepackage[margin=25mm,headheight=15pt]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,longtable,array,tabularx}
+\usepackage{graphicx,xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\input{figures/styles}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{titlesec}
+\usepackage[unicode,colorlinks=true,linkcolor=blue!45!black,
+  citecolor=green!35!black,urlcolor=blue!45!black]{hyperref}
+\hypersetup{pdftitle={plasmasim の物理モデルと数値アルゴリズム},
+  pdfsubject={非構造四面体静電 PIC、誘電体帯電、浮遊導体、流入と表面放出}}
+\titleformat{\chapter}[display]{\sffamily\bfseries\huge}
+  {第\thechapter 章}{12pt}{\Huge}
+\titleformat{\section}{\sffamily\bfseries\Large}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\sffamily\bfseries\large}{\thesubsection}{0.8em}{}
+\renewcommand{\contentsname}{目次}
+\renewcommand{\listfigurename}{図目次}
+\renewcommand{\listtablename}{表目次}
+\renewcommand{\figurename}{図}
+\renewcommand{\tablename}{表}
+\renewcommand{\bibname}{参考文献}
+\setcounter{tocdepth}{1}
+\setcounter{secnumdepth}{2}
+\setlength{\parindent}{1em}
+\setlength{\parskip}{0.25em}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.2}
+\newcommand{\vect}[1]{\bm{#1}}
+\newcommand{\dd}{\mathop{}\!\mathrm{d}}
+\newcommand{\kb}{k_{\mathrm B}}
+\newcommand{\eps}{\epsilon_0}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\title{plasmasim の物理モデルと数値アルゴリズム\\[0.6em]
+  \Large 非構造四面体静電 PIC による\\誘電体帯電・浮遊導体・プラズマ表面相互作用}
+\author{技術原稿}
+\date{2026 年 11 月 9 日}
+
+\begin{document}
+\pagestyle{plain}
+\frontmatter
+\maketitle
+\chapter*{本書の位置づけ}
+\addcontentsline{toc}{chapter}{本書の位置づけ}
+本書は plasmasim が採用する物理モデルと数値手法を、支配方程式から離散化、
+粒子と表面の相互作用、検証、適用限界までまとめた技術解説である。
+一般的なプラズマ物理と数値計算の知識を持ち、計算結果の物理的意味と近似の所在を
+確認したい読者を想定する。入力キーや操作手順は別の利用文書に委ね、本文では
+数式とアルゴリズムを説明する。実装との対応、確認した作業ツリー、文献の確認範囲は
+本原稿に付属する資料に記録する。
+
+本書は新しい物理実験や計算キャンペーンの報告ではない。検証の章で示す数値は
+既存の検証記録からの引用であり、本書の作成時に再実行した結果ではない。
+説明図には模式図と、生成した四面体メッシュの可視化を用いる。
+後者は幾何形状と要素分割の例であり、電場や粒子の計算結果ではない。
+実装された機能、暫定の近似、研究ケースごとに
+確認を要する条件を区別する。特定材料への適合や一般的な性能優位は主張しない。
+
+\chapter*{概要}
+\addcontentsline{toc}{chapter}{概要}
+plasmasim は三次元・非構造四面体格子上の静電 particle-in-cell 法により、
+プラズマと固体表面の相互作用を計算する。プラズマの体積自由電荷と表面に蓄積した
+自由電荷を、連続一次有限要素の Poisson 方程式へ配置し、線形誘電体内部を含む
+電位を自己無撞着に求める。浮遊導体の内部は計算体積から除き、物体ごとの単一電位と
+全電荷拘束で扱う。粒子は固定一様磁場の下で Lorentz 半ステップ、直線区間の面追跡、
+場の更新、Lorentz 半ステップの順に進む。境界流入には異方的ドリフト Maxwell 分布の
+入射流束を用い、表面では吸収、反射、光電子、熱電子、二次電子放出を扱う。
+周期境界、外部 Laplace 問題との有限要素・境界要素連成、密度を調整する reservoir、
+静的細分格子に対する粒子分割・併合、分散並列計算と再開にも対応する。
+電磁場の時間発展、体積衝突、誘電体中の伝導、動的適合格子は扱わない。
+本書は保存量と診断量の定義を示し、格子・時間・粒子統計・境界条件の誤差を
+分けて評価するための基準を整理する。
+
+\noindent\textbf{キーワード：}静電 PIC、有限要素法、非構造格子、誘電体帯電、
+浮遊導体、表面放出、境界流束
+
+\section*{Abstract}
+plasmasim models three-dimensional plasma--surface interactions using an electrostatic
+particle-in-cell method on unstructured tetrahedral meshes. A continuous piecewise-linear
+finite-element Poisson solve couples plasma space charge, deposited surface charge, and
+polarization in linear dielectrics. Floating conductors are represented by one potential
+per body and a total-charge constraint, with their interiors excluded from the volume mesh.
+Particle motion uses two Lorentz half steps with Boris rotations, straight-segment cell
+tracing, and an intervening field solve. Boundary injection samples the incoming flux of
+anisotropic drifting Maxwellian distributions. Surface models include absorption,
+reflection, and prescribed photoelectron, thermionic, and secondary electron emission.
+Further options include periodic fields, finite-element/boundary-element coupling to a
+vacuum exterior, density-controlled reservoirs, and particle splitting and merging.
+The model excludes evolving electromagnetic fields, volume collisions, dielectric
+conduction, and dynamic mesh adaptation. This manuscript describes the implemented
+approximations, diagnostics, and convergence requirements. Numerical values quoted from
+existing verification records are not new simulation results.
+
+\tableofcontents
+\listoffigures
+\listoftables
+\mainmatter
+\input{sections/01_scope}
+\input{sections/02_equations}
+\input{sections/03_fem}
+\input{sections/04_boundaries}
+\input{sections/05_particles}
+\input{sections/06_reservoirs}
+\input{sections/07_surfaces}
+\input{sections/08_sampling_parallel}
+\input{sections/09_diagnostics_validation}
+\input{sections/10_limits}
+\backmatter
+\bibliographystyle{plainnat}
+\bibliography{references}
+\end{document}

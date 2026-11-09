@@ -1,0 +1,17 @@
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[ps diagram]
+ \node[ps box] (a) at (0,0) {完了状態 $t_n$\\$\vect x^n,\vect v^n,\phi^n$};
+ \node[ps box] (b) at (4.7,0) {供給源の更新・出生\\Lorentz 半ステップ};
+ \node[ps box] (c) at (9.4,0) {要素面の追跡\\吸収・反射・放出};
+ \node[ps box] (d) at (9.4,-2.4) {任意の重み制御\\体積・表面電荷の配置};
+ \node[ps box] (e) at (4.7,-2.4) {Poisson 求解\\$\phi^{n+1},\vect E^{n+1}$};
+ \node[ps box] (f) at (0,-2.4) {終端 Lorentz 更新\\診断・完了状態};
+ \draw[ps arrow] (a)--(b); \draw[ps arrow] (b)--(c);
+ \draw[ps arrow] (c)--(d); \draw[ps arrow] (d)--(e);
+ \draw[ps arrow] (e)--(f); \draw[ps arrow,PSBlue] (f)--(a);
+\end{tikzpicture}
+\caption{一ステップの計算サイクルの模式図。初期状態にも Poisson 求解を行う。
+新生粒子や反射粒子のキック時間には、その区間の残り時間を使う。}
+\label{fig:cycle}
+\end{figure}

@@ -1,5 +1,8 @@
 # plasmasim MVP 実行計画
 
+この文書は初期 MVP (`5f5094b`) の実行記録。追加の物理・境界・並列 I/O のゴールは
+[es_extension_plan.md](es_extension_plan.md)、現在の仕様は [es_extensions.md](es_extensions.md)。
+
 2026-11-07。ユーザー確認: 誘電体の局所帯電を優先し、3D 静電 PIC を先行する。
 
 目的は、MPIEMSES3D の表面近傍の離散化に代わる、形状適合格子による
@@ -54,3 +57,9 @@ MVP 完了。1/2/4 rank の全数値試験、Gmsh 球の 40 step、初期 663,55
 - [x] 要素・粒子・蓄積面電荷の移送、固定した場の行所有権と AMG の再利用。
 - [x] 1/2/4 rank の全検証、5 rank の不均等要素数の再分割試験。
 - [x] 16 rank の無効/初期/実行途中の比較、全粒子 ID と物理状態の照合。
+
+追加要望の MPI/OpenMP、組込 mesh の分散生成、HDF5 mesh 再利用、matrix-free 外部境界、
+メモリ測定も完了。[実装計画](hybrid_plan.md)と[検証記録](hybrid_validation.md)を参照。
+
+乱数は本家PCG C++のPCG64へ移行済み。rank/threadに依存しないstreamと128-bit状態を
+保持し、現行checkpointはschema v2。[方式・互換性・検証](random_numbers.md)を参照。

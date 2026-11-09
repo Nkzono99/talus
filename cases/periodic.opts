@@ -1,0 +1,26 @@
+# Fully periodic, neutral multi-species plasma. No absorbing/emitting outer faces.
+-n 8
+-dielectric false
+-periodic 1,1,1
+-nspecies 3
+-species_0_charge -1
+-species_0_mass 1
+-species_0_density 1
+-species_0_temperature 1,0.5,0.5
+-species_0_drift 0.1,0,0
+-species_1_charge 1
+-species_1_mass 100
+-species_1_density 0.8
+-species_1_temperature 0.1,0.1,0.1
+-species_2_charge 2
+-species_2_mass 400
+-species_2_density 0.1
+-species_2_temperature 0.2,0.2,0.2
+-ppc 8
+-magnetic_field 0,0,1
+-steps 100
+-dt 0.002
+-balance_every 20
+-output_format hdf5
+-checkpoint_every 20
+-output runs/periodic

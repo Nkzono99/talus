@@ -1,0 +1,14 @@
+% Shared styles for explanatory vector diagrams.
+\definecolor{PSBlue}{HTML}{0077BB}
+\definecolor{PSTeal}{HTML}{009988}
+\definecolor{PSOrange}{HTML}{EE7733}
+\definecolor{PSInk}{HTML}{25313B}
+\definecolor{PSRed}{HTML}{CC3311}
+\tikzset{
+  ps diagram/.style={font=\small\sffamily,draw=PSInk,line width=0.7pt},
+  ps arrow/.style={-{Latex[length=2mm]},line width=0.9pt},
+  ps box/.style={draw=PSInk,rounded corners=1.5mm,fill=black!3,
+    align=center,minimum height=12mm,text width=34mm},
+  ps note/.style={align=center,font=\small\sffamily},
+  ps dot/.style={circle,fill=PSInk,inner sep=1.6pt}
+}

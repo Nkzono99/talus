@@ -1,0 +1,93 @@
+"""One-site physics mutations, ported to the current tree; no verification code is mutated.
+
+M01..M24 retain the original exp/defects meanings (M20/M23 are positive controls).
+N* exercise the finished A1/A2/B/F1/F2/F3/F4/F4b/F5 changes. Exact replacement
+counts are validated before the campaign; a patch/build failure is never a kill.
+"""
+MUTANTS = {}
+
+
+def one(mid, description, file, old, new, suite="physics", control=False):
+    MUTANTS[mid] = dict(description=description, edits=[(file, old, new)], suite=suite, control=control)
+
+
+one("M01", "surface deposition sign", "src/particles.cpp", "load[c][i] += f[i];", "load[c][i] -= f[i];", "verify")
+one("M02", "dielectric permittivity omitted", "src/field.cpp", "= epsilon(c) * c.volume * dot(c.grad[i], c.grad[j]);", "= c.volume * dot(c.grad[i], c.grad[j]);", "verify")
+one("M03", "surface charge goes to one node", "src/sources.cpp", "weights[i] = i == face ? 0 : std::max(0., weights[i]);", "weights[i] = i == (face == 0 ? 1 : 0) ? 1 : 0;", "verify")
+one("M04", "hit velocity correction omitted", "src/particles.cpp", "p.charge / p.mass, p.end_kick - p.remaining)", "p.charge / p.mass, 0.)")
+one("M05", "reflected half kick omitted", "src/particles.cpp", "p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, p.charge / p.mass,\n                             p.end_kick);\n        if (dot(p.v, normal)", "/* omitted reflection half kick */\n        if (dot(p.v, normal)")
+one("M06", "SEE yield doubled", "src/models.cpp", "return yield_max * x * std::exp(1 - x);", "return 2 * yield_max * x * std::exp(1 - x);")
+one("M07", "photo cosine sign reversed", "src/sources.cpp", ": std::max(0., dot(c.outward(face), incident));", ": std::max(0., -dot(c.outward(face), incident));")
+one("M08", "inflow flux doubled", "src/sources.cpp", "stochastic_count(scale * incoming_flux(s, inward)", "stochastic_count(2 * scale * incoming_flux(s, inward)")
+one("M09", "birth full kick instead of half", "src/sources.cpp", "p.charge / p.mass, p.end_kick);", "p.charge / p.mass, remaining);")
+one("M10", "finish kick uses old field", "src/sources.cpp", "p.v = boris_velocity(p.v, field.electric.at(p.cell), physics.magnetic", "p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic", "verify")
+one("M11", "uniform rather than Lambert cosine", "src/models.cpp", "const double mu = std::sqrt(rng.uniform()), angle", "const double mu = rng.uniform(), angle")
+one("M12", "diffuse and backscatter swapped", "src/particles.cpp", "p.v = norm(hit_velocity) * cosine_direction(-1. * normal, rng);\n      else\n        p.v = -1. * hit_velocity;", "p.v = -1. * hit_velocity;\n      else\n        p.v = norm(hit_velocity) * cosine_direction(-1. * normal, rng);")
+one("M13", "constant SEE yield", "src/models.cpp", "return yield_max * x * std::exp(1 - x);", "return yield_max + 0 * x;")
+one("M14", "SEE threshold not subtracted", "src/models.cpp", "const double x = (energy - yield_threshold) / yield_peak_energy;", "const double x = energy / yield_peak_energy;")
+one("M15", "hit time correction sign reversed", "src/particles.cpp", "p.charge / p.mass, p.end_kick - p.remaining)", "p.charge / p.mass, p.remaining - p.end_kick)")
+one("M16", "inflow flux ten percent too large", "src/sources.cpp", "stochastic_count(scale * incoming_flux(s, inward)", "stochastic_count(1.1 * scale * incoming_flux(s, inward)")
+one("M17", "particle charge deposited without shape weights", "src/particles.cpp", "load[c][i] += p.weight * p.charge * w[i];", "load[c][i] += p.weight * p.charge * .25;", "verify")
+one("M18", "all inflow births at start of step", "src/sources.cpp", "source.births.push_back({x, v, dt * rng.uniform(), static_cast<int>(si), injected_event});", "source.births.push_back({x, v, dt + 0 * rng.uniform(), static_cast<int>(si), injected_event});")
+one("M19", "photo and thermal temperatures swapped", "src/sources.cpp", "temperature{law.photo_temperature, law.thermal_temperature};", "temperature{law.thermal_temperature, law.photo_temperature};")
+one("M20", "CONTROL: electric field sign reversed", "src/field.cpp", "electric[c] = electric[c] - potential[cell.node[i]] * cell.grad[i];", "electric[c] = electric[c] + potential[cell.node[i]] * cell.grad[i];", "verify", True)
+one("M21", "nonuniform face position sampling", "src/sources.cpp", "const double a = std::sqrt(rng.uniform()), b", "const double a = rng.uniform(), b")
+one("M22", "impact energy ignores mass", "src/particles.cpp", "const double hit_energy = .5 * p.mass * dot(hit_velocity, hit_velocity);", "const double hit_energy = .5 * dot(hit_velocity, hit_velocity);")
+one("M23", "CONTROL: Boris rotation sign reversed", "src/models.cpp", "const auto t = (.5 * qm * dt) * b, s", "const auto t = (-.5 * qm * dt) * b, s", "extensions", True)
+one("M24", "old end_kick after reflection", "src/particles.cpp", "const auto reflected_velocity = p.v;\n        p.segment_electric = field->electric.at(p.cell);\n        p.end_kick = .5 * p.remaining;", "const auto reflected_velocity = p.v;\n        p.segment_electric = field->electric.at(p.cell);\n        /* end_kick not updated */")
+one("N01", "A1 hop return time halved", "src/particles.cpp", "acceleration > 0 ? 2 * u / acceleration : 0", "acceleration > 0 ? u / acceleration : 0", "defects")
+one("N02", "A1 unspent time after hop discarded", "src/particles.cpp", "wall.hop_tail = p.remaining - tau;", "wall.hop_tail = 0;", "defects")
+one("N03", "A1 sliding heat sign reversed", "src/particles.cpp", "sliding_heat += .5 * p.mass * p.weight * vn * vn;", "sliding_heat -= .5 * p.mass * p.weight * vn * vn;", "defects")
+one("N04", "A1 tangent slide velocity erased", "src/particles.cpp", "p.v = p.v - vn * normal;", "p.v = {};", "defects")
+one("N05", "A2 cumulative event count omitted", "src/surface.cpp", "++ledger.count[event];", "/* omitted lifetime count */")
+one("N06", "A2 signed event charge reversed", "src/surface.cpp", "ledger.charge[event] += q;", "ledger.charge[event] -= q;")
+one("N07", "A2 consistent flux omits volume RHS", "src/surface.cpp", "a[i] = -c.volume * dot(c.grad[i], field.electric[ci]) -\n               field.plasma_load.at(ci)[i] - background_density * c.volume / 4;", "a[i] = -c.volume * dot(c.grad[i], field.electric[ci]) - background_density * c.volume / 4;", "extensions")
+one("N08", "A2 face charge density doubled", "src/surface.cpp", "result.sigma[i] / result.area[i] : 0;", "2 * result.sigma[i] / result.area[i] : 0;", "extensions")
+one("N09", "A2 equal loading uses constant ppc counts", "src/sources.cpp", "physics.equal_weight ? s.density * c.volume / s.macro_weight : s.ppc", "physics.equal_weight ? s.ppc : s.ppc", "extensions")
+one("N10", "A2 equal loading retains volume weights", "src/sources.cpp", "? s.macro_weight : s.density * c.volume / s.ppc);", "? s.density * c.volume / s.ppc : s.density * c.volume / s.ppc);", "extensions")
+one("N11", "F1 shadow rays point away from source", "src/shadow.cpp", "shadow_triangle(c, face), -1. * incident, &value", "shadow_triangle(c, face), incident, &value", "shadowing")
+one("N12", "F1 geometric lit fraction ignored in births", "src/sources.cpp", "law.photo_flux * light * lit, law.thermal_flux", "law.photo_flux * light + 0 * lit, law.thermal_flux", "shadowing")
+one("N13", "F2 collected body charge sign reversed", "src/sources.cpp", "body->second += charge;", "body->second -= charge;", "floating")
+one("N14", "F2 reduced row body charge sign reversed", "src/field.cpp", "rhs, body.second, floating_charge.at(body.first), ADD_VALUES", "rhs, body.second, -floating_charge.at(body.first), ADD_VALUES", "floating")
+one("N15", "F2 reduced RHS loses plasma and sheet load", "src/field.cpp", "PS_PETSC(MatMultTranspose(prolongation, load, rhs));", "PS_PETSC(VecSet(rhs, 0.));", "floating")
+one("N16", "F5 reservoir flux scale applied one step late", "src/sources.cpp", "  update_reservoirs(dt);", "  /* delayed feedback */")
+MUTANTS["N16"]["edits"].append(("src/sources.cpp", "  drift(dt, true, &field);", "  drift(dt, true, &field);\n  update_reservoirs(dt);"))
+one("N17", "F5 inflow species temperatures swapped", "src/sources.cpp", "for (const auto &s : physics.species) inflow.push_back(s.inflow());", "for (const auto &s : physics.species) inflow.push_back(s.inflow());\n  if (inflow.size() > 1) std::swap(inflow[0].temperature, inflow[1].temperature);")
+one("N18", "F4 split changes momentum and energy", "src/weights.cpp", "create_particle(ci, si, parent.x, parent.v, parent.weight / number)", "create_particle(ci, si, parent.x, 1.01 * parent.v, parent.weight / number)", "weights")
+one("N19", "F4 merge mean ignores weights", "src/weights.cpp", "v[d] += static_cast<long double>(p.weight) * p.v[d];", "v[d] += p.v[d];", "weights")
+one("N20", "F4 merge exchanges diagonal second moments", "src/weights.cpp", "std::sqrt(static_cast<double>(variance[d] / total))", "std::sqrt(static_cast<double>(variance[(d + 1) % 3] / total))", "weights")
+one("N21", "F4 merge removes velocity variance", "src/weights.cpp", "std::sqrt(static_cast<double>(variance[d] / total))", "0 * std::sqrt(static_cast<double>(variance[d] / total))", "weights")
+one("N22", "F4 warm start enabled for preonly", "src/field.cpp", "const bool uses_guess = std::string(type) != KSPPREONLY;", "const bool uses_guess = true;")
+one("N23", "F4 explicit cold start ignored", "src/field.cpp", "if (!set && production_default)", "if (production_default)")
+one("N24", "B SEE parent order depends on resident ordering", "src/particles.cpp", "return a.particle.id < b.particle.id;", "return false;", "hybrid")
+one("N25", "F4 split loses remaining kick", "src/weights.cpp", "child.end_kick = parent.end_kick;", "child.end_kick = 0;", "weights")
+one("N26", "F4 restart starts averaging in the past", "src/surface.cpp", "window_start = std::max(time, std::max(0., next.average_start));", "window_start = std::max(0., next.average_start);", "extensions")
+one("N27", "F4 restart discards lifetime events", "src/surface.cpp", "options = next;", "for (auto &e : faces) for (auto &s : e.second.species) s.count = {};\n  options = next;", "extensions")
+one("N28", "F3 terrain plasma/solid materials interchanged", "scripts/terrain_mesh.py", "materials = np.tile(mat.ravel()[keep], 6)", "materials = 3 - np.tile(mat.ravel()[keep], 6)", "terrain")
+one("N29", "F3 dielectric interface tagged as absorbing wall", "scripts/terrain_mesh.py", "quad(axis, plane, interface, 30)", "quad(axis, plane, interface, 20)", "terrain")
+one("E01", "EMA linear instead of exponential alpha", "src/averages.cpp", "return -std::expm1(-interval / tau);", "return interval / tau;", "averages")
+one("E02", "EMA missing decay of past samples", "src/averages.cpp", "sum = (1 - a) * sum + a * input;", "sum = sum + a * input;", "averages")
+one("E03", "EMA bias correction omitted", "include/plasmasim/averages.hpp", "weight > 0 ? sum / weight : 0", "weight > 0 ? sum : 0", "averages")
+one("E04", "EMA ignores update interval in alpha", "src/averages.cpp", "alpha(options.every * dt, options.tau)", "alpha(dt, options.tau)", "averages")
+one("E05", "EMA density loses macro weight", "src/particles.cpp", "m[0] += p.weight;", "m[0] += 1;", "averages")
+one("E06", "EMA velocity loses macro weight", "src/particles.cpp", "m[1 + d] += p.weight * p.v[d];", "m[1 + d] += p.v[d];", "averages")
+one("E07", "EMA second moment loses macro weight", "src/particles.cpp", "m[4 + d] += p.weight * p.v[d] * p.v[d];", "m[4 + d] += p.v[d] * p.v[d];", "averages")
+one("E08", "EMA temperature fails to subtract mean squared", "src/averages.cpp", "m[4 + d] / m[0] - u * u", "m[4 + d] / m[0] + 0 * u", "averages")
+one("E09", "EMA temperature omits mass", "src/averages.cpp", "mass * std::max(0.,", "1 * std::max(0.,", "averages")
+one("E10", "EMA current uses one step duration", "src/averages.cpp", "pending_time * field.mesh.cells[ci].area(face)", "dt * field.mesh.cells[ci].area(face)", "averages")
+one("E11", "EMA current omits face area", "src/averages.cpp", "pending_time * field.mesh.cells[ci].area(face)", "pending_time", "averages")
+one("E12", "EMA current loses charge on skipped steps", "src/averages.cpp", "pending_time += dt;", "pending_time += dt;\n  if (!due(step, time)) for (auto &e : faces) std::fill(e.second.begin() + 2 + 2 * ns, e.second.end(), 0.);", "averages")
+one("E13", "EMA density omits cell volume", "src/averages.cpp", "deposition[ci * 7 * ns + j] / field.mesh.cells[ci].volume", "deposition[ci * 7 * ns + j]", "averages")
+one("E14", "EMA sigma sign reversed", "src/averages.cpp", "accumulate(row[0], face_sigma", "accumulate(row[0], -face_sigma", "averages")
+one("E15", "EMA flux uses raw cell field", "src/averages.cpp", "face_fields(field, values, ci, face)[2]", "face_fields(field, values, ci, face)[1]", "averages")
+one("E16", "EMA bias weight held at one", "src/averages.cpp", "accumulate(weight, 1, a);", "weight = 1;", "averages")
+one("E17", "EMA mean velocity omits number normalization", "src/averages.cpp", "m[1 + d] / m[0] : 0", "m[1 + d] : 0", "averages")
+one("N30", "P1 flux sampler mixture weight without sqrt(2 pi)", "src/models.cpp",
+    "const double rayleigh_probability = 1 / (1 + std::sqrt(2 * pi) * (mean / sigma));",
+    "const double rayleigh_probability = 1 / (1 + (mean / sigma));")
+one("N31", "P1 flux sampler accepts the whole Gaussian below the drift", "src/models.cpp",
+    "if (x > 0 && (x >= mean || rng.uniform() < x / mean)) return x;",
+    "if (x > 0) return x;")
+one("N32", "P1 affine walk endpoint uses half the remaining time", "src/particles.cpp",
+    "b[i] = a[i] + p.remaining * dot(c.grad[i], p.v);",
+    "b[i] = a[i] + .5 * p.remaining * dot(c.grad[i], p.v);")
