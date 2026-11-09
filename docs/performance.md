@@ -71,7 +71,9 @@ customヘッダーを優先する。siteヘッダーと非debugライブラリ�
 記録のslotはstep内で再利用し、drift終了時に解放する。rank移送時は粒子IDとともに
 必要な壁記録だけを別送する。checkpointは従来どおり完了stepの状態を保存する。
 初回driftは粒子配列をその場で更新し、完了粒子を安定に詰める。
-同一セル内の電荷加算順を保ち、全粒子を入れる二枚目の常駐配列を避ける。
+1threadではその場でcompactionし、複数threadでは入力区間ごとのprefixで
+再利用bufferへ並列に詰める。後者は最大約152×Nparticles bytesの追加領域を使う。
+イベントがないstepはcopyしない。どちらも同一セル内の電荷加算順を保つ。
 
 mesh scatter、分散mesh構築、粒子移送、restart、再分割、表面台帳、BEM幾何は
 recordのMPI派生型を使う。count/displacementの単位はbytesからrecordsへ変わった。
@@ -167,7 +169,7 @@ samplerの乱数消費列は旧版と変わる。KS各100万標本×8条件は�
 | diagnostics | 85.452 → 84.654 (+0.93%) | 49.355 → 48.533 (+1.67%) | 580.769 → 572.736 (+1.38%) |
 | hot | 84.654 → 82.002 (+3.13%) | 48.533 → 48.529 (+0.01%) | 572.736 → 530.416 (+7.39%) |
 
-diagnosticsのdeposit momentsは全ケース2%未満のため撤去した。最終版のkickループとdeposit本体はbaseと同じ。
+P1のdiagnostics/deposit moments試作は全ケース2%未満のため撤去した。P1採用時点のkickループとdeposit本体はbaseと同じ。
 56B walk の独立repeatは 645.399 → 661.263 ms/step（-2.46%）。
 初回56B walkの全stepは2.48%増えた一方、traceは9.995→9.709 ns/particle-step。ケースごとの数値を区別し、共通の改善率とはしない。
 C1 walk traceは8rankで35.453→30.512、16rankで14.519→13.024 ns/particle-step。hot cache追加のtraceは各28.737→25.662、12.868→12.238、56B10.397→9.065。
@@ -176,3 +178,115 @@ hot追加前後のdeposit全phase合計は各26.409→26.515、15.929→16.111�
 walk cacheはx0/grad/material/boundary/neighbor/shiftを280Bで保持し、既存の448B CellをAPI互換のため併存させる。Cell自体の省メモリ化ではない。
 生成/restart/retag/rebalanceで更新される。外部コードでmesh.cellsを直接編集した場合は `refresh_local_nodes()`（node変更を含まなければ `refresh_walk_cells()`）を呼ぶ。
 非source段階の診断差は最大2.56e-13（floor=1相対）、fast 20/20 PASS。詳細・raw・棄却prototypeはP1成果物 `.p1-profile/REPORT.md`、`runs/`、`stage-metrics.json`。
+
+## P2 の局所加算・粒子走査
+
+P1 element loadは、`local_phi` と同じowned/ghost幾何節点へ集計し、
+既存のgather graphを逆向きに一度使ってglobal loadへ`ADD_VALUES`で加える。
+粒子depositのcellごとの`VecSetValues`/stashは使わない。surface sheetも同じ経路を通り、
+floating導体の縮約とDirichlet liftはこのglobal loadから従来どおり構築する。
+節点ごとのcell incidenceをmesh refresh時に作り、加算するcell順を固定する。
+meshの節点・cellを変えた後に `Field::refresh_mesh()` を呼ばずにdepositすると、古いincidenceを使わずに停止する。
+E1のrawモーメントとconsistent-flux用`plasma_load`は同じ粒子passで集計する。
+
+cell indexは入力配列の連続区間ごとのhistogramと、区間順のprefixで構築する。
+thread数が変わってもcell内の粒子順を変えず、atomicによる浮動小数点加算は行わない。
+indexの一時領域は概ね`8 × (Nparticles + (Nthreads + 1) × Ncells)` bytesで、
+thread数と無関係だった旧indexよりhistogram分のメモリが増える。
+節点incidenceは約`32 × Ncells + 8 × (Nlocal_nodes + 1)` bytes、local loadも8 bytes/nodeを使う。
+sourceの出生先はprefixで確保し、1つのcellの全faceを同じworkerが確定する。
+粒子ID/RNG・face内の台帳順は固定し、globalなsource台帳だけは小さい出生記録列を
+従来のcell/face/birth順で加算する。全既存粒子の追加走査はしない。
+通常粒子のrouting/compactionも安定prefixを使う。反射のhop/slideやSEEの
+物理イベントは共有台帳・出生順を守るため、疎なイベント列として順番に処理する。
+MPI送信bufferのpackingと壁metadataの処理には移送粒子の部分列に対する逐次処理が残る。
+単一rankのPETSc求解もOpenMP化しておらず、step全体がSTREAMの帯域に達するとは仮定しない。
+
+初段half kickを最初のwalkに融合し、最終kickで電荷と運動エネルギーも集計する。
+新生粒子には出生時刻に応じたkickが済んでいるため、初段融合の対象は既存粒子のprefixだけ。
+診断値は`finish_step`の返り値で渡し、checkpoint/repartition後に古いcacheを読まない。
+最終診断の局所総和は固定2048粒子blockで行い、thread数で加算木を変えない。
+MPIの総和・節点のrankごとの部分和には従来同様の丸め差があり、rank数間のbit一致は主張しない。
+同一rank配置のthread数変更ではcell内順序・粒子/RNG・rawモーメントを厳密比較する。
+source台帳をfaceごとの部分和に括る試作は電荷欠損の丸め差を増やしたため採用しない。
+
+通常stepで既存粒子全体を読む論理的なpassは **9 → 6**。
+旧版は初段kick、walk、compaction、indexの2走査、deposit、最終kick、電荷診断、
+運動エネルギー診断。採用版では初段kickと診断2走査が他のpassへ入る。
+terminal配列の走査、出生/移送/壁イベントだけの部分走査、vector初期化・再確保時のcopyはこの数に含めない。
+新しい状態を初めて診断するstep 0、任意のweight/reservoir処理・再分割・並べ替えは別扱い。
+並べ替えを有効にしたstepにはstable indexの2走査と粒子copyの1走査が加わる。
+
+SysB gr20001b、optimized PETSc 3.22.4、開始版144c954、20 warm-up後の201 stepで測定した。
+C1はcheckpoint30000から、56Bはn56/ppc10で開始する。各比較は同じallocation内で行い、
+各stepの最遅rankの時間を集計する。checkpoint出力を除き、sortを行ったstepのsort費用は含む。
+別jobのP0/P1の絶対時間から改善率を計算しない。
+
+| ケース | 開始版 ms/step | P2採用版・sort=0 | 短縮率 |
+|---|---:|---:|---:|
+| C1 8×1 | 74.298 | 62.520 | 15.85% |
+| C1 16×1 | 52.041 | 39.648 | 23.81% |
+| 56B 16×1 | 583.469 | 496.839 | 14.85% |
+| 56B 1×16 | 2096.489 | 1599.203 | 23.72% |
+
+項目ごとの追加前後の短縮率は以下。各行はそれぞれのpaired測定であり、
+別allocationの行をつなげて総合改善率とはしない。
+
+| 追加項目 | C1 8×1 | C1 16×1 | 56B 16×1 | 56B 1×16 |
+|---|---:|---:|---:|---:|
+| 局所節点load＋reverse ADD | 4.87% | 9.27% | 2.80% | 2.00% |
+| parallel index＋最終kick診断 | 5.73% | 4.96% | 5.43% | 19.12% |
+| 初段half kick融合 | -1.40% | 2.64% | 3.05% | 2.47% |
+| routing/source並列化・台帳修正版 | 0.68% | 3.59% | 2.08% | 5.95% |
+
+各kernel項目は少なくとも1ケースで2%以上を満たしたため採用した。
+初段kickのC1 8×1の悪化や、routing/sourceのlayout依存性も含む結果である。
+
+P2採用版の並べ替え周期比較（ms/step）。
+
+| ケース | 0 | 10 | 50 |
+|---|---:|---:|---:|
+| C1 8×1 | 62.520 | 62.341 | 61.710 |
+| C1 16×1 | 39.648 | 40.682 | 39.781 |
+| 56B 16×1 | 496.839 | 424.880 | 478.742 |
+| 56B 1×16 | 1599.203 | 1137.335 | 1408.634 |
+
+一般既定は **0を維持**する。C1は10/50のいずれも2%の採用基準に届かず、
+16×1の10は2.61%遅かった。56Bでは明示的な `-particle_sort_every 10` を推奨する。
+sort=0に対して16×1で14.48%、1×16で28.88%短縮した。
+今回のC1/56Bでは16 physical coresを使う場合は **MPI 16×OpenMP 1** を優先する。
+layout間の絶対値には別allocationの違いが含まれ、上表のpaired改善率とは区別する。
+
+4×4でも台帳修正版を同一allocationで比較し、routing/source追加前871.301→追加後830.495 ms
+（4.68%短縮）だった。過去の別nodeの試作値1333.727 msと直接比べない。
+
+採用版sort=0の同一allocationで1×1は5256.186 ms、1×16は1599.203 ms、speedupは3.287。
+`T16/T1 = f + (1-f)/16` を当てはめた有効な `f` は25.79%、無限threadへの外挿は3.88倍。
+これは帯域・同期も含むfitであり、逐次コードの割合を直接測った値ではない。
+1×1のKSPは458.117 ms（8.72%）なので、KSPだけを逐次として残りが理想並列化する
+楽観的な16threadモデルは6.93倍になる。
+
+同じnode/割当てのSTREAM-like triadは1threadで15.401、16threadで70.112 GB/s
+（768 MiB、24 logical B/element、最初の4回を除く20回の中央値）。帯域比は4.552。
+KSP時間を固定し、残りがこの帯域比で伸びる仮定では3.476倍となり、観測した3.287倍と近い。
+粒子walkや疎行列がtriadと同じ帯域で動くこと、DRAM帯域を使い切ったことを示す測定ではない。
+3pass削除を「1回read/write＋2回read、152 bytesの全record」とする608 B/particleの
+静的モデルでは約85.1 ms/step相当であり、実測の総短縮497.3 msとは区別する。
+
+1×16・sort=0ではwalkが594.924 ms、KSPが461.473 msで、合計66.1%を占める。
+sort=10ではwalkが153.147 msへ減り、KSPの割合が40.5%になる。
+sort自身は平均41.688 ms/step。sort直後のinjectionでvectorを再確保する費用も実測時間に含む。
+測定したpeak RSSは1×16の開始版4.581 GB→採用版6.345 GB、16×1では最大rankの
+0.927 GB→0.924 GB（初期化・出力も含むprocess全体の高水位）だった。
+
+fast 23/23、slow 2/2を通過し、rank変更・restartの7組のstate比較も
+atol=rtol=1e-10で通過した。ID/RNG・出生counter・物理イベントは厳密一致し、
+比較した電場の最大絶対差は4.07e-13だった。
+大規模56Bの開始版とのCSV比較では、chargeのblock総和化による電荷欠損列の丸め差が
+16×1で3.22e-11、1×16で3.21e-10残る。全列がfloor1相対1e-11以内とは主張しない。
+台帳修正版のrouting/source追加前後は1×16で時間・反復数・solver残差以外の診断列が一致した。
+追加P201–P210を含むmutation campaignは83/83を検出した（通常81、positive control 2）。
+初回に生存したN13はfloating電荷検査のcollection/emission相殺で見逃していたため、
+各転送直後を独立に検査し、全campaignを再実行した。未変異の11 suiteと復元後のphysics検査も通過した。
+数値・phase・RSS・job IDは[測定reference](results/p2_performance_validation.json)、
+手順と採否は `.p2-profile/REPORT.md`、raw dataは `.p2-profile/runs/` に保存した。

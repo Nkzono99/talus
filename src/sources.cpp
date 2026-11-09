@@ -193,21 +193,34 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
     double remaining;
     int species;
     SurfaceEvent kind;
+    double charge = 0, energy = 0;
   };
   struct SourceFace {
-    int cell, face;
+    int cell = 0, face = 0;
     std::vector<Birth> births;
   };
   std::vector<Species> inflow;
   for (const auto &s : physics.species) inflow.push_back(s.inflow());
-  std::vector<SourceFace> faces;
-  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) {
+  std::vector<std::size_t> face_offsets(mesh.cells.size() + 1);
+  parallel_for(mesh.cells.size(), [&](std::size_t ci) {
     const auto &c = mesh.cells[ci];
-    if (c.material != 1) continue;
+    if (c.material != 1) return;
     for (int face = 0; face < 4; ++face)
       if (c.boundary[face] > 0 && c.boundary[face] != 40)
-        faces.push_back({static_cast<int>(ci), face, {}});
-  }
+        ++face_offsets[ci + 1];
+  });
+  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) face_offsets[ci + 1] += face_offsets[ci];
+  std::vector<SourceFace> faces(face_offsets.back());
+  parallel_for(mesh.cells.size(), [&](std::size_t ci) {
+    const auto &c = mesh.cells[ci];
+    if (c.material != 1) return;
+    auto next = face_offsets[ci];
+    for (int face = 0; face < 4; ++face)
+      if (c.boundary[face] > 0 && c.boundary[face] != 40) {
+        faces[next].cell = static_cast<int>(ci);
+        faces[next++].face = face;
+      }
+  });
   // Only face-local samples are produced by workers. Streams are keyed by
   // (seed, global cell ID, face, step), never by a worker or traversal ordinal.
   parallel_for(faces.size(), [&](std::size_t index) {
@@ -251,62 +264,90 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
       }
     }
   }, 16);
-  std::size_t total = particles.size();
-  for (const auto &source : faces) {
-    require(source.births.size() <= std::numeric_limits<std::size_t>::max() - total,
+  std::vector<std::size_t> offsets(faces.size() + 1, particles.size());
+  for (std::size_t i = 0; i < faces.size(); ++i) {
+    require(faces[i].births.size() <= std::numeric_limits<std::size_t>::max() - offsets[i],
             "Source particle count overflow");
-    total += source.births.size();
+    offsets[i + 1] = offsets[i] + faces[i].births.size();
   }
-  particles.reserve(total);
-  // Commit in canonical cell/face/species/birth order. ID counters, floating
-  // charge, observables and energy ledgers keep their original summation order.
+  particles.resize(offsets.back());
+  // One worker owns all faces of a cell: ID counters and sheet/face ledgers
+  // are disjoint. Destination prefixes preserve canonical particle order.
+  parallel_for(mesh.cells.size(), [&](std::size_t ci) {
+    for (auto face_index = face_offsets[ci]; face_index < face_offsets[ci + 1]; ++face_index) {
+      auto &source = faces[face_index];
+      const auto &c = mesh.cells[ci];
+      auto next = offsets[face_index];
+      for (auto &birth : source.births) {
+        const auto &s = physics.species[birth.species];
+        auto p = create_particle(source.cell, birth.species, birth.x, birth.v, s.macro_weight);
+        birth.charge = p.charge * p.weight;
+        birth.energy = .5 * p.mass * p.weight * dot(p.v, p.v);
+        if (birth.kind != injected_event) {
+          const auto tag = c.boundary[source.face];
+          if (!floating_charge.count(tag) && tag != 10 && tag != 11)
+            surface_transfer(source.cell, source.face, birth.x, -p.charge * p.weight);
+        }
+        observables.record(c, source.face, birth.species, birth.kind, p.charge * p.weight);
+        prepare_birth(p, &field, physics.magnetic, birth.remaining);
+        particles[next++] = p;
+      }
+    }
+  });
+  // Preserve the original addition order of cancellation-sensitive scalar
+  // ledgers. This small birth-record stream does not revisit resident particles;
+  // construction, RNG setup, face ledgers and Boris updates ran in parallel.
   for (const auto &source : faces) {
-    const auto &c = mesh.cells[source.cell];
+    const auto tag = mesh.cells[source.cell].boundary[source.face];
     for (const auto &birth : source.births) {
-      const auto &s = physics.species[birth.species];
-      auto p = create_particle(source.cell, birth.species, birth.x, birth.v, s.macro_weight);
       if (birth.kind == injected_event) {
-        external_charge += p.charge * p.weight;
-        external_energy += .5 * p.mass * p.weight * dot(p.v, p.v);
+        external_charge += birth.charge;
+        external_energy += birth.energy;
         ++injected;
       } else {
-        surface_transfer(source.cell, source.face, birth.x, -p.charge * p.weight);
-        emitted_energy += .5 * p.mass * p.weight * dot(p.v, p.v);
+        if (floating_charge.count(tag)) floating_charge.at(tag) += -birth.charge;
+        else if (tag == 10 || tag == 11) electrode_charge += -birth.charge;
+        emitted_energy += birth.energy;
         ++emitted;
       }
-      observables.record(c, source.face, birth.species, birth.kind, p.charge * p.weight);
-      prepare_birth(p, &field, physics.magnetic, birth.remaining);
-      particles.push_back(p);
     }
   }
 }
 void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) {
   require(is_finite(dt) && dt > 0, "Invalid timestep");
+  const auto kick_count = particles.size();
   update_reservoirs(dt);
-  parallel_for(particles.size(), [&](std::size_t i) {
-    auto &p = particles[i];
-    p.segment_electric = field.electric.at(p.cell);
-    p.end_kick = .5 * dt;
-    p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, p.charge / p.mass, .5 * dt);
-    p.remaining = dt;
-    p.crossings = 0;
-    p.wall_state = -1;
-  });
   observables.begin_step();
   inject_sources(field, dt, step);
-  drift(dt, true, &field);
+  drift(dt, true, &field, kick_count);
   control_weights(field, dt, step);
 }
-void ParticleSet::finish_step(const Field &field) {
-  parallel_for(particles.size(), [&](std::size_t i) {
-    auto &p = particles[i];
-    require(p.remaining == 0, "Cannot finish a particle still in flight");
-    p.v = boris_velocity(p.v, field.electric.at(p.cell), physics.magnetic, p.charge / p.mass,
-                         p.end_kick);
-    p.end_kick = 0;
-    p.segment_electric = {};
-    p.wall_state = -1;
-    require(is_finite(dot(p.v, p.v)), "Nonfinite particle velocity");
-  });
+std::array<double, 2> ParticleSet::finish_step(const Field &field) {
+  // Fixed blocks give the same reduction tree at every thread count. Return
+  // values explicitly so callers cannot accidentally consume a stale cache
+  // after loading a checkpoint, editing particles or repartitioning.
+  constexpr std::size_t block_size = 2048;
+  std::vector<std::array<double, 2>> sums((particles.size() + block_size - 1) / block_size);
+  parallel_for(sums.size(), [&](std::size_t block) {
+    auto &sum = sums[block];
+    const auto end = std::min(particles.size(), (block + 1) * block_size);
+    for (auto i = block * block_size; i < end; ++i) {
+      auto &p = particles[i];
+      require(p.remaining == 0, "Cannot finish a particle still in flight");
+      p.v = boris_velocity(p.v, field.electric.at(p.cell), physics.magnetic, p.charge / p.mass,
+                           p.end_kick);
+      p.end_kick = 0;
+      p.segment_electric = {};
+      p.wall_state = -1;
+      require(is_finite(dot(p.v, p.v)), "Nonfinite particle velocity");
+      sum[0] += p.weight * p.charge;
+      sum[1] += .5 * p.mass * p.weight * dot(p.v, p.v);
+    }
+  }, 0);
+  std::array<double, 2> result{};
+  for (const auto &sum : sums)
+    for (int i = 0; i < 2; ++i) result[i] += sum[i];
+  MPI_Allreduce(MPI_IN_PLACE, result.data(), 2, MPI_DOUBLE, MPI_SUM, mesh.comm);
+  return result;
 }
 } // namespace ps

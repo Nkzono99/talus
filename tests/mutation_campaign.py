@@ -133,7 +133,8 @@ def main():
         else:
             command = [build / "plasmasim", flag]
         ranks = 2 if suite in ("hybrid", "io") else 1
-        record, log = run(mid + "-" + suite, command, ranks=ranks)
+        record, log = run(mid + "-" + suite, command, ranks=ranks,
+                          threads=4 if suite == "hybrid" else 1)
         # Aborts caused by assertions/explicit runtime guards count; build,
         # launcher, signal, timeout and missing-PASS failures remain ERROR.
         record["passed"] = record["returncode"] == 0 and marker in log
