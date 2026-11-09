@@ -22,7 +22,7 @@ public:
   const Mesh &mesh;
   Mat stiffness = nullptr, system = nullptr, preconditioner = nullptr;
   Vec load = nullptr, rhs = nullptr, phi = nullptr, boundary_values = nullptr, lift = nullptr;
-  Vec local_phi = nullptr;
+  Vec local_phi = nullptr, local_load = nullptr;
   Vec volume_weights = nullptr;
   MatNullSpace nullspace = nullptr;
   VecScatter scatter = nullptr;
@@ -57,6 +57,8 @@ public:
   void clear_load();
   // Set volume=false for a prescribed surface sheet (not part of plasma RHS).
   void add(const Cell &c, const std::array<double, 4> &q, bool volume = true);
+  // Sum elements in cell order at each owned/ghost node, without atomics.
+  void add_cell_loads(const std::vector<std::array<double, 4>> &loads);
   void assemble_load();
   void setup_solver();
   void solve();
@@ -67,5 +69,7 @@ public:
   void restore_potential();
   double energy() const;
   double load_sum() const;
+private:
+  std::vector<std::size_t> node_offsets, node_entries;
 };
 } // namespace ps

@@ -40,6 +40,8 @@ struct ReservoirLayer {
 struct ParticleSet {
   const Mesh &mesh;
   std::vector<Particle> particles;
+  // Reused by stable parallel drift compaction; transient, never checkpointed.
+  std::vector<Particle> drift_buffer;
   std::vector<CellSurface> surface;
   std::vector<std::uint64_t> birth_counter;
   std::vector<unsigned char> weight_selected;
@@ -82,12 +84,13 @@ struct ParticleSet {
   void configure_weights();
   void control_weights(const Field &, double dt, std::uint64_t step);
   void advance(const Field &, double dt, std::uint64_t step);
-  void finish_step(const Field &);
+  // Returns global {plasma charge, final kinetic energy}, computed with the kick.
+  std::array<double, 2> finish_step(const Field &);
   void deposit(Field &field, std::vector<double> *moments = nullptr) const;
   void sort_by_cell();
   // Velocity Verlet: kick half step, trace drift and migrate, solve, kick half.
   void kick(const Field &field, double dt);
-  void drift(double dt, bool prepared = false, const Field *field = nullptr);
+  void drift(double dt, bool prepared = false, const Field *field = nullptr, std::size_t kick_count = 0);
   double plasma_charge() const;
   double surface_charge() const;
   std::map<int, double> body_charges() const;

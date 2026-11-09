@@ -263,16 +263,29 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
 }
 void Field::refresh_mesh() {
   PS_PETSC(VecScatterDestroy(&scatter));
+  PS_PETSC(VecDestroy(&local_load));
   PS_PETSC(VecDestroy(&local_phi));
   std::vector<PetscInt> local_ids;
   for (const auto &node : mesh.nodes)
     local_ids.push_back(node.gid);
   PS_PETSC(VecCreateSeq(PETSC_COMM_SELF, static_cast<PetscInt>(local_ids.size()), &local_phi));
+  PS_PETSC(VecDuplicate(local_phi, &local_load));
+  PS_PETSC(VecSet(local_load, 0));
   IS is;
   PS_PETSC(ISCreateGeneral(PETSC_COMM_SELF, static_cast<PetscInt>(local_ids.size()),
                            local_ids.data(), PETSC_COPY_VALUES, &is));
   PS_PETSC(VecScatterCreate(phi, is, local_phi, nullptr, &scatter));
   PS_PETSC(ISDestroy(&is));
+  node_offsets.assign(mesh.nodes.size() + 1, 0);
+  for (const auto &cell : mesh.cells)
+    for (int node : cell.node) ++node_offsets.at(node + 1);
+  for (std::size_t i = 1; i < node_offsets.size(); ++i)
+    node_offsets[i] += node_offsets[i - 1];
+  auto cursor = node_offsets;
+  node_entries.resize(4 * mesh.cells.size());
+  for (std::size_t c = 0; c < mesh.cells.size(); ++c)
+    for (int i = 0; i < 4; ++i)
+      node_entries[cursor[mesh.cells[c].node[i]]++] = 4 * c + i;
   electric.resize(mesh.cells.size());
   potential.resize(mesh.nodes.size());
   gather();
@@ -280,6 +293,7 @@ void Field::refresh_mesh() {
 Field::~Field() {
   exterior.reset();
   VecScatterDestroy(&scatter);
+  VecDestroy(&local_load);
   VecDestroy(&local_phi);
   KSPDestroy(&ksp);
   VecDestroy(&load);
@@ -298,17 +312,38 @@ Field::~Field() {
 }
 void Field::clear_load() {
   PS_PETSC(VecSet(load, 0));
+  PS_PETSC(VecSet(local_load, 0));
   plasma_load.assign(mesh.cells.size(), {});
 }
 void Field::add(const Cell &c, const std::array<double, 4> &q, bool volume) {
-  PS_PETSC(VecSetValues(load, 4, c.gid.data(), q.data(), ADD_VALUES));
+  PetscScalar *values;
+  PS_PETSC(VecGetArray(local_load, &values));
+  for (int i = 0; i < 4; ++i) values[c.node[i]] += q[i];
+  PS_PETSC(VecRestoreArray(local_load, &values));
   if (volume && c.material == 1)
     for (int i = 0; i < 4; ++i)
       plasma_load.at(c.order - mesh.cell_offsets[mesh.rank])[i] += q[i];
 }
+void Field::add_cell_loads(const std::vector<std::array<double, 4>> &loads) {
+  require(loads.size() == mesh.cells.size(), "Element load size does not match mesh");
+  PetscScalar *values;
+  PS_PETSC(VecGetArray(local_load, &values));
+  parallel_for(mesh.nodes.size(), [&](std::size_t node) {
+    double sum = 0;
+    for (auto j = node_offsets[node]; j < node_offsets[node + 1]; ++j) {
+      const auto entry = node_entries[j];
+      sum += loads[entry / 4][entry % 4];
+    }
+    values[node] += sum;
+  });
+  PS_PETSC(VecRestoreArray(local_load, &values));
+}
 void Field::assemble_load() {
-  PS_PETSC(VecAssemblyBegin(load));
-  PS_PETSC(VecAssemblyEnd(load));
+  // The gather graph includes ghost nodes and maps geometric (not reduced
+  // conductor) DOFs. Every rank's partial load must be added at its owner.
+  PS_PETSC(VecScatterBegin(scatter, local_load, load, ADD_VALUES, SCATTER_REVERSE));
+  PS_PETSC(VecScatterEnd(scatter, local_load, load, ADD_VALUES, SCATTER_REVERSE));
+  PS_PETSC(VecSet(local_load, 0));
 }
 void Field::setup_solver() {
   if (exterior)

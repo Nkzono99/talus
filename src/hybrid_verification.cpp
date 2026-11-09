@@ -82,6 +82,54 @@ void matrix_free(MPI_Comm comm) {
               << " energy_error=" << energy_error << " residual=" << streamed.relative_residual
               << '\n';
 }
+void scatter_load(MPI_Comm comm) {
+  // Periodic aliases, off-rank nodes, fixed boundaries and reduced floating
+  // rows all use the same geometric load. Integer loads give an exact oracle
+  // independent of PETSc's assembly/scatter implementation and reduction order.
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  auto raw = rank == 0 ? make_slab(6, 0, 1, false) : RawMesh{};
+  for (auto &face : raw.faces) if (face.second == 10) face.second = 12;
+  auto mesh = distribute(std::move(raw), comm, {{1, 1, 0}, {12}});
+  FieldOptions options;
+  options.floating[12] = 0;
+  Field field(mesh, 1, {}, options);
+  std::vector<FaceLoad> cells(mesh.cells.size());
+  std::vector<double> expected(mesh.global_nodes, 0);
+  PetscInt begin, end;
+  PS_PETSC(VecGetOwnershipRange(field.load, &begin, &end));
+  std::size_t ghosts = 0;
+  for (std::size_t ci = 0; ci < cells.size(); ++ci)
+    for (int i = 0; i < 4; ++i) {
+      const auto gid = mesh.cells[ci].gid[i];
+      cells[ci][i] = 1 + 4 * (mesh.cells[ci].id % 17) + i;
+      expected[gid] += cells[ci][i];
+      ghosts += gid < begin || gid >= end;
+    }
+  MPI_Allreduce(MPI_IN_PLACE, expected.data(), mpi_count(expected.size()), MPI_DOUBLE, MPI_SUM, comm);
+  check(mesh.size == 1 || global_sum(static_cast<double>(ghosts), comm) > 0,
+        "scatter oracle exercises ghost contributions", comm);
+  for (int pass = 0; pass < 3; ++pass) {
+    if (pass == 2) field.refresh_mesh();
+    field.clear_load();
+    if (pass == 1)
+      for (std::size_t ci = 0; ci < cells.size(); ++ci) field.add(mesh.cells[ci], cells[ci]);
+    else
+      field.add_cell_loads(cells);
+    field.assemble_load();
+    // An assembly with no new additions must not deposit the old local load.
+    field.assemble_load();
+    const PetscScalar *values;
+    PS_PETSC(VecGetArrayRead(field.load, &values));
+    bool same = true;
+    for (PetscInt gid = begin; gid < end; ++gid) same = same && values[gid - begin] == expected[gid];
+    PS_PETSC(VecRestoreArrayRead(field.load, &values));
+    check(same, "reverse scatter adds all shared/periodic nodal contributions exactly", comm);
+    field.solve();
+    check(field.relative_residual < 1e-8, "scatter load reaches floating/lifted solve", comm);
+  }
+  if (!mesh.rank) std::cout << "PASS reverse_scatter_load\n";
+}
 void emission_order(MPI_Comm comm) {
   auto mesh = distribute_slab(4, 0, 1, false, comm);
   Field field(mesh);
@@ -168,9 +216,67 @@ void source_order(MPI_Comm comm) {
   }
   const auto count = serial.count();
   check(same && count > 1000, "source births/IDs/ledgers independent of threads and face traversal", comm);
+  // In this fixture inflow is at z=1 and emission at z=0. Reconstruct scalar
+  // charge ledgers from the canonical birth stream, independently of source
+  // finalization; parallel workers must not change the addition order.
+  double external = 0, electrode = 0;
+  for (const auto &p : serial.particles) {
+    if (p.x[2] > .5) external += p.charge * p.weight;
+    else electrode += -p.charge * p.weight;
+  }
+  check(serial.external_charge == external && serial.electrode_charge == electrode,
+        "source scalar charge ledgers follow the canonical birth stream", comm);
   MPI_Allreduce(MPI_IN_PLACE, &fingerprint, 1, MPI_UINT64_T, MPI_BXOR, comm);
   if (!mesh.rank)
     std::cout << "PASS source_birth_order count=" << count << " fingerprint=" << fingerprint << '\n';
+}
+void particle_passes(MPI_Comm comm) {
+  auto mesh = distribute_slab(6, 0, 1, false, comm, {{1, 1, 0}});
+  Field a(mesh), b(mesh);
+  ParticleSet reference(mesh), fused(mesh);
+  reference.initialize(8, 1, 25, .2, 714);
+  fused.initialize(8, 1, 25, .2, 714);
+  for (auto &p : reference.particles) p.weight *= 1 + .125 * (p.id % 7);
+  for (auto &p : fused.particles) p.weight *= 1 + .125 * (p.id % 7);
+  reference.physics.magnetic = fused.physics.magnetic = {.2, -.1, .3};
+  const double dt = .017;
+  for (auto &e : a.electric) e = {.1, .2, -.3};
+  b.electric = a.electric;
+#ifdef _OPENMP
+  const int threads = thread_count();
+  omp_set_num_threads(1);
+#endif
+  // Independent unfused first half kick; includes cross-cell/rank trajectories.
+  for (auto &p : reference.particles) {
+    p.segment_electric = a.electric.at(p.cell);
+    p.end_kick = .5 * dt;
+    p.v = boris_velocity(p.v, p.segment_electric, reference.physics.magnetic, p.charge / p.mass, .5 * dt);
+    p.remaining = dt; p.crossings = 0; p.wall_state = -1;
+  }
+  reference.drift(dt, true, &a);
+  std::vector<double> serial_moments, threaded_moments;
+  reference.deposit(a, &serial_moments);
+  a.solve();
+  const auto serial = reference.finish_step(a);
+#ifdef _OPENMP
+  omp_set_num_threads(threads);
+#endif
+  fused.advance(b, dt, 1);
+  fused.deposit(b, &threaded_moments);
+  b.solve();
+  const auto totals = fused.finish_step(b);
+  bool same = serial_moments == threaded_moments && a.plasma_load == b.plasma_load &&
+              reference.particles.size() == fused.particles.size() && serial == totals;
+  for (std::size_t i = 0; same && i < reference.particles.size(); ++i) {
+    const auto &p = reference.particles[i], &q = fused.particles[i];
+    same = p.id == q.id && p.x == q.x && p.v == q.v && p.cell == q.cell && p.random_state == q.random_state;
+  }
+  check(same, "stable index, routing, moments and fused kicks are thread independent", comm);
+  const double charge = fused.plasma_charge(), energy = fused.kinetic_energy();
+  check(std::abs(totals[0] - charge) < 1e-12 &&
+            std::abs(totals[1] - energy) < 1e-12 * std::max(1., energy),
+        "fused final charge/kinetic diagnostics match independent particle sums", comm);
+  if (!mesh.rank) std::cout << "PASS fused_particle_passes\n";
 }
 } // namespace
 void verify_hybrid(MPI_Comm comm) {
@@ -210,8 +316,10 @@ void verify_hybrid(MPI_Comm comm) {
   }
   compare_meshes(4, true, {}, true, comm);
   matrix_free(comm);
+  scatter_load(comm);
   emission_order(comm);
   source_order(comm);
+  particle_passes(comm);
   if (!rank)
     std::cout << "HYBRID VERIFICATIONS PASSED threads=" << active << '\n';
 }

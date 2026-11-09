@@ -655,6 +655,7 @@ int main(int argc, char **argv) {
       std::uint64_t weight_control_steps = 0;
       for (int step = initial_step; step <= steps; ++step) {
         double solve_time = 0, drift_time = 0;
+        std::array<double, 2> particle_diagnostics{};
         if (step > initial_step) {
           const double advance_start = MPI_Wtime();
           start = MPI_Wtime();
@@ -674,7 +675,7 @@ int main(int argc, char **argv) {
           particles.deposit(field, ema_update ? &particles.averages.deposition : nullptr);
           field.solve();
           solve_time = ps::global_max(MPI_Wtime() - start, mesh.comm);
-          particles.finish_step(field);
+          particle_diagnostics = particles.finish_step(field);
           particles.observables.sample(field, particles, step * dt, dt);
           particles.averages.sample(field, particles, step, dt);
           total_solve += solve_time;
@@ -689,10 +690,12 @@ int main(int argc, char **argv) {
           }
           total_advance += ps::global_max(MPI_Wtime() - advance_start, mesh.comm);
         }
-        const double qp = particles.plasma_charge(), qs = particles.surface_charge(),
+        const double qp = step == initial_step ? particles.plasma_charge() : particle_diagnostics[0],
+                     qs = particles.surface_charge(),
                      qe = ps::global_sum(particles.electrode_charge, mesh.comm),
                      q_external = ps::global_sum(particles.external_charge, mesh.comm);
-        const double defect = qp + qs + qe - q_external - q0, kinetic = particles.kinetic_energy(),
+        const double defect = qp + qs + qe - q_external - q0,
+                     kinetic = step == initial_step ? particles.kinetic_energy() : particle_diagnostics[1],
                      energy = field.energy(),
                      absorbed = ps::global_sum(particles.absorbed_energy, mesh.comm);
         const auto count = particles.count();

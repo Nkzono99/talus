@@ -107,6 +107,9 @@ tssrun -p gr20001c -t 0:10:00 --rsc p=4:t=1:c=1 \
 時間ループのKSPはwarm startを既定とし、通常Poissonのrtol=1e-11は維持する。
 暫定の本番向けrtol=1e-8は `cases/production.opts` で明示的に選べる。
 粒子の局所性を保つセル順の並べ替えは `-particle_sort_every N` で指定する（既定0で無効）。
+粒子のP1電荷はowned/ghost節点へ局所集計し、reverse scatterの加算で共有する。
+cell index・通常粒子のrouting・出生確定をOpenMPで処理し、診断の電荷と運動エネルギーは
+最終kickと同じ粒子走査で求める。thread数によらずcell内の加算順を保つ。
 計測方法・適用条件・メモリ上限は[性能設定](docs/performance.md)を参照。
 自由空間境界は既定の密行列方式と `-bem_matrix_free true` の省メモリ方式を選べる。
 後者でも面対積分の計算量 O(Nboundary²) は残るため、大規模化には高速化が必要。

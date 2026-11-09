@@ -51,7 +51,7 @@ one("N13", "F2 collected body charge sign reversed", "src/sources.cpp", "body->s
 one("N14", "F2 reduced row body charge sign reversed", "src/field.cpp", "rhs, body.second, floating_charge.at(body.first), ADD_VALUES", "rhs, body.second, -floating_charge.at(body.first), ADD_VALUES", "floating")
 one("N15", "F2 reduced RHS loses plasma and sheet load", "src/field.cpp", "PS_PETSC(MatMultTranspose(prolongation, load, rhs));", "PS_PETSC(VecSet(rhs, 0.));", "floating")
 one("N16", "F5 reservoir flux scale applied one step late", "src/sources.cpp", "  update_reservoirs(dt);", "  /* delayed feedback */")
-MUTANTS["N16"]["edits"].append(("src/sources.cpp", "  drift(dt, true, &field);", "  drift(dt, true, &field);\n  update_reservoirs(dt);"))
+MUTANTS["N16"]["edits"].append(("src/sources.cpp", "  drift(dt, true, &field, kick_count);", "  drift(dt, true, &field, kick_count);\n  update_reservoirs(dt);"))
 one("N17", "F5 inflow species temperatures swapped", "src/sources.cpp", "for (const auto &s : physics.species) inflow.push_back(s.inflow());", "for (const auto &s : physics.species) inflow.push_back(s.inflow());\n  if (inflow.size() > 1) std::swap(inflow[0].temperature, inflow[1].temperature);")
 one("N18", "F4 split changes momentum and energy", "src/weights.cpp", "create_particle(ci, si, parent.x, parent.v, parent.weight / number)", "create_particle(ci, si, parent.x, 1.01 * parent.v, parent.weight / number)", "weights")
 one("N19", "F4 merge mean ignores weights", "src/weights.cpp", "v[d] += static_cast<long double>(p.weight) * p.v[d];", "v[d] += p.v[d];", "weights")
@@ -91,3 +91,36 @@ one("N31", "P1 flux sampler accepts the whole Gaussian below the drift", "src/mo
 one("N32", "P1 affine walk endpoint uses half the remaining time", "src/particles.cpp",
     "b[i] = a[i] + p.remaining * dot(c.grad[i], p.v);",
     "b[i] = a[i] + .5 * p.remaining * dot(c.grad[i], p.v);")
+one("P201", "P2 reverse scatter drops ghost contributions", "src/field.cpp",
+    "  // The gather graph includes ghost nodes and maps geometric (not reduced",
+    "  PetscInt first, last;\n  VecGetOwnershipRange(load, &first, &last);\n"
+    "  PetscScalar *a; VecGetArray(local_load, &a);\n"
+    "  for (std::size_t n = 0; n < mesh.nodes.size(); ++n)\n"
+    "    if (mesh.nodes[n].gid < first || mesh.nodes[n].gid >= last) a[n] = 0;\n"
+    "  VecRestoreArray(local_load, &a);\n"
+    "  // The gather graph includes ghost nodes and maps geometric (not reduced", "hybrid")
+one("P202", "P2 reverse scatter overwrites shared contributions", "src/field.cpp",
+    "VecScatterBegin(scatter, local_load, load, ADD_VALUES, SCATTER_REVERSE)",
+    "VecScatterBegin(scatter, local_load, load, INSERT_VALUES, SCATTER_REVERSE)", "hybrid")
+MUTANTS["P202"]["edits"].append(("src/field.cpp",
+    "VecScatterEnd(scatter, local_load, load, ADD_VALUES, SCATTER_REVERSE)",
+    "VecScatterEnd(scatter, local_load, load, INSERT_VALUES, SCATTER_REVERSE)"))
+one("P203", "P2 stable index duplicates the block's first particle", "src/particles.cpp",
+    "indices[next[particles[i].cell]++] = i;", "indices[next[particles[i].cell]++] = begin;", "hybrid")
+one("P204", "P2 fused kinetic diagnostic loses the final velocity", "src/sources.cpp",
+    "sum[1] += .5 * p.mass * p.weight * dot(p.v, p.v);",
+    "sum[1] += .5 * p.mass * p.weight;", "hybrid")
+one("P205", "P2 fused charge diagnostic ignores macro weight", "src/sources.cpp",
+    "sum[0] += p.weight * p.charge;", "sum[0] += p.charge;", "hybrid")
+one("P206", "P2 first-walk kick omitted for resident particles", "src/particles.cpp",
+    "if (i < kick_count) {", "if (false && i < kick_count) {", "hybrid")
+one("P207", "P2 source finalization discards the birth flight time", "src/sources.cpp",
+    "prepare_birth(p, &field, physics.magnetic, birth.remaining);",
+    "prepare_birth(p, &field, physics.magnetic, 0.);", "physics")
+one("P208", "P2 parallel migration bucket copies the wrong particle", "src/particles.cpp",
+    "outgoing[face - 4][next[face - 3]++] = input[i];",
+    "outgoing[face - 4][next[face - 3]++] = input[0];", "hybrid")
+one("P209", "P2 source finalization reverses external charge", "src/sources.cpp",
+    "external_charge += birth.charge;", "external_charge -= birth.charge;", "hybrid")
+one("P210", "P2 source finalization reverses floating emission charge", "src/sources.cpp",
+    "floating_charge.at(tag) += -birth.charge;", "floating_charge.at(tag) -= -birth.charge;", "physics")

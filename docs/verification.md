@@ -4,6 +4,8 @@
 閉ループ帯電の縮小ベンチマークは `ctest -L slow --output-on-failure` で必要時に実行する。
 ラベルを指定しない `ctest` は両方を実行する。各試験はbuild配下の `checks/<試験名>` を使い、
 別MPI配置の出力を上書きしない。大規模RSS/通信性能測定は通常suiteへ追加していない。
+同じbuildで再実行する場合は、前回の `checks/` を別名へ移してから実行する。
+HDF5の上書き拒否を保ったまま、新しいfixtureとlogを生成できる。
 
 ## fast
 
@@ -13,7 +15,7 @@
 | `physics_analytic` / `-verify_physics` | 衝突時刻補正と質量、反射後の位置/速度、Lambert則と反射channel、SEE曲線、出生時刻・面内位置、光cosine・放出温度、reservoir倍率の適用順序・種別温度、KSP初期値方針 |
 | `extensions_serial`, `extensions_mpi4` / `-verify_extensions` | 上記analyticに加え、A1の捕捉hop/slide、A2の等重み/consistent flux/面電荷/台帳/平均、F1の遮蔽、F4の重み制御、F5のreservoir、磁場、周期/open境界、checkpoint |
 | `floating_mpi4` / `-verify_floating` | 導体の縮約DOF、球の容量、複数物体、周期Gauss則、吸収/放出による物体電荷、再分割/再開 |
-| `hybrid_mpi2_omp4` / `-verify_hybrid` | MPI/OpenMPの再現性、SEE出生順序、分散mesh、matrix-free BEM |
+| `hybrid_mpi2_omp4` / `-verify_hybrid` | MPI/OpenMPの再現性、SEE出生順序、分散mesh、matrix-free BEM、ghost/周期節点のreverse scatter、安定cell index・routing・kick融合・診断総和 |
 | `io_mpi4` / `-verify_io` | 並列HDF5、再開、粒子/RNG/面台帳の保持 |
 | `weights_mpi2_omp4` / `-verify_weights` | セルごとの分割/併合の電荷・中心・運動量・対角二次モーメント、未完了kick、選択セル/実行間隔、100cycle分布、再開 |
 | `averages_serial`, `averages_mpi4` / `-verify_averages` | EMA定数/step解析解、W、Kdt、面流束の面積・時間・符号、rawモーメント、1rankのbit一致再開、再分割、override |
@@ -27,6 +29,16 @@
 プラズマ振動は **`advance → deposit → solve → finish_step`** で進める。
 旧 `kick/drift/kick` のみの試験では、`finish_step` が古い電場を使う退行を検出できなかった。
 誤差の累積には有限性を検査する `finite_max` を使い、NaNのエネルギー誤差を合格にしない。
+
+P2のreverse scatterは、正の整数element loadを独立なMPI総和で節点へ集めた値と
+厳密比較する。ghostを実際に含むこと、周期alias、floating導体、mesh refresh、
+新しいloadがない再assemblyで二重加算しないことも検査する。
+粒子passの検査は、独立な非融合の初段kickと1threadの結果を並列版と比較し、
+粒子順・位置・速度・rawモーメント・cell loadを厳密比較する。
+不均一macro weightと磁場を含め、融合した最終電荷・運動エネルギーを
+独立な粒子全走査とも1e-12（energyはmax(1,K)で規格化）以内で照合する。
+流入・放出のscalar電荷台帳は、出生粒子列から面の位置に基づいて独立に再構成し、
+従来のcell/face/birth順の総和と厳密比較する。
 
 一様場の衝突エネルギーも、数値的な直線driftと厳密な放物線を区別する。
 step内の交差時刻を `tau`、加速度の大きさを `A` とすると、
@@ -114,6 +126,11 @@ python3 -B tests/mutation_campaign.py --check
 ```
 
 元のM01〜M24と追加N系、EMAのE01〜E17は `tests/physics_mutants.py` に一箇所ずつ定義する。
+P2のP201〜P210はghost寄与の欠落、reverse scatterのADD/INSERT取り違え、
+cell indexの粒子重複、融合診断の速度・macro weight欠落、初段kick欠落、
+出生確定時の飛行時間欠落、移送bucketの粒子取り違え、外部電荷・floating放出電荷の符号を破壊する。
+campaignのhybrid検査は2 MPI ranks × 4 OpenMP threadsで新しい並列経路を通す。
+floating検査は吸収と放出の各直後に符号付き電荷変化を照合し、相殺後の台帳だけを検査しない。
 EMAはalpha/減衰/W/Kdt、各粒子モーメントのmacro weight・体積・数密度除算、中心分散・質量、
 面流束の時間・面積・未更新stepの電荷、sigma符号、consistent/raw fluxの取り違えを個別に破壊する。
 `--only E01 E02 ... E17` で限定実行できる（省略記号は実際のID列に展開する）。
