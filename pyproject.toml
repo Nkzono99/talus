@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "plasmasim"
+version = "0.1.0"
+description = "Lazy readers, exact tetrahedral sampling and plots for plasmasim"
+readme = "docs/python_package.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.22", "h5py>=3.7", "matplotlib>=3.5", "Pillow>=9"]
+
+[project.optional-dependencies]
+pyvista = ["pyvista>=0.42"]
+
+[project.scripts]
+plasmasimx = "plasmasim.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["plasmasim*"]
+

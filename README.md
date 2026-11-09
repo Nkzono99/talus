@@ -214,6 +214,22 @@ mpiexec -n 2 ./build/plasmasim -restart runs/driven_charging/state_00000100.h5 \
   -steps 400 -output runs/driven_resume
 ```
 
+### Python で解析・可視化する
+
+Python 解析パッケージ `plasmasim` と CLI `plasmasimx` を同梱している。
+`python -m pip install -e .` で導入し、`plasmasim.open("runs/example")` から
+設定・時系列・HDF5 state・表面・粒子へアクセスする。粒子は必要になるまで読まない。
+非構造四面体 P1 の正確な slice / line / 水平平均、SI 変換、浮遊導体・reservoir 診断、
+粒子分布、GIF、rank 数に依存しない状態比較を提供する。
+
+```bash
+plasmasimx info runs/example -o info.png
+plasmasimx slice runs/example --axis y --value .5 --field phi -o slice.png
+plasmasimx surface runs/example --tag 30 --field sigma --top -o surface.png
+```
+
+詳細は [Python 解析・可視化](docs/python_package.md)。KUDPC では解析も計算ノードで実行する。
+
 ## 検証
 
 ```bash
