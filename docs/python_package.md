@@ -5,6 +5,10 @@ P1 電位、セル一定電場、表面・粒子・reservoir の診断を解析�
 console script は `plasmasimx`。C++ solver のビルドや実行はインストールに含まない。
 Python 3.10 以上、NumPy、h5py、Matplotlib、Pillow を使用する。PyVista は任意依存。
 
+指数平均は `state.averages`、`state.slice(field="phi", average=True)`、
+`plasmasimx slice/surface --average` で選択する。粒子モーメントの時間配置、
+流束の符号、schema、旧checkpointの扱いは [averaging.md](averaging.md) を参照。
+
 ```bash
 python -m pip install --no-build-isolation --no-deps -e .
 plasmasimx --help

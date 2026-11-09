@@ -120,6 +120,10 @@ class State:
         return io.Surface(self._reader)
 
     @cached_property
+    def averages(self):
+        return io.Averages(self._reader)
+
+    @cached_property
     def floating(self):
         return self._reader.floating()
 
@@ -142,13 +146,13 @@ class State:
     def _cell_phi(self):
         return self._reader.cell_phi()
 
-    def _field(self, name, component=None):
+    def _field(self, name, component=None, average=False, species=None):
         if name == "phi":
             if component is not None:
                 raise ValueError("phi is scalar; --component applies to E")
-            return self._cell_phi, "node"
+            return (self.averages["cell_potential"].reshape(-1, 4) if average else self._cell_phi), "node"
         if name in ("E", "Ex", "Ey", "Ez", "E_magnitude"):
-            a = self.E.values
+            a = self.averages["E"] if average else self.E.values
             if name in ("Ex", "Ey", "Ez"):
                 component = name[1].lower()
             if name == "E_magnitude" or component == "magnitude":
@@ -156,22 +160,39 @@ class State:
             elif component is not None:
                 a = a[:, axis_index(component)]
             return a, "cell"
+        if average and name in ("density", "velocity", "temperature"):
+            if species is None:
+                raise ValueError("Select species for EMA particle moments")
+            selected = self._species(species)
+            if len(selected) != 1:
+                raise ValueError("Select exactly one species for an EMA field")
+            values = self.averages[name]
+            if not 0 <= selected[0] < values.shape[1]:
+                raise ValueError("EMA species index out of range")
+            a = values[:, selected[0]]
+            if component == "magnitude" and name != "density":
+                a = np.linalg.norm(a, axis=1)
+            elif component is not None and name != "density":
+                a = a[:, axis_index(component)]
+            elif component is not None:
+                raise ValueError("density is scalar")
+            return a, "cell"
         raise ValueError("field must be phi, E, Ex, Ey, Ez, or E_magnitude")
 
-    def sample(self, points, *, field="phi", component=None, **kwargs):
-        values, location = self._field(field, component)
+    def sample(self, points, *, field="phi", component=None, average=False, species=None, **kwargs):
+        values, location = self._field(field, component, average, species)
         return self.mesh.sample(values, points, location=location, **kwargs)
 
-    def slice(self, *, field="phi", component=None, **kwargs):
-        values, location = self._field(field, component)
+    def slice(self, *, field="phi", component=None, average=False, species=None, **kwargs):
+        values, location = self._field(field, component, average, species)
         return self.mesh.cut(values, location=location, field=field, **kwargs)
 
-    def line(self, start, end, *, field="phi", component=None, **kwargs):
-        values, location = self._field(field, component)
+    def line(self, start, end, *, field="phi", component=None, average=False, species=None, **kwargs):
+        values, location = self._field(field, component, average, species)
         return self.mesh.line(values, start, end, location=location, field=field, **kwargs)
 
-    def horizontal_average(self, heights, *, field="phi", component=None, **kwargs):
-        values, location = self._field(field, component)
+    def horizontal_average(self, heights, *, field="phi", component=None, average=False, species=None, **kwargs):
+        values, location = self._field(field, component, average, species)
         h, mean, area = self.mesh.horizontal_average(values, heights, location=location, **kwargs)
         return io.Table({"coordinate": h, "mean": mean, "area": area})
 

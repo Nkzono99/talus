@@ -373,24 +373,100 @@ def _unique_order(ids, name):
     return order
 
 
+class Averages(Mapping):
+    """Lazy, bias-corrected EMA fields; absent legacy history stays unavailable.
+
+    Density has shape (cells, species), velocity/temperature (cells, species, 3).
+    Temperature is mass times the central second moment of the EMA number
+    moments, sampled using the deposition-phase (pre-final-kick) velocities.
+    """
+    aliases = {"phi": "potential", "E": "electric"}
+    metadata_names = {"schema", "species_count", "tau", "start", "every", "W",
+                      "last_update_time", "effective_start", "origin_step", "pending_time"}
+
+    def __init__(self, reader):
+        self.reader = reader
+
+    @property
+    def available(self):
+        return self.reader.has("averages")
+
+    @property
+    def valid(self):
+        return self.available and float(self.reader.read("averages/W")[0]) > 0
+
+    def require_valid(self):
+        if not self.valid:
+            raise MissingDataError("No valid EMA samples in this state (disabled, not started, or legacy checkpoint)")
+        if self.reader.read("averages/schema").tolist() != [1]:
+            raise SchemaError("Unsupported EMA schema")
+
+    def __iter__(self):
+        return iter(self.reader.keys("averages"))
+
+    def __len__(self):
+        return len(self.reader.keys("averages"))
+
+    def __getitem__(self, key):
+        key = self.aliases.get(key, key)
+        if key not in self.metadata_names:
+            self.require_valid()
+        a = self.reader.read(f"averages/{key}")
+        if key in ("density", "velocity", "temperature", "absorbed_flux", "emitted_flux"):
+            ns = int(self.reader.read("averages/species_count")[0])
+            a = a.reshape((-1, ns, 3) if key in ("velocity", "temperature") else (-1, ns))
+        return a
+
+    def __getattr__(self, key):
+        if key.startswith("_"):
+            raise AttributeError(key)
+        return self[key]
+
+    @property
+    def surface(self):
+        self.require_valid()
+        return Surface(self.reader, average=True)
+
+
 class Surface(Mapping):
     """Lazy face arrays, including original average validity/window metadata."""
 
-    def __init__(self, reader, mask=None):
+    def __init__(self, reader, mask=None, *, average=False, species=None):
         self.reader, self.mask = reader, mask
+        self.average, self.species = average, species
 
     @property
     def available(self):
         return self.reader.has("surface")
 
     def __iter__(self):
+        if self.average:
+            geometry = {"tag", "points", "area", "id", "cell_id", "connectivity", "node_dof", "lit_fraction"}
+            return iter(sorted(geometry.intersection(self.reader.keys("surface")) |
+                               {"sigma", "potential", "normal_electric_flux", "absorbed_flux", "emitted_flux"}))
         return iter(self.reader.keys("surface"))
 
     def __len__(self):
-        return len(self.reader.keys("surface"))
+        return len(tuple(iter(self)))
 
     def __getitem__(self, key):
-        a = self.reader.read(f"surface/{key}")
+        ema_names = {"sigma": "sigma", "potential": "surface_potential",
+                     "normal_electric_flux": "normal_electric_flux",
+                     "absorbed_flux": "absorbed_flux", "emitted_flux": "emitted_flux"}
+        if self.average and key in ema_names:
+            a = Averages(self.reader)[ema_names[key]]
+            if key in ("absorbed_flux", "emitted_flux"):
+                if self.species is None:
+                    if a.shape[1] != 1:
+                        raise ValueError("Select a species for an EMA charge-flux surface map")
+                    a = a[:, 0]
+                else:
+                    a = a[:, self.species]
+        elif self.average and key not in ("tag", "points", "area", "id", "cell_id", "connectivity",
+                                          "node_dof", "lit_fraction"):
+            raise MissingDataError(f"No EMA surface quantity {key!r}")
+        else:
+            a = self.reader.read(f"surface/{key}")
         if key in ("schema", "window", "average_valid"):
             return a
         if key == "points" or key.startswith("node_"):
@@ -415,7 +491,13 @@ class Surface(Mapping):
         mask = np.isin(tags, np.atleast_1d(tag))
         if self.mask is not None:
             mask &= self.mask
-        return Surface(self.reader, mask)
+        return Surface(self.reader, mask, average=self.average, species=self.species)
+
+    def select_species(self, species):
+        ns = int(self.reader.read("averages/species_count")[0])
+        if not 0 <= int(species) < ns:
+            raise ValueError("EMA species index out of range")
+        return Surface(self.reader, self.mask, average=self.average, species=int(species))
 
     @property
     def triangles(self):
@@ -423,6 +505,8 @@ class Surface(Mapping):
 
     @property
     def averages_valid(self):
+        if self.average:
+            return Averages(self.reader).valid
         return self.available and self.reader.has("surface/average_valid") and bool(self["average_valid"][0])
 
     def integrated_charge(self, tag=None):

@@ -19,7 +19,7 @@ class Units:
 
     symbols = dict(length="m", time="s", velocity="m/s", potential="V",
                    electric_field="V/m", charge="C", surface_charge_density="C/m²",
-                   current="A", current_density="A/m²", energy="J",
+                   current="A", current_density="A/m²", energy="J", temperature="eV",
                    particle_energy="J", density="m⁻³", number_flux="m⁻² s⁻¹",
                    weight="particles", species_charge="C", mass="kg")
 
@@ -47,7 +47,7 @@ class Units:
             time = math.sqrt(EPS0 * ME / (n * QE**2))
             velocity = length / time
             charge = QE * n * length**3
-            self._scales.update(time=time, velocity=velocity, potential=t,
+            self._scales.update(time=time, velocity=velocity, potential=t, temperature=t,
                                 electric_field=t / length, charge=charge,
                                 surface_charge_density=charge / length**2,
                                 current=charge / time,

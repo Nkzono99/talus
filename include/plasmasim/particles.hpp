@@ -2,6 +2,7 @@
 #include "field.hpp"
 #include "models.hpp"
 #include "surface.hpp"
+#include "averages.hpp"
 
 namespace ps {
 struct Particle {
@@ -55,6 +56,7 @@ struct ParticleSet {
   std::map<std::pair<int, int>, ReservoirFeedback> reservoir_feedback; // (tag,species)
   std::map<int, ReservoirLayer> reservoir_layers;
   SurfaceObservables observables;
+  ExponentialAverages averages;
   double electrode_charge = 0, absorbed_energy = 0;
   double external_charge = 0, external_energy = 0, emitted_energy = 0, reflection_heat = 0;
   double sliding_heat = 0;
@@ -80,7 +82,7 @@ struct ParticleSet {
   void control_weights(const Field &, double dt, std::uint64_t step);
   void advance(const Field &, double dt, std::uint64_t step);
   void finish_step(const Field &);
-  void deposit(Field &field) const;
+  void deposit(Field &field, std::vector<double> *moments = nullptr) const;
   void sort_by_cell();
   // Velocity Verlet: kick half step, trace drift and migrate, solve, kick half.
   void kick(const Field &field, double dt);

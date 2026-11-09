@@ -43,6 +43,7 @@ option(PLASMASIM_XHOST "Intel -xHost optimization for the build host CPU (nonpor
 add_library(plasmasim_core src/mesh.cpp src/slab_geometry.cpp src/distributed_mesh.cpp src/free_space.cpp src/field.cpp src/particles.cpp src/output.cpp src/balance.cpp src/models.cpp src/sources.cpp src/reservoir.cpp src/exterior.cpp src/state_io.cpp src/surface.cpp src/shadow.cpp)
 target_include_directories(plasmasim_core PUBLIC include ${HDF5_INCLUDE_DIRS})
 target_sources(plasmasim_core PRIVATE src/weights.cpp)
+target_sources(plasmasim_core PRIVATE src/averages.cpp)
 target_link_libraries(plasmasim_core PUBLIC MPI::MPI_CXX PkgConfig::PETSC ${HDF5_LIBRARIES} plasmasim_pcg)
 if(PLASMASIM_OPENMP)
   target_link_libraries(plasmasim_core PUBLIC OpenMP::OpenMP_CXX)
@@ -52,6 +53,7 @@ add_executable(plasmasim src/main.cpp src/verification.cpp src/extension_verific
 target_link_libraries(plasmasim PRIVATE plasmasim_core)
 target_sources(plasmasim PRIVATE src/weight_verification.cpp)
 target_sources(plasmasim PRIVATE src/physics_verification.cpp)
+target_sources(plasmasim PRIVATE src/averages_verification.cpp)
 target_compile_options(plasmasim PRIVATE -Wall -Wextra -Wpedantic)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
   # icpx otherwise assumes finite inputs even without an explicit -ffast-math.
@@ -86,6 +88,8 @@ add_executable(floating_benchmark EXCLUDE_FROM_ALL tests/floating_benchmark.cpp 
 target_link_libraries(floating_benchmark PRIVATE plasmasim_core)
 add_executable(shadow_benchmark EXCLUDE_FROM_ALL tests/shadow_benchmark.cpp)
 target_link_libraries(shadow_benchmark PRIVATE plasmasim_core)
+add_executable(averages_benchmark EXCLUDE_FROM_ALL tests/averages_benchmark.cpp)
+target_link_libraries(averages_benchmark PRIVATE plasmasim_core)
 add_executable(peak_rss_test tests/peak_rss_test.cpp)
 target_link_libraries(peak_rss_test PRIVATE plasmasim_core)
 ps_check(peak_rss_test 1 1 FALSE $<TARGET_FILE:peak_rss_test>)
@@ -129,6 +133,12 @@ ps_check(floating_mpi4 4 1 TRUE $<TARGET_FILE:plasmasim> -verify_floating)
 ps_check(hybrid_mpi2_omp4 2 4 TRUE $<TARGET_FILE:plasmasim> -verify_hybrid)
 ps_check(io_mpi4 4 1 TRUE $<TARGET_FILE:plasmasim> -verify_io)
 ps_check(weights_mpi2_omp4 2 4 TRUE $<TARGET_FILE:plasmasim> -verify_weights)
+ps_check(averages_serial 1 1 TRUE $<TARGET_FILE:plasmasim> -verify_averages)
+ps_check(averages_mpi4 4 1 TRUE $<TARGET_FILE:plasmasim> -verify_averages)
+ps_check(averages_python 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/python/test_averages.py"
+  --fixture "${CMAKE_BINARY_DIR}/checks/averages_serial/runs/averages/fixture.h5"
+  --parallel "${CMAKE_BINARY_DIR}/checks/averages_mpi4/runs/averages/fixture.h5")
+set_tests_properties(averages_python PROPERTIES DEPENDS "averages_serial;averages_mpi4")
 ps_check(python_package 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/run_python_checks.py")
 foreach(kind geometry terrain sheath_reservoir)
   ps_check(python_${kind} 1 1 FALSE "${Python3_EXECUTABLE}" -m unittest discover

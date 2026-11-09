@@ -53,11 +53,13 @@ def build_parser():
             p.add_argument("--field", default=None, help="phi/E/Ex/Ey/Ez/E_magnitude, or a surface dataset name")
         if name in ("slice", "profile"):
             p.add_argument("--component", choices=("x", "y", "z", "magnitude"))
+        if name in ("slice", "profile", "surface"):
+            p.add_argument("--average", action="store_true", help="use bias-corrected exponential averages")
         if name in ("slice", "surface", "animate"):
             p.add_argument("--images", type=int, default=0, help="periodic image count in each supported direction")
         if name in ("timeseries", "surface", "animate"):
             p.add_argument("--tag", type=int)
-        if name in ("timeseries", "surface", "particles"):
+        if name in ("timeseries", "surface", "particles", "slice", "profile"):
             p.add_argument("--species", help="species index (or name for particles)")
         if name in ("surface", "animate"):
             p.add_argument("--top", action="store_true", help="terrain top view")
@@ -154,6 +156,8 @@ def _run(args):
         return 0
 
     if args.command == "timeseries" or (args.command == "surface" and args.history):
+        if getattr(args, "average", False):
+            raise ValueError("--average displays saved EMA fields; it cannot be combined with --history")
         if not isinstance(obj, Run):
             raise ValueError("histories require a run directory")
         mode = args.table if args.command == "timeseries" else "surface"
@@ -186,7 +190,8 @@ def _run(args):
 
     state = _state(obj, args)
     if args.command == "slice":
-        section = state.slice(field=args.field or "phi", component=args.component, axis=args.axis, value=args.value)
+        section = state.slice(field=args.field or "phi", component=args.component, axis=args.axis, value=args.value,
+                              average=args.average, species=args.species)
         fig = plot.slice_plot(section, mesh=state.mesh, images=args.images, units=units)[0]
     elif args.command == "profile":
         if args.samples < 2:
@@ -196,7 +201,8 @@ def _run(args):
             if args.start is not None or args.end is not None:
                 raise ValueError("--mean cannot be combined with --start/--end")
             heights = np.linspace(*state.mesh.bounds[:, index], args.samples)
-            table = state.horizontal_average(heights, axis=args.axis, field=args.field or "phi", component=args.component)
+            table = state.horizontal_average(heights, axis=args.axis, field=args.field or "phi", component=args.component,
+                                             average=args.average, species=args.species)
             line = Profile(np.zeros((len(heights), 3)), heights, table["mean"], np.full(len(heights), -1), args.field or "phi")
         else:
             if (args.start is None) != (args.end is None):
@@ -207,12 +213,15 @@ def _run(args):
                 start[index], end[index] = state.mesh.bounds[:, index]
             else:
                 start, end = args.start, args.end
-            line = state.line(start, end, n=args.samples, field=args.field or "phi", component=args.component)
+            line = state.line(start, end, n=args.samples, field=args.field or "phi", component=args.component,
+                              average=args.average, species=args.species)
         fig = plot.profile(line, units=units)[0]
     elif args.command == "surface":
-        if args.species is not None:
+        if args.species is not None and not args.average:
             raise ValueError("--species on surface applies to --history")
-        faces = state.surface
+        faces = state.averages.surface if args.average else state.surface
+        if args.average and args.species is not None:
+            faces = faces.select_species(state._species(args.species)[0])
         if args.tag is not None:
             faces = faces.select(args.tag)
         elif faces.available and 30 in faces["tag"]:

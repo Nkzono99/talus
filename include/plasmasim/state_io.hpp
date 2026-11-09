@@ -8,6 +8,7 @@ struct RunState {
   Physics physics;
   FieldOptions field;
   SurfaceOptions surface;
+  EmaOptions ema;
 };
 // Complete-step state: collective, typed HDF5 hyperslabs, committed by atomic rename.
 void write_state(const Mesh &, const Field &, const ParticleSet &, const RunState &,

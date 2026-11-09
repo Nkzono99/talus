@@ -22,6 +22,10 @@ def _axis(ax=None, projection=None):
 
 
 def _quantity(field):
+    if field in ("absorbed_flux", "emitted_flux"):
+        return "current_density"
+    if field in ("density", "velocity", "temperature"):
+        return field
     if field == "phi" or "potential" in field:
         return "potential"
     if field.startswith("E") or "electric" in field:

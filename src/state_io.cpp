@@ -308,6 +308,15 @@ void run_metadata(File &file, RunState &state) {
     state.surface = {settings[0], settings[1], settings[2] != 0};
     state.surface.validate();
   }
+  if (file.writing || H5Lexists(file.file, "/configuration/ema_options", H5P_DEFAULT) > 0) {
+    std::vector<double> settings{state.ema.tau, state.ema.start, static_cast<double>(state.ema.every)};
+    file.metadata("/configuration/ema_options", settings);
+    require(settings.size() == 3 && settings[2] >= 1 &&
+                settings[2] <= std::numeric_limits<int>::max() && std::floor(settings[2]) == settings[2],
+            "Invalid EMA checkpoint options");
+    state.ema = {settings[0], settings[1], static_cast<int>(settings[2])};
+    state.ema.validate();
+  }
 }
 void complete(File &file) {
   std::vector<int> flag{1};
@@ -336,6 +345,30 @@ std::vector<T> read_values(File &f, const std::string &name, hsize_t total, hsiz
   std::vector<T> result;
   f.array(name, result, total, start, count, width);
   return result;
+}
+template <class T> void ema_scalar(File &f, const std::string &name, T &value) {
+  std::vector<T> data{value};
+  f.metadata("/averages/" + name, data);
+  require(data.size() == 1, "Invalid EMA metadata: " + name);
+  value = data[0];
+}
+void ema_metadata(File &f, ExponentialAverages &a) {
+  int schema = 1, ns = static_cast<int>(a.species_count);
+  ema_scalar(f, "schema", schema);
+  ema_scalar(f, "species_count", ns);
+  require(schema == 1 && ns == static_cast<int>(a.species_count), "Unsupported EMA schema/species");
+  ema_scalar(f, "tau", a.options.tau);
+  ema_scalar(f, "start", a.options.start);
+  ema_scalar(f, "every", a.options.every);
+  ema_scalar(f, "W", a.weight);
+  ema_scalar(f, "last_update_time", a.last_time);
+  ema_scalar(f, "effective_start", a.effective_start);
+  ema_scalar(f, "origin_step", a.origin_step);
+  ema_scalar(f, "pending_time", a.pending_time);
+  a.options.validate();
+  require(a.enabled() && a.weight >= 0 && a.weight <= 1 && a.last_time >= 0 &&
+              a.effective_start >= a.options.start && a.origin_step >= 0 && a.pending_time >= 0,
+          "Invalid EMA checkpoint history");
 }
 void mesh_metadata(File &f, Mesh &mesh) {
   std::vector<std::int64_t> dimensions{mesh.global_vertices,     mesh.global_nodes,
@@ -377,7 +410,8 @@ std::string xml(const std::string &s) {
   }
   return out;
 }
-void xdmf(const std::string &path, hsize_t cells, hsize_t faces, hsize_t particles, double time) {
+void xdmf(const std::string &path, hsize_t cells, hsize_t faces, hsize_t particles, double time,
+          std::size_t ema_species) {
   const auto filename = std::filesystem::path(path).filename().string();
   auto target = std::filesystem::path(path);
   target.replace_extension(".xdmf");
@@ -402,6 +436,21 @@ void xdmf(const std::string &path, hsize_t cells, hsize_t faces, hsize_t particl
     data(dataset, rows, width, type, precision);
     out << "</Attribute>\n";
   };
+  const auto species_attribute = [&](const std::string &name, const std::string &dataset,
+                                      hsize_t rows, int width, std::size_t species) {
+    const auto label = name + "_" + std::to_string(species) + "_ema";
+    if (ema_species == 1) {
+      attribute(label.c_str(), dataset, rows, width, "Cell");
+      return;
+    }
+    out << "<Attribute Name=\"" << label << "\" Center=\"Cell\" AttributeType=\""
+        << (width == 3 ? "Vector" : "Scalar") << "\">\n"
+        << "<DataItem ItemType=\"HyperSlab\" Dimensions=\"" << rows << ' ' << width << "\">\n"
+        << "<DataItem Dimensions=\"3 2\" Format=\"XML\">0 " << width * species
+        << " 1 1 " << rows << ' ' << width << "</DataItem>\n";
+    data(dataset, rows, width * ema_species);
+    out << "</DataItem></Attribute>\n";
+  };
   out << "<Grid Name=\"volume\" GridType=\"Uniform\"><Topology TopologyType=\"Tetrahedron\" "
          "NumberOfElements=\""
       << cells << "\">\n";
@@ -411,6 +460,15 @@ void xdmf(const std::string &path, hsize_t cells, hsize_t faces, hsize_t particl
   out << "</Geometry>\n";
   attribute("phi", "/cells/potential", 4 * cells, 1, "Node");
   attribute("E", "/cells/electric", cells, 3, "Cell");
+  if (ema_species) {
+    attribute("phi_ema", "/averages/cell_potential", 4 * cells, 1, "Node");
+    attribute("E_ema", "/averages/electric", cells, 3, "Cell");
+    for (std::size_t s = 0; s < ema_species; ++s) {
+      species_attribute("density", "/averages/density", cells, 1, s);
+      species_attribute("velocity", "/averages/velocity", cells, 3, s);
+      species_attribute("temperature", "/averages/temperature", cells, 3, s);
+    }
+  }
   attribute("material", "/cells/material", cells, 1, "Cell", "Int", 4);
   attribute("global_cell", "/cells/id", cells, 1, "Cell", "Int");
   out << "</Grid>\n";
@@ -426,6 +484,15 @@ void xdmf(const std::string &path, hsize_t cells, hsize_t faces, hsize_t particl
                               "normal_electric_filtered", "potential_average", "normal_electric_flux_average", "lit_fraction"})
       attribute(name, std::string("/surface/") + name, faces, 1, "Cell");
     attribute("tag", "/surface/tag", faces, 1, "Cell", "Int", 4);
+    if (ema_species) {
+      attribute("sigma_ema", "/averages/sigma", faces, 1, "Cell");
+      attribute("normal_electric_flux_ema", "/averages/normal_electric_flux", faces, 1, "Cell");
+      attribute("potential_ema", "/averages/surface_potential", faces, 1, "Cell");
+      for (std::size_t s = 0; s < ema_species; ++s) {
+        species_attribute("absorbed_flux", "/averages/absorbed_flux", faces, 1, s);
+        species_attribute("emitted_flux", "/averages/emitted_flux", faces, 1, s);
+      }
+    }
     out << "</Grid>\n";
   }
   if (particles) {
@@ -482,7 +549,12 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
   RunState state = run;
   state.physics = p.physics;
   state.surface = p.observables.options;
+  state.ema = p.averages.options;
   run_metadata(f, state);
+  std::vector<double> field_diagnostics{field.neutralizing_charge, field.relative_residual};
+  std::vector<std::int64_t> field_iterations{field.iterations};
+  f.metadata("/run/field_diagnostics", field_diagnostics);
+  f.metadata("/run/field_iterations", field_iterations);
   if(p.physics.weights.mode!="none") {
     std::vector<int> schema{1};
     std::vector<std::uint64_t> counts{p.weight_splits,p.weight_children,p.weight_merges,p.weight_removed};
@@ -707,6 +779,56 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
   f.metadata("/surface/window", window);
   std::vector<int> schema{1, static_cast<int>(ns), surface_event_count, p.observables.history_complete};
   f.metadata("/surface/schema", schema);
+  if (p.averages.enabled()) {
+    const auto group = hid(H5Gcreate2(f.file, "/averages", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT), "averages");
+    hcheck(H5Gclose(group), "close averages");
+    const auto &a = p.averages;
+    // Only scalar state is copied; arrays remain rank-local hyperslabs.
+    ExponentialAverages metadata;
+    metadata.options = a.options; metadata.species_count = ns;
+    metadata.weight = a.weight; metadata.last_time = a.last_time;
+    metadata.effective_start = a.effective_start; metadata.origin_step = a.origin_step;
+    metadata.pending_time = a.pending_time;
+    ema_metadata(f, metadata);
+    write_values<double>(f, "/averages/potential_sum", nn, node_first, node_count, 1,
+        [&](auto i, auto) { return a.potential.at(i); });
+    write_values<double>(f, "/averages/potential", nn, node_first, node_count, 1,
+        [&](auto i, auto) { return a.corrected(a.potential.at(i)); });
+    const auto local_phi = a.local_potential(field);
+    write_values<double>(f, "/averages/cell_potential", 4 * nc, 4 * first, 4 * count, 1,
+        [&](auto i, auto) { return local_phi[m.cells[i / 4].node[i % 4]]; });
+    write_values<double>(f, "/averages/cell_sums", nc, first, count, a.cell_width(),
+        [&](auto i, auto j) { return a.cells.at(i * a.cell_width() + j); });
+    write_values<double>(f, "/averages/electric", nc, first, count, 3,
+        [&](auto i, auto j) { return a.corrected(a.cells[i * a.cell_width() + j]); });
+    write_values<double>(f, "/averages/density", nc, first, count, ns,
+        [&](auto i, auto s) { return a.corrected(a.cells[i * a.cell_width() + 3 + 7 * s]); });
+    for (bool temperature : {false, true})
+      write_values<double>(f, temperature ? "/averages/temperature" : "/averages/velocity", nc, first, count, 3 * ns,
+          [&](auto i, auto j) {
+            const auto *moments = a.cells.data() + i * a.cell_width() + 3 + 7 * (j / 3);
+            return temperature ? ExponentialAverages::temperature(moments, j % 3, p.physics.species[j / 3].mass)
+                               : ExponentialAverages::velocity(moments, j % 3);
+          });
+    const auto face_row = [&](std::size_t i) -> const std::vector<double> & {
+      auto [ci, face] = faces[i];
+      return a.faces.at(surface_key(m.cells[ci], face));
+    };
+    write_values<double>(f, "/averages/face_sums", nf, face_first, face_count, a.face_width(),
+        [&](auto i, auto j) { return face_row(i)[j]; });
+    for (int k = 0; k < 2; ++k)
+      write_values<double>(f, k ? "/averages/normal_electric_flux" : "/averages/sigma", nf, face_first, face_count, 1,
+          [&](auto i, auto) { return a.corrected(face_row(i)[k]); });
+    for (int k = 0; k < 2; ++k)
+      write_values<double>(f, k ? "/averages/emitted_flux" : "/averages/absorbed_flux", nf, face_first, face_count, ns,
+          [&](auto i, auto s) { return a.corrected(face_row(i)[2 + k * ns + s]); });
+    write_values<double>(f, "/averages/surface_potential", nf, face_first, face_count, 1,
+        [&](auto i, auto) {
+          auto [ci, face] = faces[i]; double sum = 0;
+          for (int j = 0; j < 4; ++j) if (j != face) sum += local_phi[m.cells[ci].node[j]] / 3;
+          return sum;
+        });
+  }
   std::vector<double> ledger{p.electrode_charge, p.absorbed_energy, p.external_charge,
                              p.external_energy,  p.emitted_energy,  p.reflection_heat};
   MPI_Allreduce(MPI_IN_PLACE, ledger.data(), ledger.size(), MPI_DOUBLE, MPI_SUM, m.comm);
@@ -725,7 +847,7 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
   MPI_Barrier(m.comm);
   if (m.rank == 0) {
     std::filesystem::rename(path + ".tmp", path);
-    xdmf(path, nc, nf, np, state.step * state.dt);
+    xdmf(path, nc, nf, np, state.step * state.dt, p.averages.enabled() ? ns : 0);
   }
   MPI_Barrier(m.comm);
 } catch (const std::exception &e) {
@@ -823,6 +945,17 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
   require_pcg_schema(flags);
   random_metadata(f);
   const bool has_weights=H5Lexists(f.file,"/run/weight_schema",H5P_DEFAULT)>0;
+  if (H5Lexists(f.file, "/run/field_diagnostics", H5P_DEFAULT) > 0) {
+    std::vector<double> values;
+    std::vector<std::int64_t> iterations;
+    f.metadata("/run/field_diagnostics", values);
+    f.metadata("/run/field_iterations", iterations);
+    require(values.size() == 2 && values[1] >= 0 && iterations.size() == 1 && iterations[0] >= 0,
+            "Invalid saved field diagnostics");
+    field.neutralizing_charge = values[0];
+    field.relative_residual = values[1];
+    field.iterations = index(iterations[0]);
+  }
   require(has_weights==(p.physics.weights.mode!="none"),"Missing/unexpected weight-control checkpoint state");
   if(has_weights) {
     std::vector<int> schema;
@@ -951,6 +1084,23 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
   }
   PetscInt node_first, node_last;
   PS_PETSC(VecGetOwnershipRange(field.phi, &node_first, &node_last));
+  if (H5Lexists(f.file, "/averages", H5P_DEFAULT) > 0) {
+    auto &a = p.averages;
+    a.species_count = p.physics.species.size();
+    ema_metadata(f, a);
+    a.potential = read_values<double>(f, "/averages/potential_sum", m.global_nodes, node_first, node_last - node_first);
+    a.cells = read_values<double>(f, "/averages/cell_sums", total, first, count, a.cell_width());
+    const auto nf = f.shape("/surface/id").at(0);
+    const auto starts = read_values<std::uint64_t>(f, "/cells/surface_offset", total, first, count);
+    const auto offset = starts.empty() ? nf : starts.front();
+    const auto number = p.observables.faces.size();
+    const auto rows = read_values<double>(f, "/averages/face_sums", nf, offset, number, a.face_width());
+    std::size_t row = 0;
+    for (const auto &face : p.observables.faces) {
+      a.faces[face.first].assign(rows.begin() + row * a.face_width(), rows.begin() + (row + 1) * a.face_width());
+      ++row;
+    }
+  }
   auto potential = read_values<double>(f, "/nodes/potential", m.global_nodes, node_first,
                                        node_last - node_first);
   double *phi;

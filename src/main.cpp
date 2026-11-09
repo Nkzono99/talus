@@ -148,6 +148,7 @@ std::string validate_restart_options() {
   std::ostringstream overrides;
   overrides << "restart_cli_options=" << cli << '\n';
   const std::set<std::string> diagnostic{"-surface_average_start", "-surface_average_reset_every",
+      "-ema_tau", "-ema_start", "-ema_every",
       "-surface_flux_filter", "-output", "-output_every", "-checkpoint_every", "-output_format"};
   const std::set<std::string> frozen{"-n",
                                      "-mesh",
@@ -203,6 +204,7 @@ int main(int argc, char **argv) {
       "-steps 20 -dt 0.005 -ppc 8 -density 1 -epsilon 4\n"
       "-init_weight equal|volume : initial macro weights (default equal)\n"
       "-surface_average_start t0 -surface_average_reset_every period -surface_flux_filter true\n"
+      "-ema_tau T -ema_start t0 -ema_every K : bias-corrected exponential averages (T=0 disables)\n"
       "-ion_mass 1836 -ion_temperature 0.1 -seed 42\n"
       "-nspecies 2 -species_0_temperature 1,1,1 -species_0_drift 0,0,0\n"
       "-species_0_inflow_tags 11 -magnetic_field 0,0,0\n"
@@ -302,6 +304,13 @@ int main(int argc, char **argv) {
       PetscFinalize();
       return 0;
     }
+    if (flag("-verify_averages")) {
+      const auto directory = string_option("-verify_directory", "runs/averages");
+      verification_options(allow_unused, true, false);
+      ps::verify_averages(PETSC_COMM_WORLD, directory);
+      PetscFinalize();
+      return 0;
+    }
     if (flag("-verify_weights")) {
       const auto directory=string_option("-verify_directory","runs/weights");
       verification_options(allow_unused,true,false);
@@ -333,6 +342,10 @@ int main(int argc, char **argv) {
     run.surface.reset_every = real_option("-surface_average_reset_every", run.surface.reset_every);
     run.surface.filter = flag("-surface_flux_filter", run.surface.filter);
     run.surface.validate();
+    run.ema.tau = real_option("-ema_tau", run.ema.tau);
+    run.ema.start = real_option("-ema_start", run.ema.start);
+    run.ema.every = int_option("-ema_every", run.ema.every);
+    run.ema.validate();
     const int n = int_option("-n", 8), steps = int_option("-steps", initial_step + 20),
               ppc = int_option("-ppc", 8), every = int_option("-output_every", 0),
               seed = int_option("-seed", 42), checkpoint_every = int_option("-checkpoint_every", 0);
@@ -386,6 +399,8 @@ int main(int argc, char **argv) {
     ps::require(steps >= initial_step && checkpoint_every >= 0 && every >= 0 && seed >= 0 &&
                     dt > 0 && !output.empty(),
                 "Invalid run options");
+    ps::require(run.ema.tau == 0 || ps::ExponentialAverages::alpha(run.ema.every * dt, run.ema.tau) > 0,
+                "EMA alpha underflow; reduce -ema_tau or increase -ema_every");
     ps::BalanceOptions balance;
     balance.initial = flag("-balance_initial", true);
     balance.every = int_option("-balance_every", balance.every);
@@ -521,6 +536,11 @@ int main(int argc, char **argv) {
         ps::restore_state(restart, particles, field);
         particles.observables.override_options(run.surface, initial_step * dt);
       }
+      if (restart.empty())
+        particles.averages.reset(mesh, particles.physics.species.size(), run.ema);
+      else
+        particles.averages.override_options(mesh, particles.physics.species.size(), run.ema,
+                                            initial_step, initial_step * dt);
       const double q0 = restart.empty() ? particles.plasma_charge() + particles.surface_charge()
                                        : run.initial_charge;
       run.initial_charge = q0;
@@ -531,7 +551,9 @@ int main(int argc, char **argv) {
       else
         initial_balance.before = initial_balance.after = ps::load_stats(mesh, particles, balance);
       particles.deposit(field);
-      field.solve();
+      // Preserve the checkpoint field exactly. Re-solving here perturbs the
+      // warm-start trajectory and prevents bit-identical same-rank continuation.
+      if (restart.empty()) field.solve();
       const auto resolution = numerical_report(mesh, particles.physics, dt);
       const double setup_seconds = ps::global_max(MPI_Wtime() - start, mesh.comm);
       if (rank == 0)
@@ -573,6 +595,9 @@ int main(int argc, char **argv) {
                << "\nsurface_average_start=" << run.surface.average_start
                << "\nsurface_average_reset_every=" << run.surface.reset_every
                << "\nsurface_flux_filter=" << run.surface.filter
+               << "\nema_tau=" << run.ema.tau << "\nema_start=" << run.ema.start
+               << "\nema_every=" << run.ema.every
+               << "\nema_effective_start=" << particles.averages.effective_start
                << "\nneutralizing_background=" << field_options.neutralizing_background
                << "\nfree_space=" << field_options.free_space
                << "\nbem_matrix_free=" << field_options.bem_matrix_free << "\nranks=" << mesh.size
@@ -642,11 +667,13 @@ int main(int argc, char **argv) {
           }
           drift_time = ps::global_max(MPI_Wtime() - start, mesh.comm);
           start = MPI_Wtime();
-          particles.deposit(field);
+          const bool ema_update = particles.averages.due(step, step * dt);
+          particles.deposit(field, ema_update ? &particles.averages.deposition : nullptr);
           field.solve();
           solve_time = ps::global_max(MPI_Wtime() - start, mesh.comm);
           particles.finish_step(field);
           particles.observables.sample(field, particles, step * dt, dt);
+          particles.averages.sample(field, particles, step, dt);
           total_solve += solve_time;
           total_drift += drift_time;
           if (balance.every > 0 && step % balance.every == 0 && step < steps) {

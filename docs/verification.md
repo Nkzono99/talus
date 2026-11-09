@@ -16,6 +16,8 @@
 | `hybrid_mpi2_omp4` / `-verify_hybrid` | MPI/OpenMPの再現性、SEE出生順序、分散mesh、matrix-free BEM |
 | `io_mpi4` / `-verify_io` | 並列HDF5、再開、粒子/RNG/面台帳の保持 |
 | `weights_mpi2_omp4` / `-verify_weights` | セルごとの分割/併合の電荷・中心・運動量・対角二次モーメント、未完了kick、選択セル/実行間隔、100cycle分布、再開 |
+| `averages_serial`, `averages_mpi4` / `-verify_averages` | EMA定数/step解析解、W、Kdt、面流束の面積・時間・符号、rawモーメント、1rankのbit一致再開、再分割、override |
+| `averages_python` | 上記の現build製fixtureでrank比較、再分割の全配列完全一致、粒子からの独立モーメント再計算、Python slice/surface、CLI PNG、XDMF、旧/未標本checkpoint |
 | `numeric_guard_test` | fast-mathでもNaN/Infを有限と判定しないこと |
 | `peak_rss_test`, `peak_rss_o2_test` | O2/O3でRSSのhigh-water値を取得できること |
 | `pcg_random_test`, `pcg_random_portable_test` | 固定乱数系列とnative/portable 128-bit経路 |
@@ -46,6 +48,7 @@ seedは固定（analytic suiteは902104）。乱数を取り直して合格さ�
 | 光/熱の平均放出エネルギー `2T` | 各N>=60000、相対.03 | `K/T ~ Gamma(2)` のChernoff、各`<3e-23` |
 | 2種×3方向の流入二次モーメント | 各N>=65000、相対.07 | 接線chi-square(N)、法線chi-square(2N)のChernoff、合計`<1e-30` |
 | graded meshのBernoulli初期個数和 | 実際の分散V、`sqrt(2 V L)+2 L/3`, L=log(2e9) | Bernstein、`<=1e-9` |
+| EMAの初期Maxwellian（固定seed、N=98304、3軸） | 平均速度 `6 sqrt(T/m/N)`、温度 `T(6 sqrt(2/N)+1/N)` | 独立正規標本の6標準誤差。分散の有限N biasを1/Nで含める。相関したPIC時間標本への保証ではない |
 
 SEE個数と面ごとの光放出数は、確率的roundingの**各試行で必ず成立するfloor/ceil境界**と照合する。
 暗面の出生は厳密に0。reservoir更新順序は解析的な新倍率を与えた同一streamの出生と照合し、
@@ -110,7 +113,10 @@ python3 -B tests/mutation_campaign.py --check
   --kudpc --jobs 8 --work /shared/task/mutation-new
 ```
 
-元のM01〜M24と追加N系は `tests/physics_mutants.py` に一箇所ずつ定義する。
+元のM01〜M24と追加N系、EMAのE01〜E17は `tests/physics_mutants.py` に一箇所ずつ定義する。
+EMAはalpha/減衰/W/Kdt、各粒子モーメントのmacro weight・体積・数密度除算、中心分散・質量、
+面流束の時間・面積・未更新stepの電荷、sigma符号、consistent/raw fluxの取り違えを個別に破壊する。
+`--only E01 E02 ... E17` で限定実行できる（省略記号は実際のID列に展開する）。
 ユーザーのtreeを編集せず、私有sourceへ毎回1mutantだけ適用し、別buildで増分再構築する。
 復元時はmtimeも更新し、前のmutantのobjectを誤って再利用しない。
 最初に全baseline suiteを通し、mutantの狙ったsuiteから実行して最初の拒否検査を記録する。

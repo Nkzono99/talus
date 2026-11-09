@@ -19,6 +19,7 @@ import time
 from physics_mutants import MUTANTS
 
 SUITES = {
+    "averages": ("-verify_averages", "EMA VERIFICATIONS PASSED"),
     "physics": ("-verify_physics", "PASS analytic_physics"),
     "verify": ("-verify", "ALL VERIFICATIONS PASSED"),
     "extensions": ("-verify_extensions", "PHYSICS EXTENSION VERIFICATIONS PASSED"),

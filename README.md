@@ -132,6 +132,7 @@ tssrun -p gr20001c -t 0:10:00 --rsc p=4:t=1:c=1 \
 | `-output_every` | 0 | 0 は最終 step のみ。正なら指定間隔も出力 |
 | `-output_format` | `hdf5` | collective HDF5 + XDMF。`vtk` / `both` も可 |
 | `-checkpoint_every` | 0 | 正なら追加の HDF5 保存間隔 |
+| `-ema_tau` / `-ema_start` / `-ema_every` | 0 / 0 / 1 | 指数平均の時定数 / 開始時刻 / 更新step間隔。tau=0は無効。[平均量・再開・Python](docs/averaging.md) |
 | `-restart` | 省略 | 完了した `.h5` から再開。`-steps` は絶対最終 step |
 | `-periodic` | `0,0,0` | x/y/z の対応面を周期化 |
 | `-free_space` | false | 外側の閉境界で外部 Laplace 問題を結合。内部の穴の導体タグ・電位は維持 |

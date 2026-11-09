@@ -22,14 +22,18 @@ bool observable_face(const Cell &c, int face) {
 namespace {
 // Assemble a node sum and gather only this rank's local nodes, including ghosts.
 // Reuse the field's communication pattern; never change phi or the pusher E.
-template <class F> std::vector<double> node_sum(const Field &field, F contribution) {
+template <class F> std::vector<double> node_sum(const Field &field, F contribution,
+                                               const std::vector<std::size_t> *stencil = nullptr) {
   Vec sum, local;
   PS_PETSC(VecDuplicate(field.phi, &sum));
   PS_PETSC(VecDuplicate(field.local_phi, &local));
   PS_PETSC(VecSet(sum, 0));
-  for (std::size_t ci = 0; ci < field.mesh.cells.size(); ++ci) {
+  const auto count = stencil ? stencil->size() : field.mesh.cells.size();
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto ci = stencil ? (*stencil)[i] : i;
     const auto &c = field.mesh.cells[ci];
     const auto values = contribution(ci);
+    if (std::all_of(values.begin(), values.end(), [](double x) { return x == 0; })) continue;
     PS_PETSC(VecSetValues(sum, 4, c.gid.data(), values.data(), ADD_VALUES));
   }
   PS_PETSC(VecAssemblyBegin(sum));
@@ -45,10 +49,11 @@ template <class F> std::vector<double> node_sum(const Field &field, F contributi
   return result;
 }
 }
-SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, bool filter) {
+SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, bool filter,
+                             const SurfaceFields *geometry) {
   const auto &mesh = field.mesh;
   SurfaceFields result;
-  result.area = node_sum(field, [&](std::size_t ci) {
+  result.area = geometry ? geometry->area : node_sum(field, [&](std::size_t ci) {
     std::array<double, 4> a{};
     const auto &c = mesh.cells[ci];
     for (int f = 0; f < 4; ++f)
@@ -66,25 +71,28 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
   result.flux = node_sum(field, [&](std::size_t ci) {
     std::array<double, 4> a{};
     const auto &c = mesh.cells[ci];
-    if (c.material == 1)
+    // Only residual rows on physical boundary nodes enter the diagnostic.
+    // Include every incident volume cell, including ones without boundary faces.
+    if (c.material == 1 && std::any_of(c.node.begin(), c.node.end(),
+                                     [&](int node) { return result.area[node] > 0; }))
       for (int i = 0; i < 4; ++i)
         a[i] = -c.volume * dot(c.grad[i], field.electric[ci]) -
                field.plasma_load.at(ci)[i] - background_density * c.volume / 4;
     return a;
-  });
+  }, geometry ? &geometry->stencil : nullptr);
   result.sigma = node_sum(field, [&](std::size_t ci) {
     std::array<double, 4> a{};
     for (const auto &face : particles.surface[ci])
       for (int i = 0; i < 4; ++i) a[i] += face[i];
     return a;
-  });
+  }, geometry ? &geometry->stencil : nullptr);
   for (std::size_t i = 0; i < result.area.size(); ++i) {
     result.flux[i] = result.area[i] > 0 ? result.flux[i] / result.area[i] : 0;
     result.sigma[i] = result.area[i] > 0 ? result.sigma[i] / result.area[i] : 0;
   }
   if (!field.options.floating.empty()) {
     for (const auto &body : field.options.floating) result.body_tags.insert(body.first);
-    result.body_area = node_sum(field, [&](std::size_t ci) {
+    result.body_area = geometry ? geometry->body_area : node_sum(field, [&](std::size_t ci) {
       std::array<double, 4> a{};
       const auto &c = mesh.cells[ci];
       for (int f = 0; f < 4; ++f) if (field.options.floating.count(c.boundary[f]))
@@ -96,13 +104,15 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
     result.body_sigma = node_sum(field, [&](std::size_t ci) {
       std::array<double, 4> a{};
       const auto &c = mesh.cells[ci];
+      if (std::none_of(c.node.begin(), c.node.end(),
+                       [&](int node) { return result.body_area[node] > 0; })) return a;
       for (int i = 0; i < 4; ++i) {
         a[i] = -field.epsilon(c) * c.volume * dot(c.grad[i], field.electric[ci]) -
                field.plasma_load.at(ci)[i] - background_density * c.volume / 4;
         for (const auto &face : particles.surface[ci]) a[i] -= face[i];
       }
       return a;
-    });
+    }, geometry ? &geometry->stencil : nullptr);
     for (std::size_t i = 0; i < result.body_area.size(); ++i)
       result.body_sigma[i] = result.body_area[i] > 0 ? result.body_sigma[i] / result.body_area[i] : 0.;
   }

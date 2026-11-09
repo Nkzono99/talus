@@ -162,6 +162,7 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
                             received_particles.end());
   require(retained_cells.size() == static_cast<std::size_t>(cuts[mesh.rank + 1] - cuts[mesh.rank]),
           "Lost or duplicated cells in rebalance");
+  particles.averages.redistribute(mesh, cuts);
   mesh.cells.resize(retained_cells.size());
   particles.surface.resize(retained_cells.size());
   particles.birth_counter.resize(retained_cells.size());

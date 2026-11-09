@@ -80,11 +80,13 @@ void ParticleSet::initialize(int ppc, double density, double ion_mass, double io
   model.species = {e, ion};
   initialize(std::move(model));
 }
-void ParticleSet::deposit(Field &field) const {
+void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
   field.clear_load();
   require(field.options.floating == physics.floating, "Particle/field floating configuration mismatch");
   field.floating_charge = body_charges();
   std::vector<FaceLoad> load(mesh.cells.size());
+  const auto ns = physics.species.size();
+  if (moments) moments->assign(mesh.cells.size() * ns * 7, 0);
   // A stable cell index needs O(Nparticles+Ncells) storage, independent of the
   // number of threads. Avoid thread-private copies of the complete charge mesh.
   std::vector<std::size_t> offsets(mesh.cells.size() + 1), indices(particles.size());
@@ -107,6 +109,14 @@ void ParticleSet::deposit(Field &field) const {
               "Particle outside its owning cell during deposition");
       for (int i = 0; i < 4; ++i)
         load[c][i] += p.weight * p.charge * w[i];
+      if (moments) {
+        auto *m = moments->data() + (c * ns + p.species) * 7;
+        m[0] += p.weight;
+        for (int d = 0; d < 3; ++d) {
+          m[1 + d] += p.weight * p.v[d];
+          m[4 + d] += p.weight * p.v[d] * p.v[d];
+        }
+      }
     }
     field.plasma_load[c] = load[c];
     for (const auto &f : surface[c])
