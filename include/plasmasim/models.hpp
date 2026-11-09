@@ -2,6 +2,7 @@
 #include "random.hpp"
 #include "types.hpp"
 #include <map>
+#include <optional>
 
 namespace ps {
 struct Species {
@@ -10,7 +11,15 @@ struct Species {
   V3 temperature{1, 1, 1}, drift{};
   int ppc = 8;
   std::vector<int> inflow_tags;
+  std::optional<double> inflow_density, inflow_target_density;
+  std::optional<V3> inflow_temperature, inflow_drift;
+  Species inflow() const;
   void validate() const;
+};
+struct Reservoir {
+  std::optional<double> potential;
+  bool density_matched = false;
+  double layer_width = 1, layer_offset = 0, tau = 100, max_scale = 100;
 };
 struct SurfaceLaw {
   double specular = 0, diffuse = 0, backscatter = 0, energy_loss = 0;
@@ -29,6 +38,7 @@ struct Physics {
   std::vector<Species> species;
   std::map<int, SurfaceLaw> surfaces;
   std::map<int, double> floating; // tag -> initial total charge, normalized units
+  std::map<int, Reservoir> reservoirs;
   V3 magnetic{}; // Uniform, fixed B, in me/(e*t0).
   std::uint64_t seed = 42;
   SurfaceLaw surface(int tag) const;

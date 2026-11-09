@@ -12,12 +12,15 @@
 |---|---|
 | `name` | 英数字、`_`、`-` からなる識別名 |
 | `charge`, `mass` | q/e、m/me。非零電荷、正の質量 |
-| `density` | n/n0。0 なら初期化・reservoir 注入なし |
+| `density` | 初期ロードの n/n0。0 なら初期粒子なし。inflow_density の既定値も与える |
 | `ppc` | plasma tetra 当たりの平均初期粒子数。0 なら初期粒子なし |
 | `temperature` | Cartesian 3 成分の温度 `Tx,Ty,Tz`、単位 kB T0 |
 | `drift` | 平均速度 `ux,uy,uz`、単位 v0 |
 | `weight` | 初期粒子・流入・放出の共通 weight（既定equal mode）。0 は自動決定 |
 | `inflow_tags` | 連続供給する外部面タグ、例 `11` または `10,11` |
+| `inflow_density` | 流入 Maxwell 分布の全空間密度規格化。既定 density |
+| `inflow_temperature`, `inflow_drift` | 流入の3成分温度・ドリフト。既定は各ロード値 |
+| `inflow_target_density` | density_matched mode の測定層の目標全密度。既定 inflow_density |
 
 初期ロードは `-init_weight equal` が既定で、種ごとに共通weightを使う。
 自動値は `density*plasma全体積/(plasma要素数*ppc)`、セルの個数は体積に応じた
@@ -42,6 +45,11 @@ tail も扱う。三角形上の位置と step 内の出生時刻は一様。
 期待個数 `Gamma*area*dt/weight` の整数部と端数の Bernoulli 抽選を使う。
 平均流束を満たす手法であり、個数の Poisson shot noise を模擬する設定ではない。
 流入タグに指定した面から出る粒子は reservoir へ戻し、表面則は適用しない。
+流入分布には `inflow_*` を使い、初期ロードには `density/temperature/drift` を使う。
+固定流束が既定であり、入力密度は領域内の定常密度を保証しない。
+`-reservoir_<tag>_potential`、密度制御、1次元シース解を使う前処理とその限界は
+[上流 reservoir](reservoirs.md)を参照。10/11 の potential は voltage_bottom/top の別名で、
+同時に異なる値を指定すると起動時に拒否する。
 
 ## 表面放出・反射・エネルギー損失
 

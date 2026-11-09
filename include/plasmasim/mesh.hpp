@@ -42,6 +42,7 @@ struct Cell {
 struct MeshOptions {
   std::array<int, 3> periodic{};
   std::vector<int> floating_tags{};
+  std::vector<int> reservoir_tags{};
 };
 inline bool valid_floating_tag(int tag) {
   return tag > 0 && tag != 1 && tag != 2 && tag != 10 && tag != 11 &&

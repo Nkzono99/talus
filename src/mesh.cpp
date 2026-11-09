@@ -446,8 +446,10 @@ Mesh distribute(RawMesh raw, MPI_Comm comm, MeshOptions options) {
         }
         const bool floating = std::find(options.floating_tags.begin(), options.floating_tags.end(),
                                         tag) != options.floating_tags.end();
-        require(tag == 10 || tag == 11 || tag == 20 || tag == 50 || floating,
-                "Every exterior face needs tag 10, 11, 20, 50 or a declared -floating_tags tag");
+        const bool reservoir = std::find(options.reservoir_tags.begin(), options.reservoir_tags.end(),
+                                         tag) != options.reservoir_tags.end();
+        require(tag == 10 || tag == 11 || tag == 20 || tag == 50 || floating || reservoir,
+                "Every exterior face needs tag 10, 11, 20, 50 or a declared floating/inflow tag");
         const auto [c, f] = refs[0];
         // A conducting shell can separate plasma volumes. Its single unknown
         // connects those components algebraically, even without a volume cell.

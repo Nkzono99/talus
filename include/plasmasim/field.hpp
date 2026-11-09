@@ -11,6 +11,8 @@ struct FieldOptions {
   bool bem_matrix_free = false;
   std::map<int, double> floating{}; // tag -> initial total free charge
   bool floating_block_pc = true; // Internal test/control; solver operator is always fully coupled.
+  std::map<int, double> reservoir_potential{};
+  std::vector<int> reservoir_tags{};
 };
 class Exterior;
 class Field {

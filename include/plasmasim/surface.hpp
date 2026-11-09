@@ -2,6 +2,7 @@
 #include "field.hpp"
 #include <map>
 #include <ostream>
+#include <set>
 
 namespace ps {
 struct ParticleSet;
@@ -27,6 +28,7 @@ struct FaceObservable {
 struct SurfaceFields {
   std::vector<double> area, flux, filtered, sigma;
   std::vector<double> body_area, body_sigma;
+  std::set<int> body_tags;
 };
 // The key uses Morton cell order, unchanged by MPI repartition, then local face.
 inline std::uint64_t surface_key(const Cell &c, int face) {

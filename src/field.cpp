@@ -3,6 +3,7 @@
 #include "plasmasim/distributed.hpp"
 #include "plasmasim/parallel.hpp"
 #include <algorithm>
+#include <set>
 
 namespace ps {
 PetscInt Field::dof(PetscInt gid) const {
@@ -20,12 +21,24 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
   }
   struct Member { PetscInt gid; int tag; };
   std::map<PetscInt, int> local_members;
+  std::vector<Member> reservoir_members;
+  for (const auto &entry : options.reservoir_potential) {
+    require(is_finite(entry.second), "Nonfinite reservoir potential");
+    require(!options.free_space || entry.first != 50,
+            "Reservoir Dirichlet potential on tag 50 is incompatible with free_space BEM");
+  }
   for (const auto &c : mesh.cells)
     for (int f = 0; f < 4; ++f) {
       const int tag = c.boundary[f];
       require(tag == 0 || tag == 10 || tag == 11 || tag == 20 || tag == 30 || tag == 40 ||
-                  tag == 50 || options.floating.count(tag),
-              "Undeclared boundary tag; add it to -floating_tags");
+                  tag == 50 || options.floating.count(tag) ||
+                  std::find(options.reservoir_tags.begin(), options.reservoir_tags.end(), tag) != options.reservoir_tags.end(),
+              "Undeclared boundary tag; declare a floating or inflow tag");
+      if (options.reservoir_potential.count(tag)) {
+        require(c.material == 1 && c.neighbor_rank[f] < 0,
+                "Reservoir potential requires an exterior plasma boundary");
+        for (int i = 0; i < 4; ++i) if (i != f) reservoir_members.push_back({c.gid[i], tag});
+      }
       if (!options.floating.count(tag)) continue;
       require(c.neighbor_rank[f] < 0, "Floating conductor must be a hole boundary");
       for (int i = 0; i < 4; ++i) if (i != f) {
@@ -61,6 +74,20 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
           for (int i = 0; i < 4; ++i) if (i != f)
             require(!floating_node_tags.count(c.gid[i]),
                     "Floating conductor touches a Dirichlet/open boundary");
+  }
+  std::map<PetscInt, double> reservoir_nodes;
+  if (!options.reservoir_potential.empty()) {
+    std::set<int> present;
+    for (const auto &member : allgather_records(reservoir_members, mesh.comm)) {
+      const double value = options.reservoir_potential.at(member.tag);
+      const auto inserted = reservoir_nodes.emplace(member.gid, value);
+      require(inserted.second || inserted.first->second == value,
+              "Conflicting reservoir potentials on a shared node");
+      require(!floating_node_tags.count(member.gid), "Floating conductor touches a reservoir potential");
+      present.insert(member.tag);
+    }
+    for (const auto &entry : options.reservoir_potential)
+      require(present.count(entry.first), "Reservoir potential tag is absent from the mesh");
   }
   algebra_nodes = mesh.global_nodes - static_cast<PetscInt>(removed_nodes.size());
   algebra_owned = mesh.owned_nodes;
@@ -126,8 +153,14 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
     require(gid >= start && gid < end, "Invalid reduced node ownership");
     for (double x : node.x)
       coordinates.push_back(x);
-    if (node.boundary == 10 || node.boundary == 11) {
-      const double value = bc ? bc(node) : 0.;
+    const auto reservoir = reservoir_nodes.find(node.gid);
+    if (node.boundary == 10 || node.boundary == 11 || reservoir != reservoir_nodes.end()) {
+      double value = bc ? bc(node) : 0.;
+      if (reservoir != reservoir_nodes.end()) {
+        if ((node.boundary == 10 || node.boundary == 11) && !options.reservoir_potential.count(node.boundary))
+          require(value == reservoir->second, "Conflicting electrode/reservoir potentials on a shared node");
+        value = reservoir->second;
+      }
       require(is_finite(value), "Nonfinite Dirichlet potential");
       fixed.push_back(gid);
       PS_PETSC(VecSetValue(boundary_values, gid, value, INSERT_VALUES));

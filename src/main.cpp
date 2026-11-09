@@ -166,7 +166,8 @@ void validate_restart_options() {
                                      "-neutralizing_background"};
   while (input >> token)
     ps::require(!frozen.count(token) && token.rfind("-species_", 0) != 0 &&
-                    token.rfind("-surface_", 0) != 0 && token.rfind("-floating_", 0) != 0,
+                    token.rfind("-surface_", 0) != 0 && token.rfind("-floating_", 0) != 0 &&
+                    token.rfind("-reservoir_", 0) != 0,
                 "Restart restores mesh and physical parameters; remove override " + token);
 }
 } // namespace
@@ -185,6 +186,9 @@ int main(int argc, char **argv) {
       "-ion_mass 1836 -ion_temperature 0.1 -seed 42\n"
       "-nspecies 2 -species_0_temperature 1,1,1 -species_0_drift 0,0,0\n"
       "-species_0_inflow_tags 11 -magnetic_field 0,0,0\n"
+      "-species_0_inflow_density n -species_0_inflow_drift ux,uy,uz -species_0_inflow_temperature Tx,Ty,Tz\n"
+      "-reservoir_11_potential V -reservoir_11_mode fixed_flux|density_matched\n"
+      "-reservoir_11_layer_width 1 -reservoir_11_layer_offset 0 -reservoir_11_tau 100\n"
       "-periodic 0,0,0 -dielectric true -neutralizing_background false\n"
       "-free_space false -bem_max_faces 8192 -bem_matrix_free false\n"
       "-floating_tags 12,13 -floating_12_charge 0 : one unknown potential per body\n"
@@ -213,6 +217,13 @@ int main(int argc, char **argv) {
       std::cerr << "Performance warning: linked PETSc is a debug build; see "
                    "docs/performance.md for an optimized build.\n";
 #endif
+    if (flag("-verify_reservoirs")) {
+      const auto directory = string_option("-verify_directory", "runs/reservoir-verification");
+      verification_options(allow_unused, true, false);
+      ps::verify_reservoirs(PETSC_COMM_WORLD, directory);
+      PetscFinalize();
+      return 0;
+    }
     if (flag("-verify_floating")) {
       const auto directory = string_option("-verify_directory", "runs/floating-verification");
       verification_options(allow_unused, true, true);
@@ -291,8 +302,8 @@ int main(int argc, char **argv) {
                  grading = real_option("-grading", 1.5);
     const double density = real_option("-density", 1), mi = real_option("-ion_mass", 1836),
                  ti = real_option("-ion_temperature", .1);
-    const double bottom = real_option("-voltage_bottom", run.bottom),
-                 top = real_option("-voltage_top", run.top);
+    double bottom = real_option("-voltage_bottom", run.bottom),
+           top = real_option("-voltage_top", run.top);
     ps::MeshOptions mesh_options;
     PetscInt periodic[3] = {0, 0, 0}, np = 3;
     PetscBool periodic_set = PETSC_FALSE;
@@ -349,6 +360,26 @@ int main(int argc, char **argv) {
                         : run.physics;
     field_options.floating = physics.floating;
     for (const auto &body : physics.floating) mesh_options.floating_tags.push_back(body.first);
+    std::set<int> inflow_tags;
+    for (const auto &s : physics.species) inflow_tags.insert(s.inflow_tags.begin(), s.inflow_tags.end());
+    mesh_options.reservoir_tags.assign(inflow_tags.begin(), inflow_tags.end());
+    field_options.reservoir_tags = mesh_options.reservoir_tags;
+    for (const auto &entry : physics.reservoirs) {
+      const auto &r = entry.second;
+      ps::require(!r.density_matched || r.tau >= 10 * dt,
+                  "Density-matched reservoir requires tau >= 10*dt");
+      if (!r.potential) continue;
+      field_options.reservoir_potential[entry.first] = *r.potential;
+      if (entry.first == 10 || entry.first == 11) {
+        const auto option = entry.first == 10 ? "-voltage_bottom" : "-voltage_top";
+        auto &voltage = entry.first == 10 ? bottom : top;
+        PetscBool set = PETSC_FALSE;
+        PS_PETSC(PetscOptionsHasName(nullptr, nullptr, option, &set));
+        ps::require(!set || voltage == *r.potential,
+                    std::string("Conflicting reservoir potential and ") + option);
+        voltage = *r.potential;
+      }
+    }
     run.dt = dt;
     run.epsilon = eps;
     run.bottom = bottom;
@@ -383,7 +414,7 @@ int main(int argc, char **argv) {
       std::string name;
       while (names >> name)
         if (name.rfind("-species_", 0) == 0 || name.rfind("-balance_", 0) == 0 ||
-            name.rfind("-floating_", 0) == 0 ||
+            name.rfind("-floating_", 0) == 0 || name.rfind("-reservoir_", 0) == 0 ||
             (name.rfind("-surface_", 0) == 0 && name != "-surface_amplitude" && name != "-surface_tags"))
           ignored_options.push_back(name);
       validate_unused_options(allow_unused, ignored_options);
@@ -472,7 +503,7 @@ int main(int argc, char **argv) {
       const double setup_seconds = ps::global_max(MPI_Wtime() - start, mesh.comm);
       if (rank == 0)
         std::filesystem::create_directories(output);
-      std::ofstream diagnostic, balance_log, surface_log;
+      std::ofstream diagnostic, balance_log, surface_log, reservoir_log;
       std::uint64_t rebalances = initial_balance.changed ? 1 : 0;
       std::uint64_t moved_cells = initial_balance.moved_cells,
                     moved_particles = initial_balance.moved_particles;
@@ -523,6 +554,12 @@ int main(int argc, char **argv) {
         physics_config.close();
         ps::require(bool(physics_config), "Physics configuration write failed");
         diagnostic.open(output + "/diagnostics.csv");
+        if (!particles.reservoir_feedback.empty()) {
+          reservoir_log.open(output + "/reservoir.csv");
+          ps::require(bool(reservoir_log), "Cannot write reservoir diagnostics CSV");
+          reservoir_log << std::setprecision(17)
+                        << "step,time,tag,species,updates,sample_time,measured_density,target_density,log_scale,flux_scale,layer_volume,saturated\n";
+        }
         surface_log.open(output + "/surface.csv");
         ps::require(bool(surface_log), "Cannot write surface observables CSV");
         ps::require(bool(diagnostic), "Cannot write diagnostics");
@@ -612,6 +649,21 @@ int main(int argc, char **argv) {
           diagnostic << '\n';
           diagnostic.flush();
           ps::require(bool(diagnostic), "Diagnostics write failed");
+          for (const auto &entry : particles.reservoir_feedback) {
+            const auto [tag, si] = entry.first;
+            const auto &state = entry.second;
+            const auto &s = particles.physics.species[si];
+            reservoir_log << step << ',' << step * dt << ',' << tag << ',' << si << ','
+                          << state.updates << ',' << (state.updates ? (step - 1) * dt : 0) << ','
+                          << state.measured_density << ',' << s.inflow_target_density.value_or(s.inflow().density)
+                          << ',' << state.log_scale << ',' << std::exp(state.log_scale) << ','
+                          << particles.reservoir_layers.at(tag).volume << ','
+                          << (std::abs(state.log_scale) >= std::log(particles.physics.reservoirs.at(tag).max_scale)) << '\n';
+          }
+          if (!particles.reservoir_feedback.empty()) {
+            reservoir_log.flush();
+            ps::require(bool(reservoir_log), "Reservoir diagnostics write failed");
+          }
         }
         const bool snapshot = step == steps || (every > 0 && step % every == 0);
         particles.observables.csv(mesh, surface_log, step, step * dt, step == initial_step);

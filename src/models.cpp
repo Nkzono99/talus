@@ -7,6 +7,11 @@
 
 namespace ps {
 namespace {
+bool present(const std::string &key) {
+  PetscBool set = PETSC_FALSE;
+  PS_PETSC(PetscOptionsHasName(nullptr, nullptr, key.c_str(), &set));
+  return set;
+}
 double real(const std::string &key, double value) {
   PS_PETSC(PetscOptionsGetReal(nullptr, nullptr, key.c_str(), &value, nullptr));
   require(is_finite(value), "Nonfinite option " + key);
@@ -106,6 +111,13 @@ double flux_speed(double mean, double sigma, Random &rng) {
 }
 } // namespace
 
+Species Species::inflow() const {
+  Species result = *this;
+  result.density = inflow_density.value_or(density);
+  result.temperature = inflow_temperature.value_or(temperature);
+  result.drift = inflow_drift.value_or(drift);
+  return result;
+}
 void Species::validate() const {
   require(!name.empty() &&
               name.find_first_not_of(
@@ -119,8 +131,18 @@ void Species::validate() const {
   for (int d = 0; d < 3; ++d)
     require(is_finite(temperature[d]) && temperature[d] >= 0 && is_finite(drift[d]),
             "Invalid temperature/drift for " + name);
+  const auto source = inflow();
+  require(is_finite(source.density) && source.density >= 0,
+          "Invalid inflow_density for " + name);
+  for (int d = 0; d < 3; ++d)
+    require(is_finite(source.temperature[d]) && source.temperature[d] >= 0 &&
+                is_finite(source.drift[d]), "Invalid inflow_temperature/inflow_drift for " + name);
+  if (inflow_target_density)
+    require(is_finite(*inflow_target_density) && *inflow_target_density > 0 && !inflow_tags.empty(),
+            "inflow_target_density requires positive density and inflow tags for " + name);
   for (int tag : inflow_tags)
-    require(tag != 30 && tag != 40 && tag > 0, "Inflow must use an exterior, nonperiodic tag");
+    require(tag != 1 && tag != 2 && tag != 30 && tag != 40 && tag > 0,
+            "Inflow must use an exterior, nonperiodic tag");
 }
 void SurfaceLaw::validate(int species_count) const {
   for (double value :
@@ -162,6 +184,24 @@ bool Physics::reservoir(int tag) const {
   return false;
 }
 void Physics::validate() const {
+  for (const auto &entry : reservoirs) {
+    bool inflow = false;
+    for (const auto &s : species)
+      if (std::find(s.inflow_tags.begin(), s.inflow_tags.end(), entry.first) != s.inflow_tags.end()) {
+        inflow = true;
+        if (entry.second.density_matched)
+          require(s.inflow().density > 0 && s.inflow_target_density.value_or(s.inflow().density) > 0,
+                  "Density-matched reservoir requires positive inflow and target density for " + s.name);
+      }
+    require(inflow, "Reservoir settings require an inflow tag");
+    const auto &r = entry.second;
+    require(!r.potential || is_finite(*r.potential), "Nonfinite reservoir potential");
+    require(is_finite(r.layer_width) && r.layer_width > 0 && is_finite(r.layer_offset) &&
+                r.layer_offset >= 0 && is_finite(r.layer_offset + r.layer_width) &&
+                is_finite(r.tau) && r.tau > 0 &&
+                is_finite(r.max_scale) && r.max_scale > 1 && r.max_scale <= 1e6,
+            "Reservoir requires layer_width > 0, layer_offset >= 0, tau > 0, 1 < max_scale <= 1e6");
+  }
   for (const auto &body : floating) {
     require(valid_floating_tag(body.first), "Floating tag collides with a reserved tag");
     require(is_finite(body.second), "Nonfinite floating initial charge");
@@ -174,6 +214,14 @@ void Physics::validate() const {
   for (const auto &s : species) {
     s.validate();
     require(names.insert(s.name).second, "Duplicate species name");
+    if (s.inflow_target_density) {
+      bool controlled = false;
+      for (int tag : s.inflow_tags) {
+        const auto it = reservoirs.find(tag);
+        controlled = controlled || (it != reservoirs.end() && it->second.density_matched);
+      }
+      require(controlled, "inflow_target_density requires a density_matched reservoir for " + s.name);
+    }
   }
   for (const auto &entry : surfaces) {
     require(entry.first > 0 && entry.first != 40, "Invalid surface-law tag");
@@ -229,7 +277,41 @@ Physics read_physics(int ppc, double density, double ion_mass, double ion_temper
     s.drift = vector(prefix + "drift", {});
     s.macro_weight = real(prefix + "weight", 0);
     s.inflow_tags = tags(prefix + "inflow_tags");
+    if (present(prefix + "inflow_density"))
+      s.inflow_density = real(prefix + "inflow_density", s.density);
+    if (present(prefix + "inflow_temperature"))
+      s.inflow_temperature = vector(prefix + "inflow_temperature", s.temperature);
+    if (present(prefix + "inflow_drift"))
+      s.inflow_drift = vector(prefix + "inflow_drift", s.drift);
+    if (present(prefix + "inflow_target_density"))
+      s.inflow_target_density = real(prefix + "inflow_target_density", s.inflow().density);
     result.species.push_back(s);
+  }
+  std::set<int> inflow_tags;
+  for (const auto &s : result.species)
+    inflow_tags.insert(s.inflow_tags.begin(), s.inflow_tags.end());
+  for (int tag : inflow_tags) {
+    const auto p = "-reservoir_" + std::to_string(tag) + "_";
+    bool configured = false;
+    for (const auto *key : {"potential", "mode", "layer_width", "layer_offset", "tau", "max_scale"})
+      configured = present(p + key) || configured;
+    if (!configured) continue;
+    Reservoir r;
+    if (present(p + "potential")) r.potential = real(p + "potential", 0);
+    char mode[64] = "fixed_flux";
+    PS_PETSC(PetscOptionsGetString(nullptr, nullptr, (p + "mode").c_str(), mode, sizeof(mode), nullptr));
+    require(std::string(mode) == "fixed_flux" || std::string(mode) == "density_matched",
+            p + "mode must be fixed_flux or density_matched");
+    r.density_matched = std::string(mode) == "density_matched";
+    for (const auto *key : {"layer_width", "layer_offset", "tau", "max_scale"})
+      require(r.density_matched || !present(p + key), p + key + " requires density_matched mode");
+    if (r.density_matched) {
+      r.layer_width = real(p + "layer_width", r.layer_width);
+      r.layer_offset = real(p + "layer_offset", r.layer_offset);
+      r.tau = real(p + "tau", r.tau);
+      r.max_scale = real(p + "max_scale", r.max_scale);
+    }
+    result.reservoirs.emplace(tag, r);
   }
   auto surface_tags = tags("-surface_tags", {10, 11, 20, 30, 50});
   for (const auto &body : result.floating) surface_tags.push_back(body.first);
@@ -287,6 +369,10 @@ std::string Physics::options() const {
         out << (j ? "," : "") << s.inflow_tags[j];
       out << '\n';
     }
+    if (s.inflow_density) out << p << "inflow_density " << *s.inflow_density << '\n';
+    if (s.inflow_temperature) { out << p << "inflow_temperature "; vector_out(*s.inflow_temperature); }
+    if (s.inflow_drift) { out << p << "inflow_drift "; vector_out(*s.inflow_drift); }
+    if (s.inflow_target_density) out << p << "inflow_target_density " << *s.inflow_target_density << '\n';
   }
   if (!laws.empty()) {
     out << "-surface_tags ";
@@ -329,6 +415,17 @@ std::string Physics::options() const {
     out << '\n';
     for (const auto &body : floating)
       out << "-floating_" << body.first << "_charge " << body.second << '\n';
+  }
+  for (const auto &entry : reservoirs) {
+    const auto &r = entry.second;
+    const auto p = "-reservoir_" + std::to_string(entry.first) + "_";
+    if (r.potential) out << p << "potential " << *r.potential << '\n';
+    out << p << "mode " << (r.density_matched ? "density_matched" : "fixed_flux") << '\n';
+    if (r.density_matched)
+      out << p << "layer_width " << r.layer_width << '\n'
+          << p << "layer_offset " << r.layer_offset << '\n'
+          << p << "tau " << r.tau << '\n'
+          << p << "max_scale " << r.max_scale << '\n';
   }
   return out.str();
 }

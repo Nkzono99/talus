@@ -64,6 +64,7 @@ void ParticleSet::configure(Physics model) {
   floating_charge.clear();
   for (const auto &body : physics.floating)
     floating_charge[body.first] = mesh.rank == 0 ? body.second : 0.;
+  configure_reservoirs();
   observables.configure(mesh, physics.species.size());
   configure_photo_shadowing(*this);
 }
@@ -186,6 +187,8 @@ void ParticleSet::emit_electrons(int ci, int face, const V3 &x, double remaining
   }
 }
 void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t step) {
+  std::vector<Species> inflow;
+  for (const auto &s : physics.species) inflow.push_back(s.inflow());
   for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) {
     const auto &c = mesh.cells[ci];
     if (c.material != 1)
@@ -197,11 +200,13 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
       const auto inward = -1. * c.outward(face);
       auto rng = Random::source(physics.seed, c.id, face, step);
       for (std::size_t si = 0; si < physics.species.size(); ++si) {
-        const auto &s = physics.species[si];
+        const auto &s = inflow[si];
         if (std::find(s.inflow_tags.begin(), s.inflow_tags.end(), tag) == s.inflow_tags.end())
           continue;
+        const auto feedback = reservoir_feedback.find({tag, static_cast<int>(si)});
+        const double scale = feedback == reservoir_feedback.end() ? 1 : std::exp(feedback->second.log_scale);
         const auto count =
-            stochastic_count(incoming_flux(s, inward) * c.area(face) * dt / s.macro_weight, rng);
+            stochastic_count(scale * incoming_flux(s, inward) * c.area(face) * dt / s.macro_weight, rng);
         for (std::uint64_t j = 0; j < count; ++j) {
           const auto x = face_position(c, face, rng), v = incoming_velocity(s, inward, rng);
           auto p =
@@ -242,6 +247,7 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
 }
 void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) {
   require(is_finite(dt) && dt > 0, "Invalid timestep");
+  update_reservoirs(dt);
   parallel_for(particles.size(), [&](std::size_t i) {
     auto &p = particles[i];
     p.segment_electric = field.electric.at(p.cell);

@@ -293,6 +293,12 @@ void run_metadata(File &file, RunState &state) {
     require(state.physics.options() == config, "Physics checkpoint options did not round-trip");
   }
   state.field.floating = state.physics.floating;
+  for (const auto &s : state.physics.species)
+    for (int tag : s.inflow_tags)
+      if (std::find(state.field.reservoir_tags.begin(), state.field.reservoir_tags.end(), tag) == state.field.reservoir_tags.end())
+        state.field.reservoir_tags.push_back(tag);
+  for (const auto &entry : state.physics.reservoirs)
+    if (entry.second.potential) state.field.reservoir_potential[entry.first] = *entry.second.potential;
   if (file.writing || H5Lexists(file.file, "/configuration/surface_options", H5P_DEFAULT) > 0) {
     std::vector<double> settings{state.surface.average_start, state.surface.reset_every,
                                   static_cast<double>(state.surface.filter)};
@@ -477,6 +483,23 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
   state.physics = p.physics;
   state.surface = p.observables.options;
   run_metadata(f, state);
+  if (!p.reservoir_feedback.empty()) {
+    std::vector<int> schema{1}, keys;
+    std::vector<double> values;
+    std::vector<std::uint64_t> updates;
+    for (const auto &entry : p.reservoir_feedback) {
+      keys.push_back(entry.first.first);
+      keys.push_back(entry.first.second);
+      values.push_back(entry.second.log_scale);
+      values.push_back(entry.second.measured_density);
+      values.push_back(p.reservoir_layers.at(entry.first.first).volume);
+      updates.push_back(entry.second.updates);
+    }
+    f.metadata("/run/reservoir_schema", schema);
+    f.metadata("/run/reservoir_keys", keys);
+    f.metadata("/run/reservoir_values", values);
+    f.metadata("/run/reservoir_updates", updates);
+  }
   if (!p.floating_charge.empty()) {
     std::vector<int> tags;
     std::vector<double> charges, potentials;
@@ -790,6 +813,36 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
   f.metadata("/run/schema_step_flags", flags);
   require_pcg_schema(flags);
   random_metadata(f);
+  const bool has_reservoir = H5Lexists(f.file, "/run/reservoir_schema", H5P_DEFAULT) > 0;
+  require(has_reservoir == !p.reservoir_feedback.empty(), "Missing/unexpected reservoir feedback checkpoint state");
+  if (has_reservoir) {
+    std::vector<int> schema, keys;
+    std::vector<double> values;
+    std::vector<std::uint64_t> updates;
+    f.metadata("/run/reservoir_schema", schema);
+    f.metadata("/run/reservoir_keys", keys);
+    f.metadata("/run/reservoir_values", values);
+    f.metadata("/run/reservoir_updates", updates);
+    const auto count = p.reservoir_feedback.size();
+    require(schema == std::vector<int>{1} && keys.size() == 2 * count &&
+                values.size() == 3 * count && updates.size() == count,
+            "Invalid reservoir feedback checkpoint dimensions/schema");
+    std::size_t i = 0;
+    for (auto &entry : p.reservoir_feedback) {
+      require(keys[2*i] == entry.first.first && keys[2*i+1] == entry.first.second,
+              "Reservoir feedback checkpoint tag/species mismatch");
+      auto &layer = p.reservoir_layers.at(entry.first.first);
+      const double limit = std::log(p.physics.reservoirs.at(entry.first.first).max_scale);
+      require(std::abs(values[3*i]) <= limit && is_finite(values[3*i+1]) &&
+                  values[3*i+1] >= 0 && values[3*i+2] > 0 &&
+                  std::abs(values[3*i+2] - layer.volume) <= 1e-12 * layer.volume &&
+                  updates[i] == static_cast<std::uint64_t>(flags.at(1)),
+              "Invalid reservoir feedback checkpoint state");
+      entry.second = {values[3*i], values[3*i+1], updates[i]};
+      layer.volume = values[3*i+2]; // Retain the saved normalization across rank changes.
+      ++i;
+    }
+  }
   const auto total = m.global_cells, first = m.cell_offsets[m.rank];
   const auto count = m.cells.size();
   auto surface = read_values<double>(f, "/cells/surface_load", total, first, count, 16);

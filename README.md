@@ -10,6 +10,8 @@ C++17 / MPI + OpenMP / PETSc / parallel HDF5 を使い、プラズマと誘電�
 並列 HDF5 と rank 数を変更できる restart を実装した。
 乱数は本家PCG C++の `pcg64` を使用し、粒子ごとの128-bit状態を保存する。
 浮遊導体は物体ごとの単一電位と全電荷拘束で扱う。
+初期ロードと別の流入状態、reservoir の指定電位、密度フィードバック、
+`sheath-model` の1次元解から流入設定を作る前処理に対応する。
 動的 AMR、Maxwell 更新、体積衝突は未実装。
 MPI 領域分割と rank 内 OpenMP に対応し、組込メッシュは初期生成から分散する。
 外部 Gmsh の初回読込と自由空間境界の計算量には、引き続き大規模化の制約がある。
@@ -20,6 +22,7 @@ MPI 領域分割と rank 内 OpenMP に対応し、組込メッシュは初期�
 - [粒子数を考慮する負荷分散と測定](docs/load_balancing.md)
 - [流入・表面物理・周期/自由空間境界・restart の設定](docs/es_extensions.md)
 - [浮遊導体の設定・電荷・検証](docs/floating_conductors.md)
+- [上流 reservoir・密度制御・sheath-model からの設定生成](docs/reservoirs.md)
 - [拡張機能の検証記録](docs/es_validation.md)
 - [MPI/OpenMP・分散メッシュ・メモリ削減の設定](docs/hybrid_parallel.md)
 - [optimized PETSc・性能設定・粒子メモリ・大規模移送の上限](docs/performance.md)
@@ -42,7 +45,8 @@ MPI 領域分割と rank 内 OpenMP に対応し、組込メッシュは初期�
 依存は CMake >= 3.16、C/C++17、MPI、**real double PETSc >= 3.22**、
 **parallel HDF5 C library >= 1.10**、OpenMP 対応 C++ compiler と pkg-config。
 OpenMP は既定で有効。MPI のみでビルドする場合は `-DPLASMASIM_OPENMP=OFF`。
-Python はメッシュ生成・比較・図の作成だけに使う。
+Python はメッシュ生成・境界の前処理・比較・図の作成に使う。
+1次元シースからの境界生成には、別途 `sheath_model` Python package が必要。
 
 ```bash
 pkg-config --modversion PETSc

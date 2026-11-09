@@ -24,6 +24,18 @@ struct ParticleWallState {
 using FaceLoad = std::array<double, 4>;
 using CellSurface = std::array<FaceLoad, 4>;
 void verify_defects(MPI_Comm);
+struct ReservoirFeedback {
+  double log_scale = 0, measured_density = 0;
+  std::uint64_t updates = 0;
+};
+struct ReservoirLayer {
+  V3 point{}, outward{};
+  double volume = 0, offset = 0, width = 0;
+  bool contains(const Cell &c) const {
+    const double distance = dot(point - c.center(), outward);
+    return c.material == 1 && distance >= offset && distance < offset + width;
+  }
+};
 struct ParticleSet {
   const Mesh &mesh;
   std::vector<Particle> particles;
@@ -33,6 +45,9 @@ struct ParticleSet {
   // Rank-local shares; their global sum is the body's total charge. Repartition
   // does not move these scalar shares; restart assigns the total to rank zero.
   std::map<int, double> floating_charge;
+  // Replicated scalar controller state; independent of cell/rank ownership.
+  std::map<std::pair<int, int>, ReservoirFeedback> reservoir_feedback; // (tag,species)
+  std::map<int, ReservoirLayer> reservoir_layers;
   SurfaceObservables observables;
   double electrode_charge = 0, absorbed_energy = 0;
   double external_charge = 0, external_energy = 0, emitted_energy = 0, reflection_heat = 0;
@@ -53,6 +68,8 @@ struct ParticleSet {
                       std::uint64_t number, Random &, const Field *, std::vector<Particle> &,
                       SurfaceEvent kind = secondary_event);
   void inject_sources(const Field &, double dt, std::uint64_t step);
+  void configure_reservoirs();
+  void update_reservoirs(double dt);
   void advance(const Field &, double dt, std::uint64_t step);
   void finish_step(const Field &);
   void deposit(Field &field) const;

@@ -83,6 +83,7 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
     result.sigma[i] = result.area[i] > 0 ? result.sigma[i] / result.area[i] : 0;
   }
   if (!field.options.floating.empty()) {
+    for (const auto &body : field.options.floating) result.body_tags.insert(body.first);
     result.body_area = node_sum(field, [&](std::size_t ci) {
       std::array<double, 4> a{};
       const auto &c = mesh.cells[ci];
@@ -138,7 +139,7 @@ std::array<double, 4> face_fields(const Field &field, const SurfaceFields &value
 }
 double face_sigma(const Mesh &mesh, const SurfaceFields &values, int ci, int face) {
   double result = 0;
-  const auto &sigma = valid_floating_tag(mesh.cells[ci].boundary[face]) ? values.body_sigma : values.sigma;
+  const auto &sigma = values.body_tags.count(mesh.cells[ci].boundary[face]) ? values.body_sigma : values.sigma;
   for (int i = 0; i < 4; ++i)
     if (i != face) result += sigma[mesh.cells[ci].node[i]] / 3;
   return result;
