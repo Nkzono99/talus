@@ -4,6 +4,7 @@
 #include <memory>
 
 namespace ps {
+void configure_initial_guess(KSP, bool production_default);
 struct FieldOptions {
   bool neutralizing_background = false;
   bool free_space = false;
@@ -13,6 +14,7 @@ struct FieldOptions {
   bool floating_block_pc = true; // Internal test/control; solver operator is always fully coupled.
   std::map<int, double> reservoir_potential{};
   std::vector<int> reservoir_tags{};
+  bool warm_start = false; // Runtime solver policy; appended to preserve aggregate initializers.
 };
 class Exterior;
 class Field {

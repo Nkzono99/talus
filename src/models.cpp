@@ -184,6 +184,7 @@ bool Physics::reservoir(int tag) const {
   return false;
 }
 void Physics::validate() const {
+  weights.validate(species);
   for (const auto &entry : reservoirs) {
     bool inflow = false;
     for (const auto &s : species)
@@ -286,6 +287,26 @@ Physics read_physics(int ppc, double density, double ion_mass, double ion_temper
     if (present(prefix + "inflow_target_density"))
       s.inflow_target_density = real(prefix + "inflow_target_density", s.inflow().density);
     result.species.push_back(s);
+  }
+  auto &w = result.weights;
+  char mode[64] = "none";
+  PS_PETSC(PetscOptionsGetString(nullptr, nullptr, "-weight_control", mode, sizeof(mode), nullptr));
+  w.mode = mode;
+  w.target_ppc = real("-weight_target_ppc", w.target_ppc);
+  w.split_factor = real("-weight_split_factor", w.split_factor);
+  w.jitter = real("-weight_jitter", w.jitter);
+  w.velocity_width = real("-weight_merge_velocity_width", w.velocity_width);
+  w.merge_max_ratio = real("-weight_merge_max_ratio", w.merge_max_ratio);
+  w.every = integer("-weight_every", w.every);
+  w.max_ppc = integer("-weight_max_ppc", static_cast<int>(std::min(1000000., std::max(4., 4 * w.target_ppc))));
+  w.surface_tags = tags("-weight_surface_tags");
+  w.distance = real("-weight_surface_distance", w.distance);
+  if (present("-weight_reference_density")) {
+    w.reference_density.resize(count + 1);
+    PetscInt length = count + 1;
+    PS_PETSC(PetscOptionsGetRealArray(nullptr, nullptr, "-weight_reference_density",
+                                     w.reference_density.data(), &length, nullptr));
+    w.reference_density.resize(length);
   }
   std::set<int> inflow_tags;
   for (const auto &s : result.species)
@@ -426,6 +447,28 @@ std::string Physics::options() const {
           << p << "layer_offset " << r.layer_offset << '\n'
           << p << "tau " << r.tau << '\n'
           << p << "max_scale " << r.max_scale << '\n';
+  }
+  if (weights.mode != "none") {
+    out << "-weight_control " << weights.mode << '\n'
+        << "-weight_target_ppc " << weights.target_ppc << '\n'
+        << "-weight_split_factor " << weights.split_factor << '\n'
+        << "-weight_jitter " << weights.jitter << '\n'
+        << "-weight_merge_velocity_width " << weights.velocity_width << '\n'
+        << "-weight_merge_max_ratio " << weights.merge_max_ratio << '\n'
+        << "-weight_every " << weights.every << '\n'
+        << "-weight_max_ppc " << weights.max_ppc << '\n';
+    if (!weights.reference_density.empty()) {
+      out << "-weight_reference_density ";
+      for (std::size_t i = 0; i < weights.reference_density.size(); ++i)
+        out << (i ? "," : "") << weights.reference_density[i];
+      out << '\n';
+    }
+    if (!weights.surface_tags.empty()) {
+      out << "-weight_surface_tags ";
+      for (std::size_t i = 0; i < weights.surface_tags.size(); ++i)
+        out << (i ? "," : "") << weights.surface_tags[i];
+      out << "\n-weight_surface_distance " << weights.distance << '\n';
+    }
   }
   return out.str();
 }

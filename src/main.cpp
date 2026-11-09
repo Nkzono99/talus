@@ -96,6 +96,11 @@ std::string numerical_report(const ps::Mesh &mesh, const ps::Physics &model, dou
   if (!has_surface)
     surface_min = volume_min;
   std::ostringstream out;
+  out << "weight_control=" << model.weights.mode << "\nweight_target_ppc="
+      << model.weights.target_ppc << "\nweight_every=" << model.weights.every
+      << "\nweight_max_ppc=" << model.weights.max_ppc << '\n';
+  if (model.weights.mode != "none")
+    out << "weight_resolution_note=macro_weight/expected occupancy below describe birth weights before control\n";
   out << std::setprecision(17) << "h_min=" << mesh.hmin << "\nh_max=" << hmax
       << "\nsmallest_surface_cell_volume=" << surface_min
       << "\nsurface_cell_fallback_to_volume=" << !has_surface << '\n';
@@ -133,12 +138,17 @@ std::string numerical_report(const ps::Mesh &mesh, const ps::Physics &model, dou
   }
   return out.str();
 }
-void validate_restart_options() {
+std::string validate_restart_options() {
   char *text = nullptr;
   PS_PETSC(PetscOptionsGetAll(nullptr, &text));
+  const std::string cli = text ? text : "";
   std::istringstream input(text ? text : "");
   PS_PETSC(PetscFree(text));
   std::string token;
+  std::ostringstream overrides;
+  overrides << "restart_cli_options=" << cli << '\n';
+  const std::set<std::string> diagnostic{"-surface_average_start", "-surface_average_reset_every",
+      "-surface_flux_filter", "-output", "-output_every", "-checkpoint_every", "-output_format"};
   const std::set<std::string> frozen{"-n",
                                      "-mesh",
                                      "-mesh_state",
@@ -164,11 +174,20 @@ void validate_restart_options() {
                                      "-dielectric",
                                      "-free_space",
                                      "-neutralizing_background"};
-  while (input >> token)
+  while (input >> token) {
+    if (diagnostic.count(token)) {
+      overrides << "restart_override " << token;
+      char value[4096] = "";
+      PS_PETSC(PetscOptionsGetString(nullptr, nullptr, token.c_str(), value, sizeof(value), nullptr));
+      overrides << ' ' << value << '\n';
+      continue;
+    }
     ps::require(!frozen.count(token) && token.rfind("-species_", 0) != 0 &&
                     token.rfind("-surface_", 0) != 0 && token.rfind("-floating_", 0) != 0 &&
-                    token.rfind("-reservoir_", 0) != 0,
+                    token.rfind("-reservoir_", 0) != 0 && token.rfind("-weight_", 0) != 0,
                 "Restart restores mesh and physical parameters; remove override " + token);
+  }
+  return overrides.str();
 }
 } // namespace
 int main(int argc, char **argv) {
@@ -194,6 +213,11 @@ int main(int argc, char **argv) {
       "-floating_tags 12,13 -floating_12_charge 0 : one unknown potential per body\n"
       "-voltage_bottom 0 -voltage_top 0 -output runs/demo -output_every 0\n"
       "-output_format hdf5|vtk|both -checkpoint_every 0 -restart FILE\n"
+      "-weight_control none|split|split_merge -weight_target_ppc 8 -weight_every 1\n"
+      "-weight_reference_density n[,n...] -weight_max_ppc 32 -weight_split_factor 2\n"
+      "-weight_jitter .1 -weight_surface_tags tags -weight_surface_distance distance\n"
+      "-weight_merge_velocity_width 1 : fixed velocity-bin width in thermal standard deviations\n"
+      "-weight_merge_max_ratio 1 : merged/birth weight cap (0 disables)\n"
       "-balance_initial true -balance_every 20 -balance_threshold 1.15\n"
       "-balance_cell_weight 4 -balance_particle_weight 1 -balance_min_improvement 0.05\n"
       "-particle_sort_every 0 : stable cell sort interval (0 disables)\n"
@@ -271,6 +295,13 @@ int main(int argc, char **argv) {
       PetscFinalize();
       return 0;
     }
+    if (flag("-verify_weights")) {
+      const auto directory=string_option("-verify_directory","runs/weights");
+      verification_options(allow_unused,true,false);
+      ps::verify_weights(PETSC_COMM_WORLD,directory);
+      PetscFinalize();
+      return 0;
+    }
     if (flag("-verify")) {
       string_option("-verify_directory", "runs/verification");
       const bool balance_only = flag("-verify_balance_only"), plasma_only = flag("-verify_plasma_only");
@@ -283,8 +314,9 @@ int main(int argc, char **argv) {
     }
     const std::string restart = string_option("-restart", "");
     ps::RunState run;
+    std::string restart_overrides;
     if (!restart.empty()) {
-      validate_restart_options();
+      restart_overrides = validate_restart_options();
       run = ps::read_run_state(restart, PETSC_COMM_WORLD);
     }
     const int initial_step = run.step;
@@ -414,7 +446,7 @@ int main(int argc, char **argv) {
       std::string name;
       while (names >> name)
         if (name.rfind("-species_", 0) == 0 || name.rfind("-balance_", 0) == 0 ||
-            name.rfind("-floating_", 0) == 0 || name.rfind("-reservoir_", 0) == 0 ||
+            name.rfind("-floating_", 0) == 0 || name.rfind("-reservoir_", 0) == 0 || name.rfind("-weight_", 0) == 0 ||
             (name.rfind("-surface_", 0) == 0 && name != "-surface_amplitude" && name != "-surface_tags"))
           ignored_options.push_back(name);
       validate_unused_options(allow_unused, ignored_options);
@@ -444,14 +476,7 @@ int main(int argc, char **argv) {
           1 + charge_density_scale * ps::global_sum(local_plasma_volume, mesh.comm);
       const double mesh_seconds = ps::global_max(MPI_Wtime() - start, mesh.comm);
       start = MPI_Wtime();
-      // Production time integration reuses the previous potential. Explicit
-      // PETSc options still win; verification keeps its established defaults.
-      PetscBool guess_set = PETSC_FALSE;
-      const char *guess_option = field_options.free_space ? "-exterior_ksp_initial_guess_nonzero"
-                                                        : "-ksp_initial_guess_nonzero";
-      PS_PETSC(PetscOptionsHasName(nullptr, nullptr, guess_option, &guess_set));
-      if (!guess_set)
-        PS_PETSC(PetscOptionsSetValue(nullptr, guess_option, "true"));
+      field_options.warm_start = true;
       ps::Field field(
           mesh, eps,
           [bottom, top](const ps::Node &node) { return node.boundary == 10 ? bottom : top; },
@@ -487,6 +512,7 @@ int main(int argc, char **argv) {
       else {
         particles.configure(physics);
         ps::restore_state(restart, particles, field);
+        particles.observables.override_options(run.surface, initial_step * dt);
       }
       const double q0 = restart.empty() ? particles.plasma_charge() + particles.surface_charge()
                                        : run.initial_charge;
@@ -521,6 +547,10 @@ int main(int argc, char **argv) {
         std::ofstream config(output + "/run_config.txt");
         ps::require(bool(config), "Cannot write run configuration");
         config << std::setprecision(17);
+        config << restart_overrides;
+        if (!restart.empty())
+          config << "restart_average_effective_start=" << particles.observables.window_start << '\n'
+                 << "restart_average_policy=changed settings discard old integrals; no past samples reconstructed\n";
         if (restart.empty())
           config << "input_mesh=" << input << "\nn=" << n << "\namplitude=" << amplitude
                  << "\ngrading=" << grading << "\ndielectric_generator=" << dielectric << '\n';
@@ -570,7 +600,7 @@ int main(int argc, char **argv) {
                       "energy,reflection_heat,q_background,surface_hops,surface_slides,sliding_heat";
         for (const auto &body : field.floating_charge)
           diagnostic << ",floating_" << body.first << "_charge,floating_" << body.first << "_potential";
-        diagnostic << '\n';
+        diagnostic << ",weight_splits,weight_children,weight_merges,weight_removed,weight_potential_change,weight_kinetic_change\n";
         balance_log.open(output + "/load_balance.csv");
         ps::require(bool(balance_log), "Cannot write load balance log");
         balance_log << std::setprecision(17)
@@ -630,6 +660,10 @@ int main(int argc, char **argv) {
         std::uint64_t hop_events[2]{particles.surface_hops, particles.surface_slides};
         MPI_Allreduce(MPI_IN_PLACE, hop_events, 2, MPI_UINT64_T, MPI_SUM, mesh.comm);
         const double sliding_heat = ps::global_sum(particles.sliding_heat, mesh.comm);
+        std::uint64_t weight_counts[]{particles.weight_splits,particles.weight_children,particles.weight_merges,particles.weight_removed};
+        MPI_Allreduce(MPI_IN_PLACE,weight_counts,4,MPI_UINT64_T,MPI_SUM,mesh.comm);
+        const double weight_du=ps::global_sum(particles.weight_potential_change,mesh.comm),
+                     weight_dk=ps::global_sum(particles.weight_kinetic_change,mesh.comm);
         const double charge_scale = initial_charge_scale + std::abs(qp) + std::abs(qs) +
                                     std::abs(qe) + std::abs(q_external) + std::abs(q0);
         ps::require(std::abs(defect) < 1e-10 * charge_scale,
@@ -646,6 +680,8 @@ int main(int argc, char **argv) {
                      << ',' << sliding_heat;
           for (const auto &body : field.floating_charge)
             diagnostic << ',' << body.second << ',' << field.floating_potential.at(body.first);
+          for(auto count:weight_counts) diagnostic << ',' << count;
+          diagnostic << ',' << weight_du << ',' << weight_dk;
           diagnostic << '\n';
           diagnostic.flush();
           ps::require(bool(diagnostic), "Diagnostics write failed");

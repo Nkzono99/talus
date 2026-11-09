@@ -483,6 +483,15 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
   state.physics = p.physics;
   state.surface = p.observables.options;
   run_metadata(f, state);
+  if(p.physics.weights.mode!="none") {
+    std::vector<int> schema{1};
+    std::vector<std::uint64_t> counts{p.weight_splits,p.weight_children,p.weight_merges,p.weight_removed};
+    MPI_Allreduce(MPI_IN_PLACE,counts.data(),4,MPI_UINT64_T,MPI_SUM,m.comm);
+    std::vector<double> changes{global_sum(p.weight_potential_change,m.comm),global_sum(p.weight_kinetic_change,m.comm)};
+    f.metadata("/run/weight_schema",schema);
+    f.metadata("/run/weight_counts",counts);
+    f.metadata("/run/weight_energy_change",changes);
+  }
   if (!p.reservoir_feedback.empty()) {
     std::vector<int> schema{1}, keys;
     std::vector<double> values;
@@ -813,6 +822,22 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
   f.metadata("/run/schema_step_flags", flags);
   require_pcg_schema(flags);
   random_metadata(f);
+  const bool has_weights=H5Lexists(f.file,"/run/weight_schema",H5P_DEFAULT)>0;
+  require(has_weights==(p.physics.weights.mode!="none"),"Missing/unexpected weight-control checkpoint state");
+  if(has_weights) {
+    std::vector<int> schema;
+    std::vector<std::uint64_t> counts;
+    std::vector<double> changes;
+    f.metadata("/run/weight_schema",schema);
+    f.metadata("/run/weight_counts",counts);
+    f.metadata("/run/weight_energy_change",changes);
+    require(schema==std::vector<int>{1} && counts.size()==4 && changes.size()==2,
+            "Invalid weight-control checkpoint schema/dimensions");
+    if(m.rank==0) {
+      p.weight_splits=counts[0]; p.weight_children=counts[1]; p.weight_merges=counts[2]; p.weight_removed=counts[3];
+      p.weight_potential_change=changes[0]; p.weight_kinetic_change=changes[1];
+    }
+  }
   const bool has_reservoir = H5Lexists(f.file, "/run/reservoir_schema", H5P_DEFAULT) > 0;
   require(has_reservoir == !p.reservoir_feedback.empty(), "Missing/unexpected reservoir feedback checkpoint state");
   if (has_reservoir) {

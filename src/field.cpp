@@ -6,6 +6,18 @@
 #include <set>
 
 namespace ps {
+void configure_initial_guess(KSP solver, bool production_default) {
+  const char *prefix = nullptr, *type = nullptr;
+  PS_PETSC(KSPGetOptionsPrefix(solver, &prefix));
+  PS_PETSC(KSPGetType(solver, &type));
+  const std::string option = "-" + std::string(prefix ? prefix : "") + "ksp_initial_guess_nonzero";
+  PetscBool set = PETSC_FALSE, value = PETSC_FALSE;
+  PS_PETSC(PetscOptionsGetBool(nullptr, nullptr, option.c_str(), &value, &set));
+  const bool uses_guess = std::string(type) != KSPPREONLY;
+  require(!(set && value && !uses_guess), option + " true is incompatible with preonly; use false or an iterative KSP");
+  if (!set && production_default)
+    PS_PETSC(KSPSetInitialGuessNonzero(solver, uses_guess ? PETSC_TRUE : PETSC_FALSE));
+}
 PetscInt Field::dof(PetscInt gid) const {
   const auto body = floating_node_tags.find(gid);
   if (body != floating_node_tags.end()) return floating_dof.at(body->second);
@@ -177,7 +189,7 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
     PS_PETSC(MatZeroRowsColumns(stiffness, fixed.size(), fixed.data(), 1., nullptr, nullptr));
     exterior = std::make_unique<Exterior>(mesh, stiffness, algebra_phi, rhs, options.bem_max_faces,
                                           options.bem_matrix_free, fixed,
-                                          [this](PetscInt gid) { return dof(gid); });
+                                          [this](PetscInt gid) { return dof(gid); }, options.warm_start);
     refresh_mesh();
     clear_load();
     return;
@@ -244,6 +256,7 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
   PS_PETSC(PCSetType(pc, PCGAMG));
   PS_PETSC(PCSetCoordinates(pc, 3, algebra_owned, coordinates.data()));
   PS_PETSC(KSPSetFromOptions(ksp));
+  configure_initial_guess(ksp, options.warm_start);
   PS_PETSC(KSPSetErrorIfNotConverged(ksp, PETSC_TRUE));
   refresh_mesh();
   clear_load();

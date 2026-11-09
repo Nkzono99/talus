@@ -41,6 +41,10 @@ struct ParticleSet {
   std::vector<Particle> particles;
   std::vector<CellSurface> surface;
   std::vector<std::uint64_t> birth_counter;
+  std::vector<unsigned char> weight_selected;
+  // Local cumulative shares, restored on rank zero like the surface energy ledger.
+  std::uint64_t weight_splits = 0, weight_children = 0, weight_merges = 0, weight_removed = 0;
+  double weight_potential_change = 0, weight_kinetic_change = 0;
   Physics physics;
   // Rank-local shares; their global sum is the body's total charge. Repartition
   // does not move these scalar shares; restart assigns the total to rank zero.
@@ -70,6 +74,8 @@ struct ParticleSet {
   void inject_sources(const Field &, double dt, std::uint64_t step);
   void configure_reservoirs();
   void update_reservoirs(double dt);
+  void configure_weights();
+  void control_weights(const Field &, double dt, std::uint64_t step);
   void advance(const Field &, double dt, std::uint64_t step);
   void finish_step(const Field &);
   void deposit(Field &field) const;
@@ -83,4 +89,5 @@ struct ParticleSet {
   double kinetic_energy() const;
   std::uint64_t count() const;
 };
+void verify_weights(MPI_Comm, const std::string &directory);
 } // namespace ps

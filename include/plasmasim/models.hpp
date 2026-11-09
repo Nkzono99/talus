@@ -31,7 +31,17 @@ struct SurfaceLaw {
   void validate(int species_count) const;
   double secondary_yield(double incident_energy) const;
 };
+struct WeightControl {
+  std::string mode = "none";
+  double target_ppc = 8, split_factor = 2, jitter = .1, distance = 0, velocity_width = 1;
+  double merge_max_ratio = 1; // Maximum merged weight / birth weight; 0 disables this cap.
+  int every = 1, max_ppc = 32;
+  std::vector<double> reference_density; // Empty: species density. One value or one per species.
+  std::vector<int> surface_tags; // Empty: all plasma cells; otherwise center-to-triangle distance.
+  void validate(const std::vector<Species> &) const;
+};
 struct Physics {
+  WeightControl weights;
   bool equal_weight = true;
   bool photo_shadowing = true;
   int photo_shadow_samples = 65; // centroid plus 64 fixed equal-area strata

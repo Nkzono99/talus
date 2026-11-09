@@ -1,4 +1,5 @@
 #include "plasmasim/exterior.hpp"
+#include "plasmasim/field.hpp"
 #include "plasmasim/distributed.hpp"
 #include "plasmasim/parallel.hpp"
 #include <algorithm>
@@ -182,7 +183,7 @@ struct ExteriorKernel {
 };
 Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_faces,
                    bool matrix_free, const std::vector<PetscInt> &fixed,
-                   const std::function<PetscInt(PetscInt)> &dof) {
+                   const std::function<PetscInt(PetscInt)> &dof, bool warm_start) {
   PetscInt owned_nodes, global_nodes;
   PS_PETSC(VecGetLocalSize(phi, &owned_nodes));
   PS_PETSC(VecGetSize(phi, &global_nodes));
@@ -305,6 +306,7 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
   PS_PETSC(KSPGetPC(solver, &pc));
   PS_PETSC(PCSetType(pc, PCNONE));
   PS_PETSC(KSPSetFromOptions(solver));
+  configure_initial_guess(solver, warm_start);
   PS_PETSC(KSPSetErrorIfNotConverged(solver, PETSC_TRUE));
 }
 Exterior::~Exterior() {

@@ -49,7 +49,8 @@ def compare(reference, candidate, atol, rtol):
         if int(a["run/schema_step_flags"][0]) == 2:
             keys.append("configuration/random_algorithm")
         for key in ("run/floating_tags", "run/floating_charge", "run/floating_potential",
-                    "run/reservoir_schema", "run/reservoir_keys", "run/reservoir_values", "run/reservoir_updates"):
+                    "run/reservoir_schema", "run/reservoir_keys", "run/reservoir_values", "run/reservoir_updates",
+                    "run/weight_schema", "run/weight_counts", "run/weight_energy_change"):
             assert (key in a) == (key in b), f"{key}: optional state presence differs"
             if key in a:
                 keys.append(key)

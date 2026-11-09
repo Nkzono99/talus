@@ -15,7 +15,7 @@ class Exterior {
 public:
   Exterior(const Mesh &, Mat stiffness, Vec phi, Vec load, int max_faces, bool matrix_free = false,
            const std::vector<PetscInt> &fixed = {},
-           const std::function<PetscInt(PetscInt)> &dof = {});
+           const std::function<PetscInt(PetscInt)> &dof = {}, bool warm_start = false);
   ~Exterior();
   Exterior(const Exterior &) = delete;
   Exterior &operator=(const Exterior &) = delete;

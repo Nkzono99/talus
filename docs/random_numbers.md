@@ -38,6 +38,11 @@ MPIEMSES3Dとはstreamの割当とdoubleへの変換が異なるため、同じs
 | 粒子に随伴する反射・二次放出など | `(1 << 98) \| particle_id` |
 | 初期位置・速度のsample | `(2 << 98) \| (cell_id << 32) \| sample_id` |
 | 境界源の一step | `(3 << 98) \| (step << 34) \| (cell_id << 2) \| face` |
+| 重み制御の位置jitter・併合符号 | `(4 << 98) \| (cell_birth_counter << 64) \| parent_id` |
+
+重み制御では既存のセル出生counterから新IDを割り当て、子の随伴streamはdomain 1を使う。
+専用のdomain 4は従来streamと衝突せず、既存checkpointの乱数アルゴリズム名は維持する。
+[重み制御](weight_control.md)に保存則と再開の仕様を示す。
 
 粒子IDとstepは64 bits、cell/sampleは32 bits、faceは0–3。
 bit fieldは重ならず、各用途のstream番号は衝突しない。上限を超えるcell/sampleは拒否する。

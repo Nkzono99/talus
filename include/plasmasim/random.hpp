@@ -52,6 +52,11 @@ public:
     check32(cell);
     return Random(seed, Wide(cell));
   }
+  static Random resample(std::uint64_t seed, std::uint64_t parent, std::uint64_t counter) {
+    check32(counter);
+    // Domain four, parent ID and destination cell's persistent birth ordinal.
+    return Random(seed, (Wide(4) << 98) | (Wide(counter) << 64) | Wide(parent));
+  }
   static Random source(std::uint64_t seed, std::uint64_t cell, int face, std::uint64_t step) {
     check32(cell);
     if (face < 0 || face >= 4)

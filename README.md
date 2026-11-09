@@ -121,6 +121,8 @@ tssrun -p gr20001c -t 0:10:00 --rsc p=4:t=1:c=1 \
 | `-epsilon` | 4 | 誘電体の相対誘電率 |
 | `-ppc` | 8 | 初期 plasma tetra 当たり・species 当たりの粒子数 |
 | `-density` | 1 | n/n0 |
+| `-weight_control` | `none` | `split` / `split_merge` で細分化セルの重みを制御。 [設定・保存則・制限](docs/weight_control.md) |
+| `-weight_target_ppc` / `-weight_every` | 8 / 1 | 基準密度での目標占有数 / drift後の制御周期 |
 | `-ion_mass` | 1836 | mi/me |
 | `-ion_temperature` | 0.1 | Ti/T0 |
 | `-dt` / `-steps` | 0.005 / 20 | 規格化時間刻み / step 数 |
@@ -231,6 +233,10 @@ plasmasimx surface runs/example --tag 30 --field sigma --top -o surface.png
 詳細は [Python 解析・可視化](docs/python_package.md)。KUDPC では解析も計算ノードで実行する。
 
 ## 検証
+
+restartでは表面平均・flux filter・出力設定だけの上書きを許可する。平均設定を変えると
+再開時刻以降の新しい積分を開始し、過去の標本は補わない。productionのwarm startは
+初期値を使うKSPだけの既定で、`preonly`はcoldとなる。詳細は[重み制御と再開](docs/weight_control.md)。
 
 ```bash
 # 通常環境

@@ -47,6 +47,7 @@ struct SurfaceObservables {
   void configure(const Mesh &, std::size_t species);
   void record(const Cell &, int face, int species, SurfaceEvent, double charge);
   void begin_step();
+  void override_options(SurfaceOptions, double restart_time);
   void sample(const Field &, const ParticleSet &, double end, double dt);
   void redistribute(const Mesh &, const std::vector<PetscInt> &cuts);
   void csv(const Mesh &, std::ostream &, int step, double time, bool header = false) const;

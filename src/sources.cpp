@@ -65,6 +65,7 @@ void ParticleSet::configure(Physics model) {
   for (const auto &body : physics.floating)
     floating_charge[body.first] = mesh.rank == 0 ? body.second : 0.;
   configure_reservoirs();
+  configure_weights();
   observables.configure(mesh, physics.species.size());
   configure_photo_shadowing(*this);
 }
@@ -260,6 +261,7 @@ void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) {
   observables.begin_step();
   inject_sources(field, dt, step);
   drift(dt, true, &field);
+  control_weights(field, dt, step);
 }
 void ParticleSet::finish_step(const Field &field) {
   parallel_for(particles.size(), [&](std::size_t i) {

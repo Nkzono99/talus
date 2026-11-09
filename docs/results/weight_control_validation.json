@@ -1,0 +1,2145 @@
+{
+  "status": "implementation complete; full physics and remaining validation blocked by execution environment",
+  "complete": false,
+  "recorded_at": "2026-11-09T04:19:28.425251+09:00",
+  "task_directory": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4",
+  "physical_runs": "See REPORT.md for final run completion; physics_results below is the last compute-node analysis, not a live update.",
+  "pending": [
+    "Full controlled-column occupancy/En/phi analysis",
+    "Equal-weight run reaching the same noise and measured cost comparison",
+    "Final capped JB25 heating-rate fit on a common window",
+    "Final 2x4 weights/restart/hybrid checks",
+    "Final complete HDF5 acceptance and F5 regression comparisons"
+  ],
+  "preliminary_fixes": {
+    "cg_iterations": [
+      0.0,
+      10.0,
+      10.0,
+      10.0,
+      10.0,
+      10.0,
+      10.0,
+      10.0,
+      10.0
+    ],
+    "restart_physics_bit_equal": true,
+    "datasets": [
+      "cells/birth_counter",
+      "cells/boundary",
+      "cells/connectivity",
+      "cells/electric",
+      "cells/field_dof",
+      "cells/id",
+      "cells/material",
+      "cells/neighbor",
+      "cells/node_boundary",
+      "cells/plasma_load",
+      "cells/points",
+      "cells/potential",
+      "cells/shift",
+      "cells/surface_load",
+      "cells/surface_offset",
+      "cells/vertex",
+      "configuration/bounds_hmin",
+      "configuration/mesh",
+      "configuration/physics_options",
+      "configuration/random_algorithm",
+      "configuration/seed",
+      "nodes/boundary",
+      "nodes/position",
+      "nodes/potential",
+      "nodes/vertex",
+      "particles/cell",
+      "particles/charge",
+      "particles/id",
+      "particles/mass",
+      "particles/position",
+      "particles/random_state",
+      "particles/species",
+      "particles/velocity",
+      "particles/weight",
+      "partition/cells",
+      "partition/nodes",
+      "partition/particles",
+      "run/complete",
+      "run/events",
+      "run/ledger",
+      "run/parameters",
+      "run/schema_step_flags",
+      "run/trapped_events",
+      "run/trapped_ledger"
+    ],
+    "override_window": [
+      0.02,
+      0.02,
+      0.04
+    ]
+  },
+  "acceptance": {
+    "comparisons": [
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/weighted_active_2x1/state_00000020.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/weighted_active_1x1/state_00000020.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 1.6555008232332913e-14,
+          "cells/electric": 7.418024527972022e-14,
+          "cells/surface_load": 1.8973538018496328e-19,
+          "run/parameters": 0.0,
+          "run/ledger": 1.734723475976807e-17,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 3.3306690738754696e-16,
+          "particles/velocity": 5.329070518200751e-15,
+          "particles/weight": 0.0,
+          "run/reservoir_values": 0.0,
+          "run/weight_energy_change": 2.3765669310593925e-19,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 15783,
+        "charge_defect": [
+          -3.469446951953614e-18,
+          1.3877787807814457e-17
+        ],
+        "passed": true,
+        "reservoir_bit_equal": true,
+        "weight_counts": [
+          6708,
+          22524,
+          6135,
+          6147
+        ],
+        "surface_counts_exact": true,
+        "surface_count_totals": [
+          231,
+          454,
+          52,
+          10,
+          0,
+          103,
+          110,
+          12,
+          8,
+          0,
+          0,
+          0,
+          0,
+          2
+        ]
+      },
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/weighted_active_2x1/state_00000020.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/weighted_active_4x1/state_00000020.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 1.7981818291323837e-14,
+          "cells/electric": 7.970360482723038e-14,
+          "cells/surface_load": 1.8973538018496328e-19,
+          "run/parameters": 0.0,
+          "run/ledger": 1.3877787807814457e-17,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 4.440892098500626e-16,
+          "particles/velocity": 3.552713678800501e-15,
+          "particles/weight": 0.0,
+          "run/reservoir_values": 0.0,
+          "run/weight_energy_change": 3.8842351708534697e-19,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 15783,
+        "charge_defect": [
+          -3.469446951953614e-18,
+          5.204170427930421e-18
+        ],
+        "passed": true,
+        "reservoir_bit_equal": true,
+        "weight_counts": [
+          6708,
+          22524,
+          6135,
+          6147
+        ],
+        "surface_counts_exact": true,
+        "surface_count_totals": [
+          231,
+          454,
+          52,
+          10,
+          0,
+          103,
+          110,
+          12,
+          8,
+          0,
+          0,
+          0,
+          0,
+          2
+        ]
+      },
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/weighted_active_2x1/state_00000020.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/weighted_active_2x4/state_00000020.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 0.0,
+          "cells/electric": 0.0,
+          "cells/surface_load": 0.0,
+          "run/parameters": 0.0,
+          "run/ledger": 0.0,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 0.0,
+          "particles/velocity": 0.0,
+          "particles/weight": 0.0,
+          "run/reservoir_values": 0.0,
+          "run/weight_energy_change": 0.0,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 15783,
+        "charge_defect": [
+          -3.469446951953614e-18,
+          -3.469446951953614e-18
+        ],
+        "passed": true,
+        "reservoir_bit_equal": true,
+        "weight_counts": [
+          6708,
+          22524,
+          6135,
+          6147
+        ],
+        "surface_counts_exact": true,
+        "surface_count_totals": [
+          231,
+          454,
+          52,
+          10,
+          0,
+          103,
+          110,
+          12,
+          8,
+          0,
+          0,
+          0,
+          0,
+          2
+        ]
+      },
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/weighted_active_2x1/state_00000020.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/weighted_restart_1x1/state_00000020.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 1.6378825379304018e-14,
+          "cells/electric": 6.63514382326369e-14,
+          "cells/surface_load": 5.421010862427522e-20,
+          "run/parameters": 0.0,
+          "run/ledger": 2.2551405187698492e-17,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 2.220446049250313e-16,
+          "particles/velocity": 3.552713678800501e-15,
+          "particles/weight": 0.0,
+          "run/reservoir_values": 0.0,
+          "run/weight_energy_change": 1.6091247853570616e-21,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 15783,
+        "charge_defect": [
+          -3.469446951953614e-18,
+          1.9081958235744878e-17
+        ],
+        "passed": true,
+        "reservoir_bit_equal": true,
+        "weight_counts": [
+          6708,
+          22524,
+          6135,
+          6147
+        ],
+        "surface_counts_exact": true,
+        "surface_count_totals": [
+          231,
+          454,
+          52,
+          10,
+          0,
+          103,
+          110,
+          12,
+          8,
+          0,
+          0,
+          0,
+          0,
+          2
+        ]
+      },
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/weighted_active_2x1/state_00000020.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/weighted_restart_4x1/state_00000020.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 1.6469735731466928e-14,
+          "cells/electric": 1.2430117699024912e-13,
+          "cells/surface_load": 5.421010862427522e-20,
+          "run/parameters": 0.0,
+          "run/ledger": 1.734723475976807e-17,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 2.220446049250313e-16,
+          "particles/velocity": 5.329070518200751e-15,
+          "particles/weight": 0.0,
+          "run/reservoir_values": 0.0,
+          "run/weight_energy_change": 3.45073385175098e-20,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 15783,
+        "charge_defect": [
+          -3.469446951953614e-18,
+          1.3877787807814457e-17
+        ],
+        "passed": true,
+        "reservoir_bit_equal": true,
+        "weight_counts": [
+          6708,
+          22524,
+          6135,
+          6147
+        ],
+        "surface_counts_exact": true,
+        "surface_count_totals": [
+          231,
+          454,
+          52,
+          10,
+          0,
+          103,
+          110,
+          12,
+          8,
+          0,
+          0,
+          0,
+          0,
+          2
+        ]
+      },
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/selected2/state_00000008.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/selected1/state_00000008.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 3.43984823264476e-15,
+          "cells/electric": 1.8084492237058214e-14,
+          "cells/surface_load": 1.0842021724855044e-19,
+          "run/parameters": 0.0,
+          "run/ledger": 3.469446951953614e-17,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 3.3306690738754696e-16,
+          "particles/velocity": 1.3322676295501878e-15,
+          "particles/weight": 0.0,
+          "run/weight_energy_change": 4.036641389258775e-22,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 6890,
+        "charge_defect": [
+          2.0816681711721685e-17,
+          2.0816681711721685e-17
+        ],
+        "passed": true,
+        "weight_counts": [
+          434,
+          4606,
+          0,
+          0
+        ],
+        "surface_counts_exact": true,
+        "surface_count_totals": [
+          347,
+          209,
+          0,
+          0,
+          0,
+          0,
+          0,
+          11,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/selected2/state_00000008.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/selected_restart4/state_00000008.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 5.438141256752793e-15,
+          "cells/electric": 2.2171283906025074e-14,
+          "cells/surface_load": 2.710505431213761e-20,
+          "run/parameters": 0.0,
+          "run/ledger": 2.7755575615628914e-17,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 2.220446049250313e-16,
+          "particles/velocity": 8.881784197001252e-16,
+          "particles/weight": 0.0,
+          "run/weight_energy_change": 4.384057246531047e-22,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 6890,
+        "charge_defect": [
+          2.0816681711721685e-17,
+          1.0408340855860843e-17
+        ],
+        "passed": true,
+        "weight_counts": [
+          434,
+          4606,
+          0,
+          0
+        ],
+        "surface_counts_exact": true,
+        "surface_count_totals": [
+          347,
+          209,
+          0,
+          0,
+          0,
+          0,
+          0,
+          11,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/body4/state_00000020.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/body1/state_00000020.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 1.6672774272308288e-13,
+          "cells/electric": 8.166800569142652e-13,
+          "cells/surface_load": 0.0,
+          "run/parameters": 0.0,
+          "run/ledger": 5.811323644522304e-16,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 8.471001677889944e-14,
+          "particles/velocity": 1.1232681451645021e-13,
+          "particles/weight": 0.0,
+          "run/floating_charge": 8.881784197001252e-15,
+          "run/floating_potential": 8.770761894538737e-15,
+          "run/weight_energy_change": 1.698787361322029e-19,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 32666,
+        "charge_defect": [
+          -8.493206138382448e-15,
+          -1.73749903353837e-14
+        ],
+        "passed": true,
+        "weight_counts": [
+          4343,
+          52116,
+          17290,
+          17290
+        ],
+        "surface_counts_exact": true,
+        "surface_count_totals": [
+          901,
+          228,
+          87,
+          86,
+          37,
+          1065,
+          173,
+          63,
+          18,
+          0,
+          0,
+          0,
+          159,
+          8
+        ]
+      },
+      {
+        "reference": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/body4/state_00000020.h5",
+        "candidate": "/LARGE0/gr20001/b36291/claude_scratch/plasmasim-review-20261107/codex/F4/runs/body_restart2/state_00000020.h5",
+        "maximum_errors": {
+          "cells/shift": 0.0,
+          "cells/points": 0.0,
+          "cells/potential": 1.9556578578772132e-13,
+          "cells/electric": 1.0060841049153169e-12,
+          "cells/surface_load": 0.0,
+          "run/parameters": 0.0,
+          "run/ledger": 1.8041124150158794e-16,
+          "particles/charge": 0.0,
+          "particles/mass": 0.0,
+          "particles/position": 3.219646771412954e-15,
+          "particles/velocity": 5.96189764223709e-14,
+          "particles/weight": 0.0,
+          "run/floating_charge": 4.6074255521944e-15,
+          "run/floating_potential": 5.595524044110789e-14,
+          "run/weight_energy_change": 8.210959792016836e-20,
+          "run/trapped_ledger": 0.0
+        },
+        "particles": 32666,
+        "charge_defect": [
+          -8.493206138382448e-15,
+          -1.3100631690576847e-14
+        ],
+        "passed": true,
+        "weight_counts": [
+          4343,
+          52116,
+          17290,
+          17290
+        ],
+        "surface_counts_exact": true,
+        "surface_count_totals": [
+          901,
+          228,
+          87,
+          86,
+          37,
+          1065,
+          173,
+          63,
+          18,
+          0,
+          0,
+          0,
+          159,
+          8
+        ]
+      }
+    ],
+    "fingerprints": {},
+    "missing": [
+      "weighted_restart_2x4",
+      "weights_final_1x1",
+      "weights_final_2x1",
+      "weights_final_4x1",
+      "weights_final_2x4"
+    ],
+    "complete": false
+  },
+  "checks": {
+    "weights": [
+      {
+        "name": "weights_1x1",
+        "job_id": "3686798",
+        "passed": true,
+        "marker": "WEIGHT VERIFICATIONS PASSED"
+      },
+      {
+        "name": "weights_2x1",
+        "job_id": "3686799",
+        "passed": true,
+        "marker": "WEIGHT VERIFICATIONS PASSED"
+      },
+      {
+        "name": "weights_4x1",
+        "job_id": "3686800",
+        "passed": true,
+        "marker": "WEIGHT VERIFICATIONS PASSED"
+      },
+      {
+        "name": "weights_2x4",
+        "job_id": "3686801",
+        "passed": true,
+        "marker": "WEIGHT VERIFICATIONS PASSED"
+      }
+    ],
+    "weights_final": [
+      {
+        "name": "weights_final_1x1",
+        "job_id": "3686844",
+        "passed": true,
+        "marker": "WEIGHT VERIFICATIONS PASSED"
+      },
+      {
+        "name": "weights_final_2x1",
+        "job_id": "3686845",
+        "passed": true,
+        "marker": "WEIGHT VERIFICATIONS PASSED"
+      },
+      {
+        "name": "weights_final_4x1",
+        "job_id": "3686846",
+        "passed": true,
+        "marker": "WEIGHT VERIFICATIONS PASSED"
+      }
+    ],
+    "production_active": [
+      {
+        "name": "weighted_active_1x1",
+        "job_id": "3686811",
+        "passed": true,
+        "marker": "completed"
+      },
+      {
+        "name": "weighted_active_2x1",
+        "job_id": "3686812",
+        "passed": true,
+        "marker": "completed"
+      },
+      {
+        "name": "weighted_active_4x1",
+        "job_id": "3686813",
+        "passed": true,
+        "marker": "completed"
+      },
+      {
+        "name": "weighted_active_2x4",
+        "job_id": "3686814",
+        "passed": true,
+        "marker": "completed"
+      }
+    ],
+    "restart": [
+      {
+        "name": "weighted_restart_1x1",
+        "job_id": "3686816",
+        "passed": true,
+        "marker": "completed"
+      },
+      {
+        "name": "weighted_restart_4x1",
+        "job_id": "3686817",
+        "passed": true,
+        "marker": "completed"
+      }
+    ],
+    "boundaries": [
+      {
+        "name": "selected1",
+        "job_id": "3686821",
+        "passed": true,
+        "marker": "completed"
+      },
+      {
+        "name": "selected2",
+        "job_id": "3686822",
+        "passed": true,
+        "marker": "completed"
+      },
+      {
+        "name": "selected_restart4",
+        "job_id": "3686823",
+        "passed": true,
+        "marker": "completed"
+      },
+      {
+        "name": "body1",
+        "job_id": "3686824",
+        "passed": true,
+        "marker": "completed"
+      },
+      {
+        "name": "body4",
+        "job_id": "3686825",
+        "passed": true,
+        "marker": "completed"
+      },
+      {
+        "name": "body_restart2",
+        "job_id": "3686826",
+        "passed": true,
+        "marker": "completed"
+      }
+    ],
+    "invalid": [
+      {
+        "name": "invalid_mode",
+        "job_id": "3686827",
+        "passed": true,
+        "marker": "must be none"
+      },
+      {
+        "name": "invalid_ppc",
+        "job_id": "3686828",
+        "passed": true,
+        "marker": "weight_target_ppc must"
+      },
+      {
+        "name": "invalid_factor",
+        "job_id": "3686829",
+        "passed": true,
+        "marker": "weight_split_factor must"
+      },
+      {
+        "name": "invalid_every",
+        "job_id": "3686830",
+        "passed": true,
+        "marker": "weight_every must"
+      },
+      {
+        "name": "invalid_jitter",
+        "job_id": "3686831",
+        "passed": true,
+        "marker": "weight_jitter must"
+      },
+      {
+        "name": "invalid_max",
+        "job_id": "3686832",
+        "passed": true,
+        "marker": "weight_max_ppc must"
+      },
+      {
+        "name": "invalid_density",
+        "job_id": "3686833",
+        "passed": true,
+        "marker": "weight_reference_density must"
+      },
+      {
+        "name": "invalid_density_count",
+        "job_id": "3686835",
+        "passed": true,
+        "marker": "one per species"
+      },
+      {
+        "name": "invalid_distance",
+        "job_id": "3686836",
+        "passed": true,
+        "marker": "requires -weight_surface_tags"
+      },
+      {
+        "name": "invalid_tag",
+        "job_id": "3686837",
+        "passed": true,
+        "marker": "absent plasma surface tag"
+      },
+      {
+        "name": "invalid_width",
+        "job_id": "3686838",
+        "passed": true,
+        "marker": "weight_merge_velocity_width must"
+      },
+      {
+        "name": "invalid_ratio",
+        "job_id": "3686839",
+        "passed": true,
+        "marker": "weight_merge_max_ratio must"
+      },
+      {
+        "name": "invalid_zero_density",
+        "job_id": "3686840",
+        "passed": true,
+        "marker": "zero-density species requires"
+      },
+      {
+        "name": "invalid_nan",
+        "job_id": "3686841",
+        "passed": true,
+        "marker": "Nonfinite option"
+      },
+      {
+        "name": "surface_selection",
+        "job_id": "3686842",
+        "passed": true,
+        "marker": "completed"
+      },
+      {
+        "name": "weight_frozen",
+        "job_id": "3686843",
+        "passed": true,
+        "marker": "remove override -weight_control"
+      }
+    ],
+    "suites": [
+      {
+        "name": "verify_1",
+        "job_id": "3686849",
+        "passed": true,
+        "marker": "ALL VERIFICATIONS PASSED"
+      },
+      {
+        "name": "verify_2",
+        "job_id": "3686850",
+        "passed": true,
+        "marker": "ALL VERIFICATIONS PASSED"
+      },
+      {
+        "name": "verify_4",
+        "job_id": "3686851",
+        "passed": true,
+        "marker": "ALL VERIFICATIONS PASSED"
+      },
+      {
+        "name": "extensions4_final",
+        "job_id": "3686854",
+        "passed": true,
+        "marker": "PHYSICS EXTENSION VERIFICATIONS PASSED"
+      }
+    ],
+    "small_regressions": [
+      {
+        "name": "io4",
+        "job_id": "3686855",
+        "passed": true,
+        "marker": "PASS parallel_HDF5"
+      },
+      {
+        "name": "ctest",
+        "job_id": "3686856",
+        "passed": true,
+        "marker": "100% tests passed"
+      },
+      {
+        "name": "case_dielectric",
+        "job_id": "3686857",
+        "passed": true,
+        "marker": "completed"
+      },
+      {
+        "name": "case_driven_charging",
+        "job_id": "3686858",
+        "passed": true,
+        "marker": "completed"
+      },
+      {
+        "name": "case_periodic",
+        "job_id": "3686859",
+        "passed": true,
+        "marker": "completed"
+      },
+      {
+        "name": "legacy_restart",
+        "job_id": "3686860",
+        "passed": true,
+        "marker": "completed"
+      }
+    ]
+  },
+  "physics_results": {
+    "column": {
+      "column_equal": {
+        "meta": {
+          "steps_done": 20000.0,
+          "dt": 0.05,
+          "nsamp_prof": 601.0,
+          "nsamp_wall": 601.0,
+          "nb": 168.0,
+          "hits": 1597418.0,
+          "escaped": 1633450.0,
+          "injected": 3473036.0,
+          "migrations": 119986592.0,
+          "cells": 112556.0,
+          "nodes": 21798.0,
+          "hmin": 0.013731051362843,
+          "solve_s": 350.65825244226,
+          "drift_s": 236.8758226824,
+          "ranks": 8.0,
+          "sample_start": 8000.0,
+          "wall_every": 20.0,
+          "prof_every": 20.0,
+          "elapsed": 602.09621421108,
+          "weight_e": 0.0025,
+          "weight_i": 0.0025
+        },
+        "surface_tets": 14762,
+        "electron_occupancy": 0.001610579486251181,
+        "ion_occupancy": 0.005000810418259231,
+        "empty_e": 0.9983909985187043,
+        "occupancy_accumulation_loss": [
+          0.0,
+          0.0
+        ],
+        "windows": {
+          "400:1000": {
+            "samples": 601,
+            "actual_window": [
+              400.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.5786986565786947,
+            "mean_wall_phi": -1.0216311610188344,
+            "reference": 0.605124332,
+            "reference_error": -0.02642567542130536,
+            "block_sem": 0.0033553797322045348,
+            "block_means": [
+              0.5695303248642837,
+              0.5702367136998067,
+              0.5723486267311327,
+              0.5702488979341145,
+              0.5784345751803259,
+              0.5895209040002143,
+              0.5882751689432031,
+              0.5911162856993356
+            ],
+            "temporal_E_noise": 0.987913118269712,
+            "spatial_E_noise": 1.6043371332636136,
+            "temporal_phi_node_noise": 0.09870489308932422,
+            "spatial_phi_node_noise": 0.13016114928063266,
+            "temporal_phi_face_noise": 0.08777458203789258,
+            "spatial_phi_face_noise": 0.10357950992918159,
+            "mean_particles": 240688.59068219634,
+            "seconds_per_step": 0.030519197103499995,
+            "core_seconds_per_step": 0.24415357682799996
+          },
+          "400:700": {
+            "samples": 301,
+            "actual_window": [
+              400.0,
+              700.0
+            ],
+            "mean_wall_field": 0.5705876165018757,
+            "mean_wall_phi": -1.0281888543543478,
+            "reference": 0.605124332,
+            "reference_error": -0.034536715498124315,
+            "block_sem": 0.0011962637293121293,
+            "block_means": [
+              0.5678194224308987,
+              0.5712412272976684,
+              0.5755298521628592,
+              0.5652034138500024,
+              0.5746739473173371,
+              0.5695710428571021,
+              0.5696987367165721,
+              0.5709219439623117
+            ],
+            "temporal_E_noise": 0.7874258523956197,
+            "spatial_E_noise": 1.5262149734713617,
+            "temporal_phi_node_noise": 0.08331388733921545,
+            "spatial_phi_node_noise": 0.12626940177303067,
+            "temporal_phi_face_noise": 0.075551452548077,
+            "spatial_phi_face_noise": 0.10206221433348796,
+            "mean_particles": 238931.5049833887,
+            "seconds_per_step": 0.029476811990166666,
+            "core_seconds_per_step": 0.23581449592133333
+          },
+          "700:1000": {
+            "samples": 301,
+            "actual_window": [
+              700.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.586813652547623,
+            "mean_wall_phi": -1.0148772411695157,
+            "reference": 0.605124332,
+            "reference_error": -0.018310679452377077,
+            "block_sem": 0.0019474961655355323,
+            "block_means": [
+              0.577030474848334,
+              0.5798769598524026,
+              0.5887219540148745,
+              0.5900803357040788,
+              0.586650713588454,
+              0.5904076495920467,
+              0.5927298031518322,
+              0.5893277573243645
+            ],
+            "temporal_E_noise": 0.7945229346155996,
+            "spatial_E_noise": 1.6788905700765788,
+            "temporal_phi_node_noise": 0.08753877143697897,
+            "spatial_phi_node_noise": 0.13393848062519012,
+            "temporal_phi_face_noise": 0.08008609381893511,
+            "spatial_phi_face_noise": 0.10506855986437907,
+            "mean_particles": 242450.18604651163,
+            "seconds_per_step": 0.03156158221683333,
+            "core_seconds_per_step": 0.2524926577346666
+          },
+          "500:1000": {
+            "samples": 501,
+            "actual_window": [
+              500.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.5802138622807637,
+            "mean_wall_phi": -1.0181746416670647,
+            "reference": 0.605124332,
+            "reference_error": -0.024910469719236383,
+            "block_sem": 0.0033793287690938667,
+            "block_means": [
+              0.5689626620636804,
+              0.5717906335057341,
+              0.5697306573549941,
+              0.5760041258138306,
+              0.5862833092530743,
+              0.5888705612432463,
+              0.5908302951776616,
+              0.5896950719534451
+            ],
+            "temporal_E_noise": 0.9375345848324972,
+            "spatial_E_noise": 1.6322268220280023,
+            "temporal_phi_node_noise": 0.09547445721105903,
+            "spatial_phi_node_noise": 0.1315841577760154,
+            "temporal_phi_face_noise": 0.08548965103301465,
+            "spatial_phi_face_noise": 0.10404552584167048,
+            "mean_particles": 241615.88223552893,
+            "seconds_per_step": 0.030289672170999996,
+            "core_seconds_per_step": 0.24231737736799996
+          },
+          "750:1000": {
+            "samples": 251,
+            "actual_window": [
+              750.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.5888386823638145,
+            "mean_wall_phi": -1.015041613260931,
+            "reference": 0.605124332,
+            "reference_error": -0.016285649636185506,
+            "block_sem": 0.0012075668668587779,
+            "block_means": [
+              0.5817044259479704,
+              0.5902179686669105,
+              0.5900600936047384,
+              0.5878224802632588,
+              0.5879592842656705,
+              0.5937013060896529,
+              0.5901710197014443,
+              0.5892191242054455
+            ],
+            "temporal_E_noise": 0.7399742662979838,
+            "spatial_E_noise": 1.6864903262608266,
+            "temporal_phi_node_noise": 0.08496290600825478,
+            "spatial_phi_node_noise": 0.1344744133837479,
+            "temporal_phi_face_noise": 0.07839709829102592,
+            "spatial_phi_face_noise": 0.1054158428649216,
+            "mean_particles": 242489.0079681275,
+            "seconds_per_step": 0.03184628272619999,
+            "core_seconds_per_step": 0.25477026180959994
+          }
+        }
+      },
+      "historical_Gh1_w0.0025_s1": {
+        "meta": {
+          "steps_done": 20000.0,
+          "dt": 0.05,
+          "nsamp_prof": 601.0,
+          "nsamp_wall": 601.0,
+          "nb": 168.0,
+          "hits": 1596325.0,
+          "escaped": 1633724.0,
+          "injected": 3472379.0,
+          "migrations": 94988815.0,
+          "cells": 2152.0,
+          "nodes": 374.0,
+          "hmin": 0.2359886311421,
+          "solve_s": 253.42936357437,
+          "drift_s": 317.2316838773,
+          "ranks": 4.0,
+          "sample_start": 8000.0,
+          "wall_every": 20.0,
+          "prof_every": 20.0,
+          "elapsed": 678.48833386507,
+          "weight_e": 0.0025,
+          "weight_i": 0.0025
+        },
+        "surface_tets": 42,
+        "electron_occupancy": 13.099635528088108,
+        "ion_occupancy": 29.66674589969099,
+        "empty_e": 0.0001188495364868077,
+        "occupancy_accumulation_loss": [
+          0.0,
+          0.0
+        ],
+        "windows": {
+          "400:1000": {
+            "samples": 601,
+            "actual_window": [
+              400.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.4432614890643866,
+            "mean_wall_phi": -1.02888167668323,
+            "reference": 0.605124332,
+            "reference_error": -0.16186284293561343,
+            "block_sem": 0.00363336661851291,
+            "block_means": [
+              0.42473788322799544,
+              0.42962367867182344,
+              0.4479956368915292,
+              0.44711738448437804,
+              0.45398801005967365,
+              0.44763888346809383,
+              0.4482098530310531,
+              0.4470275640916981
+            ],
+            "temporal_E_noise": 0.027563841165056103,
+            "spatial_E_noise": 0.03680873434837953,
+            "temporal_phi_node_noise": 0.04068988580676253,
+            "spatial_phi_node_noise": 0.0295408582798616,
+            "temporal_phi_face_noise": 0.03468608108172481,
+            "spatial_phi_face_noise": 0.0180008695528807,
+            "mean_particles": 240135.03826955074,
+            "seconds_per_step": 0.036990611580499995,
+            "core_seconds_per_step": 0.14796244632199998
+          },
+          "400:700": {
+            "samples": 301,
+            "actual_window": [
+              400.0,
+              700.0
+            ],
+            "mean_wall_field": 0.4373266831525165,
+            "mean_wall_phi": -1.0337865126519985,
+            "reference": 0.605124332,
+            "reference_error": -0.16779764884748355,
+            "block_sem": 0.003973470247263976,
+            "block_means": [
+              0.423799399218171,
+              0.42567636723782,
+              0.4262516555651505,
+              0.4334945589033251,
+              0.4482881526782835,
+              0.4474596885643987,
+              0.4450053335096682,
+              0.44942542527736457
+            ],
+            "temporal_E_noise": 0.02616300765352987,
+            "spatial_E_noise": 0.037532578981132436,
+            "temporal_phi_node_noise": 0.037819500182656646,
+            "spatial_phi_node_noise": 0.03020411913363046,
+            "temporal_phi_face_noise": 0.032001295098986464,
+            "spatial_phi_face_noise": 0.018718544997060788,
+            "mean_particles": 238245.11295681063,
+            "seconds_per_step": 0.036825645023,
+            "core_seconds_per_step": 0.147302580092
+          },
+          "700:1000": {
+            "samples": 301,
+            "actual_window": [
+              700.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.4492115628735349,
+            "mean_wall_phi": -1.0239281004029461,
+            "reference": 0.605124332,
+            "reference_error": -0.15591276912646512,
+            "block_sem": 0.0019808139014972706,
+            "block_means": [
+              0.4502258590802115,
+              0.4575888219887525,
+              0.45276608493059645,
+              0.4423327344612166,
+              0.4466220291803177,
+              0.449877740532906,
+              0.4410745414630301,
+              0.45311069904656137
+            ],
+            "temporal_E_noise": 0.02546688413270261,
+            "spatial_E_noise": 0.03611153641270892,
+            "temporal_phi_node_noise": 0.041466180488769364,
+            "spatial_phi_node_noise": 0.028891644597269544,
+            "temporal_phi_face_noise": 0.03608283095414418,
+            "spatial_phi_face_noise": 0.01727816378836555,
+            "mean_particles": 242028.51827242525,
+            "seconds_per_step": 0.03715557813799999,
+            "core_seconds_per_step": 0.14862231255199995
+          },
+          "500:1000": {
+            "samples": 501,
+            "actual_window": [
+              500.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.4469362091979729,
+            "mean_wall_phi": -1.0263240201761596,
+            "reference": 0.605124332,
+            "reference_error": -0.15818812280202715,
+            "block_sem": 0.002245594859553826,
+            "block_means": [
+              0.4335116305639137,
+              0.4492885864688982,
+              0.44643256359533595,
+              0.45173695822852067,
+              0.4548315866630408,
+              0.44393822623781914,
+              0.44748973898888655,
+              0.44824231381269297
+            ],
+            "temporal_E_noise": 0.025964049152508408,
+            "spatial_E_noise": 0.03724227354655973,
+            "temporal_phi_node_noise": 0.04037516967101996,
+            "spatial_phi_node_noise": 0.028855590281253434,
+            "temporal_phi_face_noise": 0.03465010685076061,
+            "spatial_phi_face_noise": 0.017012754572689293,
+            "mean_particles": 241028.81836327346,
+            "seconds_per_step": 0.0370624940381,
+            "core_seconds_per_step": 0.1482499761524
+          },
+          "750:1000": {
+            "samples": 251,
+            "actual_window": [
+              750.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.44871935511890715,
+            "mean_wall_phi": -1.0235710575134527,
+            "reference": 0.605124332,
+            "reference_error": -0.1564049768810929,
+            "block_sem": 0.0018091966528956604,
+            "block_means": [
+              0.45699159953927093,
+              0.45294423851994703,
+              0.4433064992178356,
+              0.44481987317038857,
+              0.4482396627413748,
+              0.44673981523639833,
+              0.4433475792001256,
+              0.45313704842526026
+            ],
+            "temporal_E_noise": 0.02425458218552115,
+            "spatial_E_noise": 0.035531447478902536,
+            "temporal_phi_node_noise": 0.041804824727511056,
+            "spatial_phi_node_noise": 0.02837049637668406,
+            "temporal_phi_face_noise": 0.03695267686585491,
+            "spatial_phi_face_noise": 0.01688044017985875,
+            "mean_particles": 242170.70517928287,
+            "seconds_per_step": 0.03716944150319999,
+            "core_seconds_per_step": 0.14867776601279997
+          }
+        }
+      },
+      "historical_Gh025_w0.0025_s1": {
+        "meta": {
+          "steps_done": 20000.0,
+          "dt": 0.05,
+          "nsamp_prof": 601.0,
+          "nsamp_wall": 601.0,
+          "nb": 168.0,
+          "hits": 1597120.0,
+          "escaped": 1632583.0,
+          "injected": 3472849.0,
+          "migrations": 92404073.0,
+          "cells": 6152.0,
+          "nodes": 1164.0,
+          "hmin": 0.076114631526671,
+          "solve_s": 363.76028575841,
+          "drift_s": 356.29575848067,
+          "ranks": 4.0,
+          "sample_start": 8000.0,
+          "wall_every": 20.0,
+          "prof_every": 20.0,
+          "elapsed": 827.28393852524,
+          "weight_e": 0.0025,
+          "weight_i": 0.0025
+        },
+        "surface_tets": 612,
+        "electron_occupancy": 0.2211836481680859,
+        "ion_occupancy": 0.5925472795884854,
+        "empty_e": 0.8033723750176721,
+        "occupancy_accumulation_loss": [
+          0.0,
+          0.0
+        ],
+        "windows": {
+          "400:1000": {
+            "samples": 601,
+            "actual_window": [
+              400.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.5392819160845592,
+            "mean_wall_phi": -1.0284706329234625,
+            "reference": 0.605124332,
+            "reference_error": -0.06584241591544082,
+            "block_sem": 0.0029461367227218422,
+            "block_means": [
+              0.5211716636536301,
+              0.5328590874320418,
+              0.5423961346866906,
+              0.5437028920267509,
+              0.5415506378826807,
+              0.5455652450684947,
+              0.5452430327349882,
+              0.5420081052236089
+            ],
+            "temporal_E_noise": 0.1418630326509004,
+            "spatial_E_noise": 0.18517167861035294,
+            "temporal_phi_node_noise": 0.059341871453062994,
+            "spatial_phi_node_noise": 0.05993130920195103,
+            "temporal_phi_face_noise": 0.049929421929593716,
+            "spatial_phi_face_noise": 0.04330778791744942,
+            "mean_particles": 240770.24459234608,
+            "seconds_per_step": 0.04470753362866666,
+            "core_seconds_per_step": 0.17883013451466664
+          },
+          "400:700": {
+            "samples": 301,
+            "actual_window": [
+              400.0,
+              700.0
+            ],
+            "mean_wall_field": 0.5349863953441434,
+            "mean_wall_phi": -1.0320302920576416,
+            "reference": 0.605124332,
+            "reference_error": -0.07013793665585666,
+            "block_sem": 0.003555531452940917,
+            "block_means": [
+              0.5190365546809217,
+              0.5233067726263387,
+              0.530392375067818,
+              0.5351711795353533,
+              0.5408465171922509,
+              0.5447163971283646,
+              0.5467167081888291,
+              0.5404121874580826
+            ],
+            "temporal_E_noise": 0.12251930240148753,
+            "spatial_E_noise": 0.18083592209555485,
+            "temporal_phi_node_noise": 0.05420524686662858,
+            "spatial_phi_node_noise": 0.05936238172239811,
+            "temporal_phi_face_noise": 0.04682579134128534,
+            "spatial_phi_face_noise": 0.04272574439805389,
+            "mean_particles": 238813.89036544852,
+            "seconds_per_step": 0.04422853051666666,
+            "core_seconds_per_step": 0.17691412206666665
+          },
+          "700:1000": {
+            "samples": 301,
+            "actual_window": [
+              700.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.5435670967258497,
+            "mean_wall_phi": -1.0250688191415585,
+            "reference": 0.605124332,
+            "reference_error": -0.06155723527415036,
+            "block_sem": 0.0012537536310047003,
+            "block_means": [
+              0.5428811713982435,
+              0.5400784966925162,
+              0.5484056124161504,
+              0.5427734133861116,
+              0.5415118465734866,
+              0.54899733351257,
+              0.5394682675656473,
+              0.5444796847799837
+            ],
+            "temporal_E_noise": 0.12013981187124832,
+            "spatial_E_noise": 0.1893789351359379,
+            "temporal_phi_node_noise": 0.05620720249171014,
+            "spatial_phi_node_noise": 0.06048508333471613,
+            "temporal_phi_face_noise": 0.04917970014702168,
+            "spatial_phi_face_noise": 0.04386697057319799,
+            "mean_particles": 242728.88704318937,
+            "seconds_per_step": 0.045186536740666666,
+            "core_seconds_per_step": 0.18074614696266667
+          },
+          "500:1000": {
+            "samples": 501,
+            "actual_window": [
+              500.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.5425096416033043,
+            "mean_wall_phi": -1.0265106135479438,
+            "reference": 0.605124332,
+            "reference_error": -0.06261469039669576,
+            "block_sem": 0.0011228956124331232,
+            "block_means": [
+              0.5351066884969301,
+              0.5433391364715815,
+              0.5444642945361983,
+              0.5417636488119888,
+              0.5452892387351507,
+              0.5428524997568148,
+              0.5440319457348105,
+              0.5432713770727124
+            ],
+            "temporal_E_noise": 0.13717683224082183,
+            "spatial_E_noise": 0.18699243645376498,
+            "temporal_phi_node_noise": 0.05928893523636794,
+            "spatial_phi_node_noise": 0.06052912557518838,
+            "temporal_phi_face_noise": 0.05050064343945556,
+            "spatial_phi_face_noise": 0.04396361042229851,
+            "mean_particles": 241703.4870259481,
+            "seconds_per_step": 0.0449080970213,
+            "core_seconds_per_step": 0.1796323880852
+          },
+          "750:1000": {
+            "samples": 251,
+            "actual_window": [
+              750.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.5437656830287914,
+            "mean_wall_phi": -1.0227310643374576,
+            "reference": 0.605124332,
+            "reference_error": -0.061358648971208685,
+            "block_sem": 0.0006600019548295474,
+            "block_means": [
+              0.5417022904122709,
+              0.5477780528692433,
+              0.5422773167020059,
+              0.5437463002157272,
+              0.5440154960873972,
+              0.5440483953822239,
+              0.5424998682718276,
+              0.5440428858735977
+            ],
+            "temporal_E_noise": 0.11476722311838117,
+            "spatial_E_noise": 0.19114554641310358,
+            "temporal_phi_node_noise": 0.05566025996970998,
+            "spatial_phi_node_noise": 0.06083790600285681,
+            "temporal_phi_face_noise": 0.049395551128155045,
+            "spatial_phi_face_noise": 0.04422803062830915,
+            "mean_particles": 242875.53386454182,
+            "seconds_per_step": 0.0452433905334,
+            "core_seconds_per_step": 0.1809735621336
+          }
+        }
+      },
+      "historical_Gh005_w0.01_s1": {
+        "meta": {
+          "steps_done": 20000.0,
+          "dt": 0.05,
+          "nsamp_prof": 601.0,
+          "nsamp_wall": 601.0,
+          "nb": 168.0,
+          "hits": 399303.0,
+          "escaped": 407582.0,
+          "injected": 868876.0,
+          "migrations": 20240145.0,
+          "cells": 112556.0,
+          "nodes": 21798.0,
+          "hmin": 0.013731051362843,
+          "solve_s": 1124.1272017127,
+          "drift_s": 242.5883168797,
+          "ranks": 8.0,
+          "sample_start": 8000.0,
+          "wall_every": 20.0,
+          "prof_every": 20.0,
+          "elapsed": 1382.7712772158,
+          "weight_e": 0.01,
+          "weight_i": 0.01
+        },
+        "surface_tets": 14762,
+        "electron_occupancy": 0.0003869493579886839,
+        "ion_occupancy": 0.0012270115674526108,
+        "empty_e": 0.9996131633566511,
+        "occupancy_accumulation_loss": [
+          0.0,
+          0.0
+        ],
+        "windows": {
+          "400:1000": {
+            "samples": 601,
+            "actual_window": [
+              400.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.5643471796552515,
+            "mean_wall_phi": -0.9968712545412561,
+            "reference": 0.605124332,
+            "reference_error": -0.040777152344748546,
+            "block_sem": 0.005283177494948671,
+            "block_means": [
+              0.5433777890100266,
+              0.5418589204693633,
+              0.5567775040592592,
+              0.5790585850139236,
+              0.5712022915498242,
+              0.5730832902386997,
+              0.574762942747638,
+              0.5749357060285466
+            ],
+            "temporal_E_noise": 1.9947583954313013,
+            "spatial_E_noise": 3.210423201113344,
+            "temporal_phi_node_noise": 0.1965745228650104,
+            "spatial_phi_node_noise": 0.2600611386157348,
+            "temporal_phi_face_noise": 0.17441669311865343,
+            "spatial_phi_face_noise": 0.20599998871239564,
+            "mean_particles": 60463.66888519135,
+            "seconds_per_step": 0.06973870870875,
+            "core_seconds_per_step": 0.55790966967
+          },
+          "400:700": {
+            "samples": 301,
+            "actual_window": [
+              400.0,
+              700.0
+            ],
+            "mean_wall_field": 0.5552286966128006,
+            "mean_wall_phi": -1.0023794859241326,
+            "reference": 0.605124332,
+            "reference_error": -0.04989563538719943,
+            "block_sem": 0.005917801297230557,
+            "block_means": [
+              0.540243222441016,
+              0.5465123555790377,
+              0.5477417472974535,
+              0.5356240031409891,
+              0.5532368962409151,
+              0.5613612486281463,
+              0.5758719608154816,
+              0.5826647673638152
+            ],
+            "temporal_E_noise": 1.5782587653941316,
+            "spatial_E_noise": 3.0150176760018663,
+            "temporal_phi_node_noise": 0.16806888083771745,
+            "spatial_phi_node_noise": 0.2503339851114751,
+            "temporal_phi_face_noise": 0.15276633613881063,
+            "spatial_phi_face_noise": 0.2016808152146464,
+            "mean_particles": 59856.85382059801,
+            "seconds_per_step": 0.06947761201416668,
+            "core_seconds_per_step": 0.5558208961133334
+          },
+          "700:1000": {
+            "samples": 301,
+            "actual_window": [
+              700.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.5736234868734473,
+            "mean_wall_phi": -0.9914015532925678,
+            "reference": 0.605124332,
+            "reference_error": -0.03150084512655271,
+            "block_sem": 0.002032705880829929,
+            "block_means": [
+              0.5810081741811196,
+              0.5624661448397054,
+              0.5704906738571422,
+              0.5751375254027723,
+              0.5716770645980193,
+              0.5788266685420733,
+              0.5729622597393532,
+              0.5766177041378929
+            ],
+            "temporal_E_noise": 1.589750974945201,
+            "spatial_E_noise": 3.3946211365006804,
+            "temporal_phi_node_noise": 0.17222731760810717,
+            "spatial_phi_node_noise": 0.2694364543799324,
+            "temporal_phi_face_noise": 0.15715273272415428,
+            "spatial_phi_face_noise": 0.21022334093257702,
+            "mean_particles": 61072.485049833886,
+            "seconds_per_step": 0.06999980540333334,
+            "core_seconds_per_step": 0.5599984432266667
+          },
+          "500:1000": {
+            "samples": 501,
+            "actual_window": [
+              500.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.5682524211231997,
+            "mean_wall_phi": -0.994144871029991,
+            "reference": 0.605124332,
+            "reference_error": -0.03687191087680031,
+            "block_sem": 0.004556338535416146,
+            "block_means": [
+              0.5404076338037548,
+              0.5582630299156994,
+              0.5750687310575746,
+              0.5779956433258993,
+              0.5696193642572217,
+              0.5728962221228929,
+              0.5768173279306537,
+              0.5752725085598986
+            ],
+            "temporal_E_noise": 1.8931149801497,
+            "spatial_E_noise": 3.275428135281465,
+            "temporal_phi_node_noise": 0.18895599188086873,
+            "spatial_phi_node_noise": 0.2634256007997976,
+            "temporal_phi_face_noise": 0.16858077338634164,
+            "spatial_phi_face_noise": 0.20736510757103416,
+            "mean_particles": 60722.36926147705,
+            "seconds_per_step": 0.06981874287169999,
+            "core_seconds_per_step": 0.5585499429735999
+          },
+          "750:1000": {
+            "samples": 251,
+            "actual_window": [
+              750.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.5734211715392507,
+            "mean_wall_phi": -0.9948008478991348,
+            "reference": 0.605124332,
+            "reference_error": -0.03170316046074939,
+            "block_sem": 0.0017289525142253595,
+            "block_means": [
+              0.5651681384499442,
+              0.5722916814502743,
+              0.5779965646367939,
+              0.56788838350817,
+              0.5756267718376139,
+              0.5780078840236933,
+              0.5726542327587408,
+              0.5778907843610559
+            ],
+            "temporal_E_noise": 1.4829627306283215,
+            "spatial_E_noise": 3.419880306261421,
+            "temporal_phi_node_noise": 0.16711621725588033,
+            "spatial_phi_node_noise": 0.2714822173781676,
+            "temporal_phi_face_noise": 0.1538570269332096,
+            "spatial_phi_face_noise": 0.21201096697586855,
+            "mean_particles": 61127.24701195219,
+            "seconds_per_step": 0.070138746898,
+            "core_seconds_per_step": 0.561109975184
+          }
+        }
+      },
+      "historical_Gh005_w0.0025_s1": {
+        "meta": {
+          "steps_done": 20000.0,
+          "dt": 0.05,
+          "nsamp_prof": 601.0,
+          "nsamp_wall": 601.0,
+          "nb": 168.0,
+          "hits": 1597409.0,
+          "escaped": 1633427.0,
+          "injected": 3473036.0,
+          "migrations": 119974002.0,
+          "cells": 112556.0,
+          "nodes": 21798.0,
+          "hmin": 0.013731051362843,
+          "solve_s": 1402.1637708689,
+          "drift_s": 579.63876045076,
+          "ranks": 8.0,
+          "sample_start": 8000.0,
+          "wall_every": 20.0,
+          "prof_every": 20.0,
+          "elapsed": 2012.1820980404,
+          "weight_e": 0.0025,
+          "weight_i": 0.0025
+        },
+        "surface_tets": 14762,
+        "electron_occupancy": 0.001615538930396681,
+        "ion_occupancy": 0.005001486706097253,
+        "empty_e": 0.9983854755013603,
+        "occupancy_accumulation_loss": [
+          0.0,
+          0.0
+        ],
+        "windows": {
+          "400:1000": {
+            "samples": 601,
+            "actual_window": [
+              400.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.5867400150747185,
+            "mean_wall_phi": -1.0216243264135896,
+            "reference": 0.605124332,
+            "reference_error": -0.01838431692528153,
+            "block_sem": 0.004360636598565205,
+            "block_means": [
+              0.5695303248459943,
+              0.5708669406156966,
+              0.5766433466637415,
+              0.59029531243035,
+              0.5968468057066689,
+              0.5975908099178006,
+              0.594822798099303,
+              0.597553244854577
+            ],
+            "temporal_E_noise": 0.9916767074490866,
+            "spatial_E_noise": 1.603596420885352,
+            "temporal_phi_node_noise": 0.09934502653774904,
+            "spatial_phi_node_noise": 0.12981205139111543,
+            "temporal_phi_face_noise": 0.08838568163906257,
+            "spatial_phi_face_noise": 0.10328276951874166,
+            "mean_particles": 240689.5973377704,
+            "seconds_per_step": 0.10298885587791669,
+            "core_seconds_per_step": 0.8239108470233335
+          },
+          "400:700": {
+            "samples": 301,
+            "actual_window": [
+              400.0,
+              700.0
+            ],
+            "mean_wall_field": 0.5768097165000986,
+            "mean_wall_phi": -1.0279931572284737,
+            "reference": 0.605124332,
+            "reference_error": -0.02831461549990144,
+            "block_sem": 0.003297356472746614,
+            "block_means": [
+              0.56781942240982,
+              0.5712412272821686,
+              0.5754429985636137,
+              0.5666192367409313,
+              0.57587650752928,
+              0.5772653763891685,
+              0.5875575815571661,
+              0.5933864407171463
+            ],
+            "temporal_E_noise": 0.7868861261670014,
+            "spatial_E_noise": 1.521884966389035,
+            "temporal_phi_node_noise": 0.08357784837269716,
+            "spatial_phi_node_noise": 0.1261444629162604,
+            "temporal_phi_face_noise": 0.07589286126050813,
+            "spatial_phi_face_noise": 0.10205682519772175,
+            "mean_particles": 238933.40531561463,
+            "seconds_per_step": 0.10297053335916669,
+            "core_seconds_per_step": 0.8237642668733335
+          },
+          "700:1000": {
+            "samples": 301,
+            "actual_window": [
+              700.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.5967376174180332,
+            "mean_wall_phi": -1.0150676683458169,
+            "reference": 0.605124332,
+            "reference_error": -0.008386714581966825,
+            "block_sem": 0.0007149625939542861,
+            "block_means": [
+              0.598253390243395,
+              0.5957073696895516,
+              0.5998957344209639,
+              0.5949225411729661,
+              0.5947478750908596,
+              0.595307910174845,
+              0.599071937072191,
+              0.5959985376003702
+            ],
+            "temporal_E_noise": 0.8006345642707662,
+            "spatial_E_noise": 1.6814083481189506,
+            "temporal_phi_node_noise": 0.08822159189990157,
+            "spatial_phi_node_noise": 0.13337834979724394,
+            "temporal_phi_face_noise": 0.0808039752309036,
+            "spatial_phi_face_noise": 0.10449029831586742,
+            "mean_particles": 242450.35548172757,
+            "seconds_per_step": 0.10300717839666666,
+            "core_seconds_per_step": 0.8240574271733333
+          },
+          "500:1000": {
+            "samples": 501,
+            "actual_window": [
+              500.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.589860288565046,
+            "mean_wall_phi": -1.01816644452625,
+            "reference": 0.605124332,
+            "reference_error": -0.015264043434954022,
+            "block_sem": 0.0038072246333088144,
+            "block_means": [
+              0.5699322895052469,
+              0.5766840874064295,
+              0.5892133148609633,
+              0.5968119511963558,
+              0.5986556989537174,
+              0.5953412683734175,
+              0.5950937457146886,
+              0.5974403412337834
+            ],
+            "temporal_E_noise": 0.9405110848000761,
+            "spatial_E_noise": 1.6313534026080692,
+            "temporal_phi_node_noise": 0.09621027839963021,
+            "spatial_phi_node_noise": 0.13116981120821425,
+            "temporal_phi_face_noise": 0.0861986539579023,
+            "spatial_phi_face_noise": 0.10369105371406596,
+            "mean_particles": 241617.08982035928,
+            "seconds_per_step": 0.10302288478150001,
+            "core_seconds_per_step": 0.8241830782520001
+          },
+          "750:1000": {
+            "samples": 251,
+            "actual_window": [
+              750.0,
+              1000.0
+            ],
+            "mean_wall_field": 0.5966641581556208,
+            "mean_wall_phi": -1.015300348133106,
+            "reference": 0.605124332,
+            "reference_error": -0.008460173844379248,
+            "block_sem": 0.0009558687270806264,
+            "block_means": [
+              0.5955413296827156,
+              0.6016845340573291,
+              0.5945532655023298,
+              0.5964083280806319,
+              0.5940544254613658,
+              0.5961330659680112,
+              0.5998778458734962,
+              0.5950028365940705
+            ],
+            "temporal_E_noise": 0.7497739250801796,
+            "spatial_E_noise": 1.6881689979443746,
+            "temporal_phi_node_noise": 0.08550692069869441,
+            "spatial_phi_node_noise": 0.13367475394100128,
+            "temporal_phi_face_noise": 0.07893281098062117,
+            "spatial_phi_face_noise": 0.10452809284996145,
+            "mean_particles": 242485.27888446214,
+            "seconds_per_step": 0.10298607986800003,
+            "core_seconds_per_step": 0.8238886389440002
+          }
+        }
+      },
+      "historical_Gh005_w0.000625_s1": {
+        "meta": {
+          "steps_done": 15350.0,
+          "dt": 0.05,
+          "nsamp_prof": 368.0,
+          "nsamp_wall": 368.0,
+          "nb": 168.0,
+          "hits": 4678090.0,
+          "escaped": 5014116.0,
+          "injected": 10660916.0,
+          "migrations": 447178279.0,
+          "cells": 112556.0,
+          "nodes": 21798.0,
+          "hmin": 0.013731051362843,
+          "solve_s": 1318.4359345539,
+          "drift_s": 892.1845913399,
+          "ranks": 8.0,
+          "sample_start": 8000.0,
+          "wall_every": 20.0,
+          "prof_every": 20.0,
+          "elapsed": 2302.3877349743,
+          "weight_e": 0.000625,
+          "weight_i": 0.000625
+        },
+        "surface_tets": 14762,
+        "electron_occupancy": 0.006498765926615341,
+        "ion_occupancy": 0.019698417794219,
+        "empty_e": 0.9935218510511714,
+        "occupancy_accumulation_loss": [
+          0.0,
+          0.0
+        ],
+        "windows": {
+          "400:1000": {
+            "samples": 368,
+            "actual_window": [
+              400.0,
+              767.0
+            ],
+            "mean_wall_field": 0.5788583026487125,
+            "mean_wall_phi": -1.03092438351249,
+            "reference": 0.605124332,
+            "reference_error": -0.026266029351287523,
+            "block_sem": 0.0038364709646663475,
+            "block_means": [
+              0.559040010103473,
+              0.5677843566501047,
+              0.5755380372980055,
+              0.5809293083576687,
+              0.5831750124952406,
+              0.585693263468546,
+              0.5873671145822739,
+              0.5913393182343877
+            ],
+            "temporal_E_noise": 0.42220800959933025,
+            "spatial_E_noise": 0.761223819328525,
+            "temporal_phi_node_noise": 0.04454630714327919,
+            "spatial_phi_node_noise": 0.06299497388923511,
+            "temporal_phi_face_noise": 0.04037968222111365,
+            "spatial_phi_face_noise": 0.05080743005052008,
+            "mean_particles": 956655.945652174,
+            "seconds_per_step": 0.15832883685694824,
+            "core_seconds_per_step": 1.2666306948555859
+          },
+          "400:700": {
+            "samples": 301,
+            "actual_window": [
+              400.0,
+              700.0
+            ],
+            "mean_wall_field": 0.5762807286500524,
+            "mean_wall_phi": -1.0324077139020555,
+            "reference": 0.605124332,
+            "reference_error": -0.028843603349947622,
+            "block_sem": 0.0036549799516104927,
+            "block_means": [
+              0.557047881547351,
+              0.5675097071739752,
+              0.5718627726455591,
+              0.5765980353772897,
+              0.5819669793758881,
+              0.5839349190748544,
+              0.5867582553797508,
+              0.5852812858454864
+            ],
+            "temporal_E_noise": 0.39526955006544556,
+            "spatial_E_noise": 0.752291615446834,
+            "temporal_phi_node_noise": 0.0424908299951363,
+            "spatial_phi_node_noise": 0.06262194772964405,
+            "temporal_phi_face_noise": 0.03875009244034162,
+            "spatial_phi_face_noise": 0.050771653680827325,
+            "mean_particles": 954243.8006644518,
+            "seconds_per_step": 0.15832075986833336,
+            "core_seconds_per_step": 1.2665660789466668
+          },
+          "700:1000": {
+            "samples": 68,
+            "actual_window": [
+              700.0,
+              767.0
+            ],
+            "mean_wall_field": 0.5904492526838288,
+            "mean_wall_phi": -1.0243471981066872,
+            "reference": 0.605124332,
+            "reference_error": -0.014675079316171291,
+            "block_sem": 0.0005423614780915984,
+            "block_means": [
+              0.5883602268144944,
+              0.588234288740753,
+              0.5905076149988693,
+              0.5907621414651031,
+              0.5912715820455751,
+              0.592825402290501,
+              0.5908920710284836,
+              0.5912322864263617
+            ],
+            "temporal_E_noise": 0.21521837523538506,
+            "spatial_E_noise": 0.8000246968344943,
+            "temporal_phi_node_noise": 0.03042222503337812,
+            "spatial_phi_node_noise": 0.06463542877015875,
+            "temporal_phi_face_noise": 0.02903947150957941,
+            "spatial_phi_face_noise": 0.0509626412998508,
+            "mean_particles": 967463.8235294118,
+            "seconds_per_step": 0.1583650024776119,
+            "core_seconds_per_step": 1.2669200198208952
+          },
+          "500:1000": {
+            "samples": 268,
+            "actual_window": [
+              500.0,
+              767.0
+            ],
+            "mean_wall_field": 0.5842497679787422,
+            "mean_wall_phi": -1.0275850864940286,
+            "reference": 0.605124332,
+            "reference_error": -0.02087456402125787,
+            "block_sem": 0.0019052500236029796,
+            "block_means": [
+              0.5751668244884719,
+              0.5797493528464782,
+              0.580807039584054,
+              0.5850758953515113,
+              0.5869805426893118,
+              0.5859308604843381,
+              0.5893052290046434,
+              0.5914733072491417
+            ],
+            "temporal_E_noise": 0.3757047084796671,
+            "spatial_E_noise": 0.7712669964354388,
+            "temporal_phi_node_noise": 0.04054283719246681,
+            "spatial_phi_node_noise": 0.06300618259095445,
+            "temporal_phi_face_noise": 0.03695244128056585,
+            "spatial_phi_face_noise": 0.05020664412114071,
+            "mean_particles": 961498.7126865672,
+            "seconds_per_step": 0.15856260192696628,
+            "core_seconds_per_step": 1.2685008154157302
+          }
+        }
+      }
+    },
+    "heating": {
+      "heating_capped": {
+        "end_time": 176.5,
+        "elapsed": 566.3786769025028,
+        "final_particles": 1137772,
+        "max_charge_defect": 1.8149814984269597e-11,
+        "windows": {
+          "50": {
+            "actual_window": [
+              50.0,
+              176.5
+            ],
+            "total_heating_rate": 1.795371162673604e-06,
+            "electron_heating_rate": 3.6786017448753846e-06,
+            "block_rates": [
+              1.6017450953144259e-06,
+              1.5105529536506635e-06,
+              1.8607137092539645e-06,
+              1.86274774072692e-06,
+              1.9567384172595933e-06
+            ],
+            "block_rate_sem": 8.563397159398388e-08,
+            "mean_field_energy": 1.8274727290715571,
+            "mean_particles": 1121840.9448818897
+          },
+          "100": {
+            "actual_window": [
+              100.0,
+              176.5
+            ],
+            "total_heating_rate": 1.9284571717836342e-06,
+            "electron_heating_rate": 3.5574520005754473e-06,
+            "block_rates": [
+              2.1431035004708515e-06,
+              1.950742820871889e-06,
+              1.8369448308071721e-06,
+              2.1679228534317922e-06,
+              1.8932386246295495e-06
+            ],
+            "block_rate_sem": 6.673641947495144e-08,
+            "mean_field_energy": 1.8144610154400975,
+            "mean_particles": 1128824.844155844
+          }
+        }
+      },
+      "heating_control": {
+        "end_time": 500.0,
+        "elapsed": 390.9786788909696,
+        "final_particles": 632027,
+        "max_charge_defect": 8.93685125902266e-12,
+        "windows": {
+          "50": {
+            "actual_window": [
+              50.0,
+              500.0
+            ],
+            "total_heating_rate": 1.478408218362572e-05,
+            "electron_heating_rate": 2.4099491652788252e-05,
+            "block_rates": [
+              1.3673070689944061e-05,
+              1.3597260524788605e-05,
+              1.4348485082306937e-05,
+              1.4885611060499286e-05,
+              1.4840315237321368e-05
+            ],
+            "block_rate_sem": 2.7561692895434705e-07,
+            "mean_field_energy": 15.964434563157493,
+            "mean_particles": 617068.9345172031
+          },
+          "100": {
+            "actual_window": [
+              100.0,
+              500.0
+            ],
+            "total_heating_rate": 1.4853013911921345e-05,
+            "electron_heating_rate": 2.4770641856114494e-05,
+            "block_rates": [
+              1.5534018444584992e-05,
+              1.6086764830118666e-05,
+              1.4423176004082445e-05,
+              1.5191636832262789e-05,
+              1.4788842853734079e-05
+            ],
+            "block_rate_sem": 2.889962278985563e-07,
+            "mean_field_energy": 16.311441062895295,
+            "mean_particles": 618458.5230961299
+          },
+          "250": {
+            "actual_window": [
+              250.0,
+              500.0
+            ],
+            "total_heating_rate": 1.478031160684371e-05,
+            "electron_heating_rate": 2.641514746368329e-05,
+            "block_rates": [
+              1.4120203572317695e-05,
+              1.446066562764854e-05,
+              1.5447135850070007e-05,
+              1.4431720424543105e-05,
+              1.4195285142905886e-05
+            ],
+            "block_rate_sem": 2.3828202031082695e-07,
+            "mean_field_energy": 16.77748459079119,
+            "mean_particles": 620248.7644710579
+          }
+        }
+      },
+      "heating_equal": {
+        "end_time": 500.0,
+        "elapsed": 278.88210948975757,
+        "final_particles": 625388,
+        "max_charge_defect": 2.3503421431314564e-13,
+        "windows": {
+          "50": {
+            "actual_window": [
+              50.0,
+              500.0
+            ],
+            "total_heating_rate": 1.8018717374031978e-06,
+            "electron_heating_rate": 3.4236369629043353e-06,
+            "block_rates": [
+              1.3713746855458025e-06,
+              1.782769906461345e-06,
+              2.0214321387348974e-06,
+              1.458239216200928e-06,
+              1.937619074325716e-06
+            ],
+            "block_rate_sem": 1.288515780154148e-07,
+            "mean_field_energy": 1.9396948889590844,
+            "mean_particles": 625388.0
+          },
+          "100": {
+            "actual_window": [
+              100.0,
+              500.0
+            ],
+            "total_heating_rate": 1.8318286871976428e-06,
+            "electron_heating_rate": 3.4530258110749437e-06,
+            "block_rates": [
+              1.841227468204531e-06,
+              1.8716735848199733e-06,
+              1.9715983962115893e-06,
+              1.3009923665222136e-06,
+              1.8871335337601073e-06
+            ],
+            "block_rate_sem": 1.2034093799190998e-07,
+            "mean_field_energy": 1.9404479418303369,
+            "mean_particles": 625388.0
+          },
+          "250": {
+            "actual_window": [
+              250.0,
+              500.0
+            ],
+            "total_heating_rate": 1.7757720833628592e-06,
+            "electron_heating_rate": 3.315493809452785e-06,
+            "block_rates": [
+              1.976538792242352e-06,
+              1.8768950931481961e-06,
+              9.821728523180514e-07,
+              2.189910778579802e-06,
+              1.7252232523922047e-06
+            ],
+            "block_rate_sem": 2.062905703562538e-07,
+            "mean_field_energy": 1.9284398309330164,
+            "mean_particles": 625388.0
+          }
+        }
+      }
+    }
+  },
+  "completed_heating_endpoints": {
+    "source": "runs/heating_{equal,control,capped}/heating.csv: rows step=0,500,5000",
+    "method": "Endpoint secant, (E(500)-E(50))/(450*E(0)); not a least-squares fit or uncertainty estimate",
+    "initial_total_energy": 12307.356472616008,
+    "equal": {
+      "energy_at_50": 12308.370211487141,
+      "energy_at_500": 12318.012588982758,
+      "secant_rate_rounded": 1.741e-06,
+      "final_particles": 625388,
+      "elapsed_seconds": 278.88210948975757
+    },
+    "unrestricted_every5": {
+      "energy_at_50": 12312.77387209335,
+      "energy_at_500": 12394.026442304686,
+      "secant_rate_rounded": 1.467e-05,
+      "final_particles": 632027,
+      "elapsed_seconds": 390.9786788909696
+    },
+    "capped_every1": {
+      "energy_at_50": 12308.621113692614,
+      "energy_at_500": 12318.686442853252,
+      "secant_rate_rounded": 1.817e-06,
+      "final_particles": 1155071,
+      "elapsed_seconds": 1653.148905058857
+    },
+    "limitation": "Simple arithmetic from saved CSV endpoints. Does not replace the pending all-sample fit/block analysis, and the two controls use different resampling periods."
+  }
+}

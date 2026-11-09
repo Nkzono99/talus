@@ -63,6 +63,7 @@ struct CellPacket {
   CellSurface surface;
   std::uint64_t birth_counter;
   std::array<double, 4> plasma_load;
+  unsigned char weight_selected = 0;
 };
 } // namespace
 
@@ -130,7 +131,8 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   for (std::size_t i = 0; i < mesh.cells.size(); ++i) {
     const int destination = owner(cuts, mesh.cells[i].order);
     CellPacket packet{mesh.cells[i], particles.surface.at(i), particles.birth_counter.at(i),
-                      field.plasma_load.at(i)};
+                      field.plasma_load.at(i), particles.weight_selected.empty() ?
+                          static_cast<unsigned char>(0) : particles.weight_selected.at(i)};
     if (destination == mesh.rank)
       retained_cells.push_back(packet);
     else {
@@ -163,6 +165,7 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   mesh.cells.resize(retained_cells.size());
   particles.surface.resize(retained_cells.size());
   particles.birth_counter.resize(retained_cells.size());
+  if (!particles.weight_selected.empty()) particles.weight_selected.resize(retained_cells.size());
   field.plasma_load.resize(retained_cells.size());
   particles.observables.redistribute(mesh, cuts);
   for (std::size_t i = 0; i < retained_cells.size(); ++i) {
@@ -180,6 +183,7 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
     mesh.cells[i] = packet.cell;
     particles.surface[i] = packet.surface;
     particles.birth_counter[i] = packet.birth_counter;
+    if (!particles.weight_selected.empty()) particles.weight_selected[i] = packet.weight_selected;
     field.plasma_load[i] = packet.plasma_load;
   }
   mesh.cell_offsets = cuts;

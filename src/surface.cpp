@@ -167,6 +167,21 @@ void SurfaceObservables::begin_step() {
       s.step_charge = {};
     }
 }
+void SurfaceObservables::override_options(SurfaceOptions next, double time) {
+  next.validate();
+  if (next.average_start != options.average_start || next.reset_every != options.reset_every ||
+      next.filter != options.filter) {
+    // History cannot be reconstructed from a checkpoint. Keep all event ledgers,
+    // but start fresh integrals at the later of restart and requested start.
+    window_start = std::max(time, std::max(0., next.average_start));
+    duration = 0;
+    for (auto &entry : faces) {
+      entry.second.integral = {};
+      for (auto &s : entry.second.species) s.absorbed = s.emitted = 0;
+    }
+  }
+  options = next;
+}
 void SurfaceObservables::sample(const Field &field, const ParticleSet &p, double end, double dt) {
   require(dt > 0 && end > last_time, "Surface samples must advance in time");
   last_time = end;
@@ -188,7 +203,7 @@ void SurfaceObservables::sample(const Field &field, const ParticleSet &p, double
       for (auto &s : entry.second.species) s.absorbed = s.emitted = 0;
     }
   }
-  const double overlap = std::min(dt, std::max(0., end - start));
+  const double overlap = std::min(dt, std::max(0., end - std::max(start, window_start)));
   duration += overlap;
   SurfaceFields values;
   if (averaging) values = surface_fields(field, p, options.filter);

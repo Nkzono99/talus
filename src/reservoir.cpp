@@ -1,4 +1,5 @@
 #include "plasmasim/particles.hpp"
+#include "plasmasim/weight_sum.hpp"
 #include <algorithm>
 
 namespace ps {
@@ -31,9 +32,13 @@ void ParticleSet::configure_reservoirs() {
     MPI_Bcast(layer.outward.data(), 3, MPI_DOUBLE, owner, mesh.comm);
     const double tolerance = 1e-10 * norm(mesh.upper - mesh.lower);
     long double volume = 0;
+    WeightSum exact_volume;
     int invalid = 0;
     for (const auto &c : mesh.cells) {
-      if (layer.contains(c)) volume += c.volume;
+      if (layer.contains(c)) {
+        volume += c.volume;
+        if (physics.weights.mode != "none") exact_volume.add(c.volume);
+      }
       for (int f = 0; f < 4; ++f) if (c.boundary[f] == tag) {
         if (c.material != 1 || c.neighbor_rank[f] >= 0 ||
             norm(c.outward(f) - layer.outward) > 1e-10) invalid = 1;
@@ -44,7 +49,7 @@ void ParticleSet::configure_reservoirs() {
     MPI_Allreduce(MPI_IN_PLACE, &invalid, 1, MPI_INT, MPI_MAX, mesh.comm);
     require(!invalid, "Density-matched reservoir requires a planar exterior plasma boundary tag");
     MPI_Allreduce(MPI_IN_PLACE, &volume, 1, MPI_LONG_DOUBLE, MPI_SUM, mesh.comm);
-    layer.volume = static_cast<double>(volume);
+    layer.volume = physics.weights.mode == "none" ? static_cast<double>(volume) : exact_volume.global(mesh.comm);
     require(is_finite(layer.volume) && layer.volume > 0,
             "Density-matched reservoir layer contains no plasma cell centers");
     reservoir_layers.emplace(tag, layer);
@@ -69,7 +74,10 @@ void ParticleSet::update_reservoirs(double dt) {
     for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) selected[ci] = layer.contains(mesh.cells[ci]);
     std::vector<std::uint64_t> counts(ns);
     std::vector<long double> unequal_weight(ns);
+    const bool controlled_weights=physics.weights.mode!="none";
+    std::vector<WeightSum> exact(ns);
     for (const auto &p : particles) if (selected[p.cell]) {
+      if(controlled_weights) { exact[p.species].add(p.weight); continue; }
       // Equal-weight runs reduce integer counts; legacy weights use extended precision.
       if (p.weight == physics.species[p.species].macro_weight) ++counts[p.species];
       else unequal_weight[p.species] += p.weight;
@@ -81,8 +89,9 @@ void ParticleSet::update_reservoirs(double dt) {
       if (it == reservoir_feedback.end()) continue;
       const auto &s = physics.species[si];
       auto &state = it->second;
-      state.measured_density = static_cast<double>(counts[si] * static_cast<long double>(s.macro_weight) +
-                                                   unequal_weight[si]) / layer.volume;
+      state.measured_density = (controlled_weights ? exact[si].global(mesh.comm) :
+          static_cast<double>(counts[si] * static_cast<long double>(s.macro_weight) +
+                              unequal_weight[si])) / layer.volume;
       const double target = s.inflow_target_density.value_or(s.inflow().density);
       const double limit = std::log(r.max_scale);
       // Integral control of log flux; clipping is also the anti-windup rule.
