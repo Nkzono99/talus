@@ -39,6 +39,13 @@ def boolean(value, label):
     return value
 
 
+def hole_tag(value, label):
+    if (not isinstance(value, int) or isinstance(value, bool) or value <= 0 or
+            value > 2147483647 or value in (1, 2, 11, 30, 40, 50)):
+        raise ValueError(f'{label}: expected 10 (fixed), 20 (wall), or a nonreserved positive floating tag')
+    return value
+
+
 def support_height(feature, center):
     if feature['shape'] == 'step' and feature['height'] > 0:
         a, b, c, d = feature['bounds']
@@ -92,7 +99,7 @@ def read_scene(path):
     g = _table(raw.get('ground', {}), {'kind', 'eps_r', 'boundary_tag', 'bottom_tag'}, 'ground')
     ground = {'kind': choice(g.get('kind', 'dielectric'), ('dielectric', 'hole'), 'ground.kind'),
               'eps_r': _number(g.get('eps_r', 1.), 'ground.eps_r', True),
-              'boundary_tag': choice(g.get('boundary_tag', 20), (10, 20), 'ground.boundary_tag'),
+              'boundary_tag': hole_tag(g.get('boundary_tag', 20), 'ground.boundary_tag'),
               'bottom_tag': choice(g.get('bottom_tag', 10), (10, 20), 'ground.bottom_tag')}
     if ground['kind'] == 'dielectric' and 'boundary_tag' in g:
         raise ValueError('ground.boundary_tag is only valid for kind="hole"; dielectric interface is tag 30')
@@ -175,7 +182,7 @@ def read_scene(path):
                 raise ValueError(f'{name}: rim_height and rim_width must both be zero or positive; rim below z_top')
         if shape in ('boulder', 'obj'):
             item['material'] = choice(f.get('material', 'dielectric'), ('dielectric', 'hole'), f'{name}.material')
-            item['boundary_tag'] = choice(f.get('boundary_tag', 10), (10, 20), f'{name}.boundary_tag')
+            item['boundary_tag'] = hole_tag(f.get('boundary_tag', 10), f'{name}.boundary_tag')
             if item['material'] == 'dielectric' and 'boundary_tag' in f:
                 raise ValueError(f'{name}.boundary_tag requires material="hole"')
             item['burial_fraction'] = _number(f.get('burial_fraction', 0.), f'{name}.burial_fraction')
@@ -396,7 +403,7 @@ def build_occ(scene):
                 else:
                     groups[20].append(surface)
             elif surface in hole_tags:
-                groups[hole_tags[surface]].append(surface)
+                groups.setdefault(hole_tags[surface], []).append(surface)
             else:
                 raise ValueError(f'unclassified exterior terrain surface {surface}')
     for axis in range(2):
@@ -423,7 +430,7 @@ def build_occ(scene):
     for tag, entities in groups.items():
         if entities:
             gmsh.model.addPhysicalGroup(2, entities, tag)
-    terrain_surfaces = [s for s in groups[30]] + [s for tag in (10, 20) for s in groups[tag]
+    terrain_surfaces = [s for s in groups[30]] + [s for tag in groups if tag not in (11, 30, 50) for s in groups[tag]
                         if abs(occ.getCenterOfMass(2, s)[2] - bottom) > tolerance]
     fields = []
     if terrain_surfaces:
@@ -479,7 +486,7 @@ def extract_occ(materials, groups, lateral):
 def probes(scene, points, triangles, tags):
     """Node-based probe suggestions with cavity-compatible option strings."""
     d, h = scene['domain'], scene['mesh']['surface_size']
-    surface_nodes = np.unique(triangles[np.isin(tags, [10, 20, 30])])
+    surface_nodes = np.unique(triangles[~np.isin(tags, [11, 40, 50])])
     candidates = points[surface_nodes]
     targets, labels, count_boxes = [], [], []
     for f in scene['features']:
@@ -577,6 +584,8 @@ def generate(config, output, *, force=False, quiet=False):
                                     'epsilon': scene['ground']['eps_r'],
                                     'voltage_bottom': 0, 'voltage_top': 0,
                                     'inflow_tags': [11] if scene['domain']['top_tag'] == 11 else []}
+        report['solver_options']['floating_tags'] = sorted(int(tag) for tag in set(tags)
+            if int(tag) not in (10, 11, 20, 30, 40, 50))
         for destination in (output, report_path):
             fd, name = tempfile.mkstemp(prefix=f'.{output.stem}-', suffix=destination.suffix, dir=output.parent)
             os.close(fd); temporary.append(Path(name))
@@ -609,6 +618,8 @@ def main():
           '-voltage_bottom 0 -voltage_top 0')
     if opts['inflow_tags']:
         print('Reservoir: set -species_N_inflow_tags 11 for each species')
+    if opts['floating_tags']:
+        print('Conductors: -floating_tags ' + ','.join(map(str, opts['floating_tags'])))
 
 
 if __name__ == '__main__':

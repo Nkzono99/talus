@@ -2,6 +2,7 @@
 #include "plasmasim/output.hpp"
 #include "plasmasim/parallel.hpp"
 #include "plasmasim/state_io.hpp"
+#include "plasmasim/floating_verification.hpp"
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
@@ -165,7 +166,7 @@ void validate_restart_options() {
                                      "-neutralizing_background"};
   while (input >> token)
     ps::require(!frozen.count(token) && token.rfind("-species_", 0) != 0 &&
-                    token.rfind("-surface_", 0) != 0,
+                    token.rfind("-surface_", 0) != 0 && token.rfind("-floating_", 0) != 0,
                 "Restart restores mesh and physical parameters; remove override " + token);
 }
 } // namespace
@@ -186,6 +187,7 @@ int main(int argc, char **argv) {
       "-species_0_inflow_tags 11 -magnetic_field 0,0,0\n"
       "-periodic 0,0,0 -dielectric true -neutralizing_background false\n"
       "-free_space false -bem_max_faces 8192 -bem_matrix_free false\n"
+      "-floating_tags 12,13 -floating_12_charge 0 : one unknown potential per body\n"
       "-voltage_bottom 0 -voltage_top 0 -output runs/demo -output_every 0\n"
       "-output_format hdf5|vtk|both -checkpoint_every 0 -restart FILE\n"
       "-balance_initial true -balance_every 20 -balance_threshold 1.15\n"
@@ -211,6 +213,13 @@ int main(int argc, char **argv) {
       std::cerr << "Performance warning: linked PETSc is a debug build; see "
                    "docs/performance.md for an optimized build.\n";
 #endif
+    if (flag("-verify_floating")) {
+      const auto directory = string_option("-verify_directory", "runs/floating-verification");
+      verification_options(allow_unused, true, true);
+      ps::verify_floating(PETSC_COMM_WORLD, directory);
+      PetscFinalize();
+      return 0;
+    }
     if (flag("-verify_shadowing")) {
       validate_unused_options(allow_unused);
       ps::verify_shadowing(PETSC_COMM_WORLD);
@@ -338,6 +347,8 @@ int main(int argc, char **argv) {
     const auto physics =
         restart.empty() ? ps::read_physics(ppc, density, mi, ti, static_cast<std::uint64_t>(seed))
                         : run.physics;
+    field_options.floating = physics.floating;
+    for (const auto &body : physics.floating) mesh_options.floating_tags.push_back(body.first);
     run.dt = dt;
     run.epsilon = eps;
     run.bottom = bottom;
@@ -363,7 +374,7 @@ int main(int argc, char **argv) {
           "-voltage_bottom", "-voltage_top", "-output", "-output_format", "-neutralizing_background",
           "-bem_max_faces", "-bem_matrix_free", "-periodic", "-distributed_mesh", "-nspecies",
           "-magnetic_field", "-surface_tags", "-init_weight", "-particle_sort_every",
-          "-photo_shadowing", "-photo_shadow_samples"};
+          "-photo_shadowing", "-photo_shadow_samples", "-floating_tags"};
       ignored_options.insert(ignored_options.end(), unused.begin(), unused.end());
       char *all_options = nullptr;
       PS_PETSC(PetscOptionsGetAll(nullptr, &all_options));
@@ -372,6 +383,7 @@ int main(int argc, char **argv) {
       std::string name;
       while (names >> name)
         if (name.rfind("-species_", 0) == 0 || name.rfind("-balance_", 0) == 0 ||
+            name.rfind("-floating_", 0) == 0 ||
             (name.rfind("-surface_", 0) == 0 && name != "-surface_amplitude" && name != "-surface_tags"))
           ignored_options.push_back(name);
       validate_unused_options(allow_unused, ignored_options);
@@ -416,13 +428,16 @@ int main(int argc, char **argv) {
       // KSPSetUp reads nested PC options before any initialization/advance can
       // fail. Keep unknown-option errors ahead of production computation.
       field.setup_solver();
-      int present[51]{};
+      std::set<int> local_tags;
       for (const auto &c : mesh.cells)
         for (int tag : c.boundary)
-          if (tag > 0 && tag <= 50) present[tag] = 1;
-      MPI_Allreduce(MPI_IN_PLACE, present, 51, MPI_INT, MPI_MAX, mesh.comm);
-      if (!present[10]) ignored_options.push_back("-voltage_bottom");
-      if (!present[11]) ignored_options.push_back("-voltage_top");
+          if (tag > 0) local_tags.insert(tag);
+      std::map<int, bool> present;
+      for (int tag : {10, 11}) present[tag] = ps::global_sum(local_tags.count(tag), mesh.comm) > 0;
+      for (const auto &entry : physics.surfaces)
+        present[entry.first] = ps::global_sum(local_tags.count(entry.first), mesh.comm) > 0;
+      if (!present.at(10)) ignored_options.push_back("-voltage_bottom");
+      if (!present.at(11)) ignored_options.push_back("-voltage_top");
       char *all_options = nullptr;
       PS_PETSC(PetscOptionsGetAll(nullptr, &all_options));
       std::istringstream option_names(all_options ? all_options : "");
@@ -430,7 +445,7 @@ int main(int argc, char **argv) {
       std::string option_name;
       while (option_names >> option_name)
         for (const auto &entry : physics.surfaces)
-          if ((entry.first > 50 || !present[entry.first]) &&
+          if (!present.at(entry.first) &&
               option_name.rfind("-surface_" + std::to_string(entry.first) + "_", 0) == 0)
             ignored_options.push_back(option_name);
       validate_unused_options(allow_unused, ignored_options);
@@ -442,7 +457,8 @@ int main(int argc, char **argv) {
         particles.configure(physics);
         ps::restore_state(restart, particles, field);
       }
-      const double q0 = restart.empty() ? particles.plasma_charge() : run.initial_charge;
+      const double q0 = restart.empty() ? particles.plasma_charge() + particles.surface_charge()
+                                       : run.initial_charge;
       run.initial_charge = q0;
       run.physics = particles.physics;
       ps::BalanceResult initial_balance;
@@ -514,7 +530,10 @@ int main(int argc, char **argv) {
         diagnostic << "step,time,particles,q_plasma,q_surface,q_electrode,charge_defect,kinetic_"
                       "energy,field_energy,absorbed_kinetic_energy,ksp_iterations,poisson_relative_"
                       "residual,solve_seconds,drift_seconds,q_external,external_energy,emitted_"
-                      "energy,reflection_heat,q_background,surface_hops,surface_slides,sliding_heat\n";
+                      "energy,reflection_heat,q_background,surface_hops,surface_slides,sliding_heat";
+        for (const auto &body : field.floating_charge)
+          diagnostic << ",floating_" << body.first << "_charge,floating_" << body.first << "_potential";
+        diagnostic << '\n';
         balance_log.open(output + "/load_balance.csv");
         ps::require(bool(balance_log), "Cannot write load balance log");
         balance_log << std::setprecision(17)
@@ -587,7 +606,10 @@ int main(int argc, char **argv) {
                      << solve_time << ',' << drift_time << ',' << q_external << ','
                      << external_energy << ',' << emitted_energy << ',' << reflection_heat << ','
                      << field.neutralizing_charge << ',' << hop_events[0] << ',' << hop_events[1]
-                     << ',' << sliding_heat << '\n';
+                     << ',' << sliding_heat;
+          for (const auto &body : field.floating_charge)
+            diagnostic << ',' << body.second << ',' << field.floating_potential.at(body.first);
+          diagnostic << '\n';
           diagnostic.flush();
           ps::require(bool(diagnostic), "Diagnostics write failed");
         }

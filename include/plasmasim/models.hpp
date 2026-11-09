@@ -28,6 +28,7 @@ struct Physics {
   int photo_shadow_samples = 65; // centroid plus 64 fixed equal-area strata
   std::vector<Species> species;
   std::map<int, SurfaceLaw> surfaces;
+  std::map<int, double> floating; // tag -> initial total charge, normalized units
   V3 magnetic{}; // Uniform, fixed B, in me/(e*t0).
   std::uint64_t seed = 42;
   SurfaceLaw surface(int tag) const;

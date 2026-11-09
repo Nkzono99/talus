@@ -181,7 +181,11 @@ struct ExteriorKernel {
   }
 };
 Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_faces,
-                   bool matrix_free, const std::vector<PetscInt> &fixed) {
+                   bool matrix_free, const std::vector<PetscInt> &fixed,
+                   const std::function<PetscInt(PetscInt)> &dof) {
+  PetscInt owned_nodes, global_nodes;
+  PS_PETSC(VecGetLocalSize(phi, &owned_nodes));
+  PS_PETSC(VecGetSize(phi, &global_nodes));
   for (int periodic : m.options.periodic)
     require(!periodic, "Free-space Green function cannot be combined with periodic directions");
   std::vector<Triangle> local;
@@ -192,7 +196,7 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
         int j = 0;
         for (int i = 0; i < 4; ++i)
           if (i != face) {
-            t.gid[j] = c.gid[i];
+            t.gid[j] = dof ? dof(c.gid[i]) : c.gid[i];
             t.x[j++] = c.x[i];
             t.center = t.center + (1. / 3) * c.x[i];
           }
@@ -226,7 +230,7 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
       data.push_back(-local[j].area / 3);
     }
   PS_PETSC(MatCreate(m.comm, &coupling));
-  PS_PETSC(MatSetSizes(coupling, m.owned_nodes, count, m.global_nodes, total));
+  PS_PETSC(MatSetSizes(coupling, owned_nodes, count, global_nodes, total));
   PS_PETSC(MatSetType(coupling, MATAIJ));
   PS_PETSC(MatSetPreallocationCOO(coupling, row.size(), row.data(), col.data()));
   PS_PETSC(MatSetValuesCOO(coupling, data.data(), ADD_VALUES));
@@ -234,12 +238,12 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
   PS_PETSC(VecCreateMPI(m.comm, count, total, &flux));
   PS_PETSC(VecDuplicate(flux, &zero));
   if (matrix_free) {
-    require(m.global_nodes <= std::numeric_limits<PetscInt>::max() - total,
+    require(global_nodes <= std::numeric_limits<PetscInt>::max() - total,
             "Exterior block exceeds PETSc index range");
     kernel = std::make_unique<ExteriorKernel>(m, stiffness, coupling, phi, flux, std::move(local),
                                               counts);
-    PS_PETSC(MatCreateShell(m.comm, m.owned_nodes + count, m.owned_nodes + count,
-                            m.global_nodes + total, m.global_nodes + total, kernel.get(), &block));
+    PS_PETSC(MatCreateShell(m.comm, owned_nodes + count, owned_nodes + count,
+                            global_nodes + total, global_nodes + total, kernel.get(), &block));
     PS_PETSC(MatShellSetOperation(block, MATOP_MULT,
                                   reinterpret_cast<void (*)(void)>(ExteriorKernel::mult)));
     PS_PETSC(MatShellSetOperation(block, MATOP_CREATE_VECS,
@@ -278,7 +282,7 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
     PS_PETSC(MatAssemblyEnd(single_layer, MAT_FINAL_ASSEMBLY));
     // Exterior trace: (1/2 - K_BEM) phi + V t = 0, phi(infinity)=0.
     PS_PETSC(MatCreate(m.comm, &trace));
-    PS_PETSC(MatSetSizes(trace, count, m.owned_nodes, total, m.global_nodes));
+    PS_PETSC(MatSetSizes(trace, count, owned_nodes, total, global_nodes));
     PS_PETSC(MatSetType(trace, MATAIJ));
     PS_PETSC(MatSetPreallocationCOO(trace, row.size(), row.data(), col.data()));
     PS_PETSC(MatSetValuesCOO(trace, data.data(), ADD_VALUES));

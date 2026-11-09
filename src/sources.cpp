@@ -28,38 +28,42 @@ void ParticleSet::configure(Physics model) {
   model.validate();
   long double local_volume = 0, volume_all = 0;
   double count = 0;
-  std::vector<double> areas(51, 0);
+  std::map<int, double> areas;
+  for (const auto &s : model.species)
+    for (int tag : s.inflow_tags) areas.emplace(tag, 0.);
+  for (const auto &law : model.surfaces) areas.emplace(law.first, 0.);
+  for (const auto &body : model.floating) areas.emplace(body.first, 0.);
   for (const auto &c : mesh.cells)
     if (c.material == 1) {
       local_volume += c.volume;
       count += 1;
       for (int face = 0; face < 4; ++face) {
         const int tag = c.boundary[face];
-        if (tag > 0 && tag < static_cast<int>(areas.size()))
-          areas[tag] += c.area(face);
+        if (areas.count(tag)) areas[tag] += c.area(face);
       }
     }
   MPI_Allreduce(&local_volume, &volume_all, 1, MPI_LONG_DOUBLE, MPI_SUM, mesh.comm);
   const double volume = static_cast<double>(volume_all);
   count = global_sum(count, mesh.comm);
   require(volume > 0 && count > 0, "Particle model requires a plasma volume");
-  std::vector<double> all_areas(areas.size());
-  MPI_Allreduce(areas.data(), all_areas.data(), mpi_count(areas.size()), MPI_DOUBLE, MPI_SUM,
-                mesh.comm);
+  for (auto &area : areas) area.second = global_sum(area.second, mesh.comm);
   for (auto &s : model.species) {
     if (s.macro_weight == 0)
       s.macro_weight = (s.density > 0 ? s.density : 1.) * volume / (count * std::max(1, s.ppc));
     for (int tag : s.inflow_tags)
-      require(tag < static_cast<int>(all_areas.size()) && all_areas[tag] > 0,
+      require(areas.at(tag) > 0,
               "Inflow tag is absent from plasma boundary");
   }
   for (const auto &entry : model.surfaces) {
     const auto &law = entry.second;
     if (law.photo_flux > 0 || law.thermal_flux > 0 || law.yield_max > 0)
-      require(entry.first < static_cast<int>(all_areas.size()) && all_areas[entry.first] > 0,
+      require(areas.at(entry.first) > 0,
               "Emission tag is absent from plasma boundary");
   }
   physics = std::move(model);
+  floating_charge.clear();
+  for (const auto &body : physics.floating)
+    floating_charge[body.first] = mesh.rank == 0 ? body.second : 0.;
   observables.configure(mesh, physics.species.size());
   configure_photo_shadowing(*this);
 }
@@ -140,6 +144,11 @@ void ParticleSet::initialize(Physics model) {
 }
 void ParticleSet::surface_transfer(int ci, int face, const V3 &x, double charge) {
   const auto &c = mesh.cells.at(ci);
+  const auto body = floating_charge.find(c.boundary[face]);
+  if (body != floating_charge.end()) {
+    body->second += charge;
+    return;
+  }
   if (c.boundary[face] == 10 || c.boundary[face] == 11) {
     electrode_charge += charge;
     return;

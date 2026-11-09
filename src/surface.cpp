@@ -16,7 +16,8 @@ void SurfaceOptions::validate() const {
           "-surface_average_reset_every requires -surface_average_start");
 }
 bool observable_face(const Cell &c, int face) {
-  return c.material == 1 && c.boundary[face] > 0 && c.boundary[face] != 40;
+  return (c.material == 1 && c.boundary[face] > 0 && c.boundary[face] != 40) ||
+         valid_floating_tag(c.boundary[face]);
 }
 namespace {
 // Assemble a node sum and gather only this rank's local nodes, including ghosts.
@@ -51,7 +52,7 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
     std::array<double, 4> a{};
     const auto &c = mesh.cells[ci];
     for (int f = 0; f < 4; ++f)
-      if (observable_face(c, f))
+      if (c.material == 1 && observable_face(c, f))
         for (int i = 0; i < 4; ++i)
           if (i != f) a[i] += c.area(f) / 3;
     return a;
@@ -81,13 +82,36 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
     result.flux[i] = result.area[i] > 0 ? result.flux[i] / result.area[i] : 0;
     result.sigma[i] = result.area[i] > 0 ? result.sigma[i] / result.area[i] : 0;
   }
+  if (!field.options.floating.empty()) {
+    result.body_area = node_sum(field, [&](std::size_t ci) {
+      std::array<double, 4> a{};
+      const auto &c = mesh.cells[ci];
+      for (int f = 0; f < 4; ++f) if (field.options.floating.count(c.boundary[f]))
+        for (int i = 0; i < 4; ++i) if (i != f) a[i] += c.area(f) / 3;
+      return a;
+    });
+    // The unmerged consistent flux includes dielectric contact. Subtract all
+    // imposed loads so a nearby dielectric sheet is not counted as body charge.
+    result.body_sigma = node_sum(field, [&](std::size_t ci) {
+      std::array<double, 4> a{};
+      const auto &c = mesh.cells[ci];
+      for (int i = 0; i < 4; ++i) {
+        a[i] = -field.epsilon(c) * c.volume * dot(c.grad[i], field.electric[ci]) -
+               field.plasma_load.at(ci)[i] - background_density * c.volume / 4;
+        for (const auto &face : particles.surface[ci]) a[i] -= face[i];
+      }
+      return a;
+    });
+    for (std::size_t i = 0; i < result.body_area.size(); ++i)
+      result.body_sigma[i] = result.body_area[i] > 0 ? result.body_sigma[i] / result.body_area[i] : 0.;
+  }
   result.filtered = result.flux;
   if (filter) {
     result.filtered = node_sum(field, [&](std::size_t ci) {
       std::array<double, 4> a{};
       const auto &c = mesh.cells[ci];
       for (int f = 0; f < 4; ++f)
-        if (observable_face(c, f)) {
+        if (c.material == 1 && observable_face(c, f)) {
           double total = 0;
           for (int i = 0; i < 4; ++i)
             if (i != f) total += result.flux[c.node[i]];
@@ -114,8 +138,9 @@ std::array<double, 4> face_fields(const Field &field, const SurfaceFields &value
 }
 double face_sigma(const Mesh &mesh, const SurfaceFields &values, int ci, int face) {
   double result = 0;
+  const auto &sigma = valid_floating_tag(mesh.cells[ci].boundary[face]) ? values.body_sigma : values.sigma;
   for (int i = 0; i < 4; ++i)
-    if (i != face) result += values.sigma[mesh.cells[ci].node[i]] / 3;
+    if (i != face) result += sigma[mesh.cells[ci].node[i]] / 3;
   return result;
 }
 void SurfaceObservables::configure(const Mesh &mesh, std::size_t species) {

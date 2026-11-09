@@ -148,9 +148,11 @@ JSON は展開済み設定、入力 TOML/OBJ とメッシュの SHA256、Gmsh �
 体積誤差の小ささだけで表面電場・電流の収束を判定しない。
 
 すべての物体は material 2、プラズマは material 1、誘電体界面は tag 30。
-**物体ごとの誘電率・表面則、浮遊導体はまだない**。共通の `-epsilon` と
+この `make_geometry.py` の誘電体シーンには共通の `-epsilon` と
 `-surface_30_*` が全物体へ適用され、局所自由電荷は各界面に蓄積する。
 地面に接した誘電体には、後述の terrain generator または既存の slab generator を使う。
+浮遊導体は後述の terrain generator の hole、または外部Gmshの穴と
+`-floating_tags` で指定する（[浮遊導体](floating_conductors.md)）。
 物体間・地形の光の遮蔽は、方向付き光源で既定の `-photo_shadowing true` により計算する。
 面積標本・周期像・精度の仕様は [光電子の幾何学的遮蔽](photo_shadowing.md) を参照。
 
@@ -232,7 +234,8 @@ SI 単位文字列には `lambda_D_m` が必要。長さ、格子幅、OBJ の�
 solver の `-epsilon` に渡す。地面と全誘電体物体の誘電率は共通。
 
 `ground.kind="hole"` は固体内部をメッシュから除く。この場合は
-`boundary_tag=20`（壁）または `10`（固定電位面）を指定する。`bottom_tag` は使えない。
+`boundary_tag=20`（壁）、`10`（固定電位面）、または非予約の正整数（浮遊導体）を指定する。
+`bottom_tag` は使えない。
 底面を含む固体体積自体が存在しないため、pit がなければメッシュ下端は z=0 となる。
 誘電体地面では `boundary_tag` を指定せず、`bottom_tag=10` または `20` を選ぶ。
 tag 10 の電位は `-voltage_bottom 0` で接地する。
@@ -270,8 +273,13 @@ raised rim は開口半径 a から外側 a+w まで、高さ h から0へ直線
 `rim_height` と `rim_width` は両方0、または両方正にする。
 
 boulder/OBJ の `material="dielectric"` が既定。`material="hole"` は内部を除き、
-`boundary_tag=10`（既定）または20を付ける。これは固定電位の導体状境界であり、
-浮遊導体・物体単位の電荷再分配モデルではない。
+`boundary_tag=10`（既定、固定電位）、20（反射壁）、または12/13/123などの
+非予約タグ（浮遊導体）を付ける。1,2,11,30,40,50はholeタグとして拒否する。
+浮遊タグは診断JSONの `solver_options.floating_tags` とCLI案内へ出力される。
+solverにも `-floating_tags 12,13` を渡す。初期電荷は `-floating_12_charge Q0`（既定0）。
+同じタグの全表面が単一の等電位導体になるため、独立した物体には別のタグを使う。
+誘電体に一部埋まった例は `cases/geometry/floating_boulder.toml`。
+固定電位面と浮遊導体、または異なる浮遊導体が同じ節点を共有するとsolverは拒否する。
 `burial_fraction` は鉛直全高のうち支持面下に入れる割合（0以上1未満）。
 `on="crater_name"` または正の step の名前を指定すると、水平中心での支持面の高さを使う。
 支持 feature は先に定義する。その他は z=0 に置く。

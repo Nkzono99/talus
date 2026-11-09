@@ -1,6 +1,7 @@
 #pragma once
 #include "mesh.hpp"
 #include <memory>
+#include <functional>
 
 namespace ps {
 struct ExteriorKernel;
@@ -13,7 +14,8 @@ class Exterior {
 
 public:
   Exterior(const Mesh &, Mat stiffness, Vec phi, Vec load, int max_faces, bool matrix_free = false,
-           const std::vector<PetscInt> &fixed = {});
+           const std::vector<PetscInt> &fixed = {},
+           const std::function<PetscInt(PetscInt)> &dof = {});
   ~Exterior();
   Exterior(const Exterior &) = delete;
   Exterior &operator=(const Exterior &) = delete;

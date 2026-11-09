@@ -203,8 +203,8 @@ RawMesh read_gmsh(const std::string &path) {
           m.cells.push_back({v, physical});
         } else if (type == 2) {
           require(physical == 10 || physical == 11 || physical == 20 || physical == 30 ||
-                      physical == 50,
-                  "Unknown surface physical tag");
+                      physical == 50 || valid_floating_tag(physical),
+                  "Unknown/reserved surface physical tag");
           Face key = {v[0], v[1], v[2]};
           std::sort(key.begin(), key.end());
           require(m.faces.emplace(key, physical).second, "Duplicate surface triangle");
@@ -411,6 +411,7 @@ Mesh distribute(RawMesh raw, MPI_Comm comm, MeshOptions options) {
         node_owner[v] = std::min(node_owner[v], r);
     }
     std::vector<std::vector<int>> graph(nc);
+    std::map<int, int> body_cell;
     for (const auto &entry : adjacent) {
       const auto &refs = entry.second;
       require(refs.size() <= 2, "Non-manifold face");
@@ -443,9 +444,21 @@ Mesh distribute(RawMesh raw, MPI_Comm comm, MeshOptions options) {
           graph[c].push_back(other);
           continue;
         }
-        require(tag == 10 || tag == 11 || tag == 20 || tag == 50,
-                "Every exterior face needs physical tag 10, 11, 20 or 50");
+        const bool floating = std::find(options.floating_tags.begin(), options.floating_tags.end(),
+                                        tag) != options.floating_tags.end();
+        require(tag == 10 || tag == 11 || tag == 20 || tag == 50 || floating,
+                "Every exterior face needs tag 10, 11, 20, 50 or a declared -floating_tags tag");
         const auto [c, f] = refs[0];
+        // A conducting shell can separate plasma volumes. Its single unknown
+        // connects those components algebraically, even without a volume cell.
+        if (floating) {
+          require(valid_floating_tag(tag), "Floating tag collides with a reserved tag");
+          const auto entry = body_cell.emplace(tag, c);
+          if (!entry.second) {
+            graph[c].push_back(entry.first->second);
+            graph[entry.first->second].push_back(c);
+          }
+        }
         cells[c].neighbor_rank[f] = -1;
         cells[c].neighbor_cell[f] = -1;
         cells[c].neighbor_order[f] = -1;
@@ -467,7 +480,7 @@ Mesh distribute(RawMesh raw, MPI_Comm comm, MeshOptions options) {
           visited[c] = true;
           queue.push_back(c);
         }
-    require(queue.size() == cells.size(), "Mesh must be face-connected");
+    require(queue.size() == cells.size(), "Mesh must be connected through faces or floating bodies");
     for (std::size_t v = 0; v < nv; ++v) {
       require(node_owner[v] < m.size, "Unused mesh vertex");
       const auto canonical = root(v);

@@ -1,4 +1,5 @@
 #include "plasmasim/models.hpp"
+#include "plasmasim/mesh.hpp"
 #include <algorithm>
 #include <iomanip>
 #include <set>
@@ -33,6 +34,7 @@ std::vector<int> tags(const std::string &key, const std::vector<int> &defaults =
   PS_PETSC(PetscOptionsGetIntArray(nullptr, nullptr, key.c_str(), values, &count, &set));
   if (!set)
     return defaults;
+  require(key != "-floating_tags" || count > 0, "-floating_tags requires at least one tag");
   require(count < 1024, "Too many tags in " + key);
   std::vector<int> result;
   for (PetscInt i = 0; i < count; ++i) {
@@ -160,6 +162,11 @@ bool Physics::reservoir(int tag) const {
   return false;
 }
 void Physics::validate() const {
+  for (const auto &body : floating) {
+    require(valid_floating_tag(body.first), "Floating tag collides with a reserved tag");
+    require(is_finite(body.second), "Nonfinite floating initial charge");
+    require(!reservoir(body.first), "Floating conductor cannot be an inflow reservoir");
+  }
   require(photo_shadow_samples >= 1 && photo_shadow_samples <= 1048577,
           "-photo_shadow_samples must be in [1,1048577]");
   require(!species.empty() && species.size() <= 1024, "nspecies must be in [1,1024]");
@@ -199,6 +206,8 @@ Physics read_physics(int ppc, double density, double ion_mass, double ion_temper
   result.equal_weight = std::string(loading) == "equal";
   result.seed = seed;
   result.magnetic = vector("-magnetic_field", {});
+  for (int tag : tags("-floating_tags"))
+    result.floating[tag] = real("-floating_" + std::to_string(tag) + "_charge", 0);
   const int count = integer("-nspecies", 2);
   require(count > 0 && count <= 1024, "nspecies must be in [1,1024]");
   for (int i = 0; i < count; ++i) {
@@ -222,7 +231,11 @@ Physics read_physics(int ppc, double density, double ion_mass, double ion_temper
     s.inflow_tags = tags(prefix + "inflow_tags");
     result.species.push_back(s);
   }
-  for (int tag : tags("-surface_tags", {10, 11, 20, 30, 50})) {
+  auto surface_tags = tags("-surface_tags", {10, 11, 20, 30, 50});
+  for (const auto &body : result.floating) surface_tags.push_back(body.first);
+  std::sort(surface_tags.begin(), surface_tags.end());
+  surface_tags.erase(std::unique(surface_tags.begin(), surface_tags.end()), surface_tags.end());
+  for (int tag : surface_tags) {
     auto law = result.surface(tag);
     const std::string prefix = "-surface_" + std::to_string(tag) + "_";
     law.specular = real(prefix + "specular", law.specular);
@@ -249,6 +262,7 @@ std::string Physics::options() const {
   if (laws.empty())
     for (int tag : {10, 11, 20, 30, 50})
       laws.emplace(tag, surface(tag));
+  for (const auto &body : floating) laws.emplace(body.first, surface(body.first));
   std::ostringstream out;
   out << std::setprecision(17);
   const auto vector_out = [&](const V3 &v) { out << v[0] << ',' << v[1] << ',' << v[2] << '\n'; };
@@ -305,6 +319,17 @@ std::string Physics::options() const {
   out << "-init_weight " << (equal_weight ? "equal" : "volume") << '\n';
   out << "-photo_shadowing " << (photo_shadowing ? "true" : "false") << '\n'
       << "-photo_shadow_samples " << photo_shadow_samples << '\n';
+  if (!floating.empty()) {
+    out << "-floating_tags ";
+    bool first = true;
+    for (const auto &body : floating) {
+      out << (first ? "" : ",") << body.first;
+      first = false;
+    }
+    out << '\n';
+    for (const auto &body : floating)
+      out << "-floating_" << body.first << "_charge " << body.second << '\n';
+  }
   return out.str();
 }
 V3 boris_velocity(const V3 &v, const V3 &e, const V3 &b, double qm, double dt) {

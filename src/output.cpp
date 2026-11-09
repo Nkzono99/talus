@@ -87,9 +87,9 @@ void write_output(const Mesh &m, const Field &f, const ParticleSet &p, const std
   require(bool(out), "Field output failed");
   std::vector<std::pair<int, int>> faces;
   for (std::size_t c = 0; c < m.cells.size(); ++c)
-    if (m.cells[c].material == 1)
       for (int face = 0; face < 4; ++face)
-        if (m.cells[c].boundary[face] == 30)
+        if ((m.cells[c].material == 1 && m.cells[c].boundary[face] == 30) ||
+            f.options.floating.count(m.cells[c].boundary[face]))
           faces.emplace_back(static_cast<int>(c), face);
   std::ofstream surface(dir + "/surface_" + piece(step, m.rank) + ".vtp");
   require(bool(surface), "Cannot write surface output");
@@ -117,6 +117,9 @@ void write_output(const Mesh &m, const Field &f, const ParticleSet &p, const std
   end_array(surface);
   surface << "</Polys><CellData>\n";
   const auto surface_values = surface_fields(f, p, p.observables.options.filter);
+  begin_array(surface, "boundary_tag", "Int32");
+  for (auto [ci, face] : faces) surface << m.cells[ci].boundary[face] << ' ';
+  end_array(surface);
   begin_array(surface, "charge");
   for (auto [ci, face] : faces) {
     const double q = m.cells[ci].area(face) * face_sigma(m, surface_values, ci, face);
@@ -183,6 +186,7 @@ void write_output(const Mesh &m, const Field &f, const ParticleSet &p, const std
           "byte_order=\"LittleEndian\"><PPolyData GhostLevel=\"0\"><PPoints>\n";
     p_array(sm, "Points", "Float64", 3);
     sm << "</PPoints><PCellData>\n";
+    p_array(sm, "boundary_tag", "Int32");
     p_array(sm, "charge");
     p_array(sm, "sigma_mean");
     p_array(sm, "E_normal_plasma");

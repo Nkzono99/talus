@@ -41,7 +41,12 @@ struct Cell {
 };
 struct MeshOptions {
   std::array<int, 3> periodic{};
+  std::vector<int> floating_tags{};
 };
+inline bool valid_floating_tag(int tag) {
+  return tag > 0 && tag != 1 && tag != 2 && tag != 10 && tag != 11 &&
+         tag != 20 && tag != 30 && tag != 40 && tag != 50;
+}
 struct Mesh {
   MPI_Comm comm = MPI_COMM_WORLD;
   int rank = 0, size = 1;

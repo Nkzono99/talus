@@ -30,6 +30,9 @@ struct ParticleSet {
   std::vector<CellSurface> surface;
   std::vector<std::uint64_t> birth_counter;
   Physics physics;
+  // Rank-local shares; their global sum is the body's total charge. Repartition
+  // does not move these scalar shares; restart assigns the total to rank zero.
+  std::map<int, double> floating_charge;
   SurfaceObservables observables;
   double electrode_charge = 0, absorbed_energy = 0;
   double external_charge = 0, external_energy = 0, emitted_energy = 0, reflection_heat = 0;
@@ -59,6 +62,7 @@ struct ParticleSet {
   void drift(double dt, bool prepared = false, const Field *field = nullptr);
   double plasma_charge() const;
   double surface_charge() const;
+  std::map<int, double> body_charges() const;
   double kinetic_energy() const;
   std::uint64_t count() const;
 };

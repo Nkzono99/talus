@@ -48,6 +48,10 @@ def compare(reference, candidate, atol, rtol):
         keys += ["particles/" + name for name in a["particles"]]
         if int(a["run/schema_step_flags"][0]) == 2:
             keys.append("configuration/random_algorithm")
+        for key in ("run/floating_tags", "run/floating_charge", "run/floating_potential"):
+            assert (key in a) == (key in b), f"{key}: floating state presence differs"
+            if key in a:
+                keys.append(key)
         for key in keys:
             x, y = a[key][()], b[key][()]
             if key == "run/schema_step_flags":
@@ -85,6 +89,7 @@ def compare(reference, candidate, atol, rtol):
             ledger = f["run/ledger"][()]
             defect = float(np.dot(f["particles/charge"][()], f["particles/weight"][()])
                            + np.sum(f["cells/surface_load"][()]) + ledger[0] - ledger[2]
+                           + (np.sum(f["run/floating_charge"][()]) if "run/floating_charge" in f else 0.)
                            - f["run/parameters"][4])
             assert abs(defect) < 1e-10, f"charge defect {defect}"
             report["charge_defect"].append(defect)

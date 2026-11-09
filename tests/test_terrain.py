@@ -60,7 +60,8 @@ def inspect_mesh(path, periodic=(True, True)):
             else:
                 assert face not in tagged
         elif face in tagged:
-            assert tagged.pop(face) in (10, 11, 20, 50)
+            tag = tagged.pop(face)
+            assert tag in (10, 11, 20, 50) or (tag > 0 and tag not in (1, 2, 30, 40))
         else:
             unmatched[face] = mats[0]
     assert not tagged
@@ -213,6 +214,23 @@ boundary_tag=10
             self.assertAlmostEqual(area[20], 56., places=8)
             self.assertEqual(r['solver_options']['inflow_tags'], [])
             self.assertEqual(set(r['periodic_matching']), {'y'})
+
+    def test_floating_hole_tags(self):
+        feature = '''[[features]]
+shape="boulder"
+center=[0.0,0.0]
+radius=0.4
+burial_fraction=0.25
+material="hole"
+boundary_tag=123
+'''
+        result = self.build(features=feature)
+        _, areas, _ = inspect_mesh(self.output)
+        self.assertGreater(areas[123], 0.)
+        self.assertEqual(result['solver_options']['floating_tags'], [123])
+        for tag in (0, 1, 2, 11, 30, 40, 50, -12, 12.5, True):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                self.build(features=feature.replace('boundary_tag=123', f'boundary_tag={str(tag).lower()}'))
 
     def test_steps_and_trench(self):
         for shape, height in (('step', 'height=0.5'), ('step', 'height=-0.5'), ('trench', 'depth=0.5')):

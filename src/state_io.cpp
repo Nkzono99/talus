@@ -292,6 +292,7 @@ void run_metadata(File &file, RunState &state) {
     PS_PETSC(PetscOptionsDestroy(&options));
     require(state.physics.options() == config, "Physics checkpoint options did not round-trip");
   }
+  state.field.floating = state.physics.floating;
   if (file.writing || H5Lexists(file.file, "/configuration/surface_options", H5P_DEFAULT) > 0) {
     std::vector<double> settings{state.surface.average_start, state.surface.reset_every,
                                   static_cast<double>(state.surface.filter)};
@@ -476,6 +477,18 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
   state.physics = p.physics;
   state.surface = p.observables.options;
   run_metadata(f, state);
+  if (!p.floating_charge.empty()) {
+    std::vector<int> tags;
+    std::vector<double> charges, potentials;
+    for (const auto &body : p.body_charges()) {
+      tags.push_back(body.first);
+      charges.push_back(body.second);
+      potentials.push_back(field.floating_potential.at(body.first));
+    }
+    f.metadata("/run/floating_tags", tags);
+    f.metadata("/run/floating_charge", charges);
+    f.metadata("/run/floating_potential", potentials);
+  }
   // Only tiny scalar metadata is copied here; cell/field/particle datasets stay distributed.
   Mesh metadata;
   metadata.size = m.size;
@@ -560,9 +573,8 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
                        [&](auto i, auto) { return p.particles[i].mass; });
   std::vector<std::pair<int, int>> faces;
   for (std::size_t i = 0; i < m.cells.size(); ++i)
-    if (m.cells[i].material == 1)
       for (int j = 0; j < 4; ++j)
-        if (m.cells[i].boundary[j] > 0 && m.cells[i].boundary[j] != 40)
+        if (observable_face(m.cells[i], j))
           faces.emplace_back(i, j);
   const auto face_offsets = offsets(faces.size(), m);
   const auto nf = face_offsets.back(), face_first = face_offsets[m.rank], face_count = faces.size();
@@ -628,7 +640,12 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
   for (int k = 0; k < 4; ++k)
     write_values<double>(f, std::string("/surface/") + node_names[k], 3 * nf, 3 * face_first, 3 * face_count, 1,
         [&](auto i, auto) { auto [ci, face] = faces[i / 3];
-          return (*node_values[k])[m.cells[ci].node[i % 3 + (i % 3 >= static_cast<std::size_t>(face))]]; });
+          const auto node = m.cells[ci].node[i % 3 + (i % 3 >= static_cast<std::size_t>(face))];
+          if (field.options.floating.count(m.cells[ci].boundary[face])) {
+            if (k == 0) return values.body_area[node];
+            if (k == 3) return values.body_sigma[node];
+          }
+          return (*node_values[k])[node]; });
   const auto ns = p.physics.species.size();
   const auto ledger_at = [&](std::size_t i, std::size_t si) -> const SpeciesLedger & {
     auto [ci, face] = faces[i];
@@ -862,6 +879,26 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
   PS_PETSC(VecGetArray(field.phi, &phi));
   std::copy(potential.begin(), potential.end(), phi);
   PS_PETSC(VecRestoreArray(field.phi, &phi));
+  field.restore_potential();
+  if (!p.floating_charge.empty()) {
+    std::vector<int> tags;
+    std::vector<double> charges, potentials;
+    f.metadata("/run/floating_tags", tags);
+    f.metadata("/run/floating_charge", charges);
+    f.metadata("/run/floating_potential", potentials);
+    require(tags.size() == p.floating_charge.size() && charges.size() == tags.size() &&
+                potentials.size() == tags.size(), "Invalid floating checkpoint datasets");
+    field.gather();
+    std::size_t j = 0;
+    for (auto &body : p.floating_charge) {
+      require(tags[j] == body.first && is_finite(charges[j]) && is_finite(potentials[j]),
+              "Invalid floating checkpoint tag/charge/potential");
+      require(std::abs(field.floating_potential.at(body.first) - potentials[j]) <
+                  1e-11 * std::max(1., std::abs(potentials[j])), "Floating checkpoint potential mismatch");
+      body.second = m.rank == 0 ? charges[j] : 0.;
+      field.floating_charge[body.first] = charges[j++];
+    }
+  }
   const auto np = f.shape("/particles/id").at(0);
   const auto part = partition(f, "/partition/particles", np);
   const auto start = part[m.rank], n = part[m.rank + 1] - start;

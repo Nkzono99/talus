@@ -9,7 +9,8 @@ C++17 / MPI + OpenMP / PETSc / parallel HDF5 を使い、プラズマと誘電�
 一様固定磁場、周期境界、自由空間電位、表面反射・散乱・エネルギー損失、
 並列 HDF5 と rank 数を変更できる restart を実装した。
 乱数は本家PCG C++の `pcg64` を使用し、粒子ごとの128-bit状態を保存する。
-動的 AMR、Maxwell 更新、浮遊導体、体積衝突は未実装。
+浮遊導体は物体ごとの単一電位と全電荷拘束で扱う。
+動的 AMR、Maxwell 更新、体積衝突は未実装。
 MPI 領域分割と rank 内 OpenMP に対応し、組込メッシュは初期生成から分散する。
 外部 Gmsh の初回読込と自由空間境界の計算量には、引き続き大規模化の制約がある。
 
@@ -18,6 +19,7 @@ MPI 領域分割と rank 内 OpenMP に対応し、組込メッシュは初期�
 - [検証結果と実行記録](docs/validation.md)
 - [粒子数を考慮する負荷分散と測定](docs/load_balancing.md)
 - [流入・表面物理・周期/自由空間境界・restart の設定](docs/es_extensions.md)
+- [浮遊導体の設定・電荷・検証](docs/floating_conductors.md)
 - [拡張機能の検証記録](docs/es_validation.md)
 - [MPI/OpenMP・分散メッシュ・メモリ削減の設定](docs/hybrid_parallel.md)
 - [optimized PETSc・性能設定・粒子メモリ・大規模移送の上限](docs/performance.md)
@@ -127,6 +129,8 @@ tssrun -p gr20001c -t 0:10:00 --rsc p=4:t=1:c=1 \
 | `-restart` | 省略 | 完了した `.h5` から再開。`-steps` は絶対最終 step |
 | `-periodic` | `0,0,0` | x/y/z の対応面を周期化 |
 | `-free_space` | false | 外側の閉境界で外部 Laplace 問題を結合。内部の穴の導体タグ・電位は維持 |
+| `-floating_tags` | なし | 浮遊導体の面タグ（例 `12,13`）、1タグにつき1電位 |
+| `-floating_<tag>_charge` | 0 | 導体の初期全自由電荷。吸収・放出で更新 |
 | `-allow_unused_options` | false | trueなら未使用・モード不適合オプションを警告にして続行 |
 | `-bem_matrix_free` | false | 境界行列を保存せず、rank 間の巡回データから演算 |
 | `-balance_initial` | true | 初期粒子数に応じて担当要素を調整 |
@@ -155,6 +159,7 @@ mpiexec -n 4 ./build/plasmasim -mesh runs/objects.msh \
 
 Gmsh の tetra 接続を入力し、物体形状や局所細分化を変更できる。
 体積タグ 1=plasma、2=dielectric。外部面タグは 10/11=固定電位、20=絶縁壁、50=開放。
+浮遊導体の内部は穴とし、面に `-floating_tags` で宣言した非予約タグを付ける。
 共有節点を持つ conforming な誘電体界面が必要。
 interface tag 30 は省略可能。詳細は [入力契約](docs/design.md#メッシュ材料の入力契約)。
 
@@ -183,18 +188,20 @@ MPI solver は別の `tssrun ... --rsc p=4:t=1:c=1` で起動する。
 
 - `diagnostics.csv`: 粒子数、電荷収支、エネルギー、Poisson 残差、計算時間。
   捕捉反射の累積 `surface_hops`, `surface_slides`, `sliding_heat` も記録し、各行をflushする。
+  浮遊導体がある場合はタグ別の `floating_<tag>_charge` / `floating_<tag>_potential` を加える。
 - `load_balance.csv`: 再分割前後の不均衡、移送数、所要時間。
 - `state_00000040.h5` / `.xdmf`: 並列保存した場・粒子・表面。ParaView では XDMF を開く。
   HDF5 は checkpoint としても使える。
   `/surface/lit_fraction` は光電子放出の面平均照明率。XDMF でも表示できる。
   現行schemaはPCG64のv2。旧SplitMixのv1は継続再開できず、`-mesh_state` による幾何の再利用に対応する。
-- `-output_format vtk` / `both` では従来の `field_*.pvtu`、界面の `surface_*.pvtp`、
+- `-output_format vtk` / `both` では `field_*.pvtu`、誘電体界面・浮遊導体面の `surface_*.pvtp`、
   rank 別 `particles_*csv` も出す。VTK/CSV からは再開しない。
 - `run_config.txt`, `physics.opts`, `summary.txt`: 実行・物理設定、並列分布、イベント数、時間。
   `summary.txt` は thread 数、rank の最大 peak RSS と peak RSS の合計も記録する。
 
-`sigma_mean` は面平均診断量。実際の場の計算には衝突位置に基づく三節点への
-電荷配置を用いる。HDF5 の `sigma` も同じ面平均量。rank 別 VTK pieces は
+`sigma_mean` は面平均診断量。誘電体の場の計算には衝突位置に基づく三節点への
+電荷配置を用いる。浮遊導体では物体全電荷を拘束し、面密度はconsistent fluxから出力する。
+HDF5 の `sigma` も同じ面平均量。rank 別 VTK pieces は
 master と同じ場所に保存する。出力先は実行ごとに分け、再開時は新しい `-output` を使う。
 
 ```bash

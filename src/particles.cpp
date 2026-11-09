@@ -82,6 +82,8 @@ void ParticleSet::initialize(int ppc, double density, double ion_mass, double io
 }
 void ParticleSet::deposit(Field &field) const {
   field.clear_load();
+  require(field.options.floating == physics.floating, "Particle/field floating configuration mismatch");
+  field.floating_charge = body_charges();
   std::vector<FaceLoad> load(mesh.cells.size());
   // A stable cell index needs O(Nparticles+Ncells) storage, independent of the
   // number of threads. Avoid thread-private copies of the complete charge mesh.
@@ -422,7 +424,13 @@ double ParticleSet::surface_charge() const {
     for (const auto &f : c)
       for (double v : f)
         q += v;
+  for (const auto &body : floating_charge) q += body.second;
   return global_sum(q, mesh.comm);
+}
+std::map<int, double> ParticleSet::body_charges() const {
+  auto charges = floating_charge;
+  for (auto &body : charges) body.second = global_sum(body.second, mesh.comm);
+  return charges;
 }
 double ParticleSet::kinetic_energy() const {
   double k = 0;
