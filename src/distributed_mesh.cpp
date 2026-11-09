@@ -33,16 +33,18 @@ void morton_partition(Mesh &m) {
   for (int i = 0; i < n; ++i)
     sample.push_back(key(m.cells[(2 * i + 1) * m.cells.size() / (2 * n)]));
   std::vector<int> counts(m.size), displacements(m.size);
-  int bytes = mpi_count(sample.size() * sizeof(SortKey));
-  MPI_Allgather(&bytes, 1, MPI_INT, counts.data(), 1, MPI_INT, m.comm);
-  int total = 0;
+  const int count_samples = mpi_count(sample.size());
+  MPI_Allgather(&count_samples, 1, MPI_INT, counts.data(), 1, MPI_INT, m.comm);
+  std::size_t total = 0;
   for (int r = 0; r < m.size; ++r) {
-    displacements[r] = total;
+    displacements[r] = mpi_count(total);
     total += counts[r];
   }
-  std::vector<SortKey> samples(total / sizeof(SortKey));
-  MPI_Allgatherv(sample.data(), bytes, MPI_BYTE, samples.data(), counts.data(),
-                 displacements.data(), MPI_BYTE, m.comm);
+  mpi_count(total);
+  std::vector<SortKey> samples(total);
+  const MpiRecord<SortKey> record;
+  MPI_Allgatherv(sample.data(), count_samples, record, samples.data(), counts.data(),
+                 displacements.data(), record, m.comm);
   std::sort(samples.begin(), samples.end());
   std::vector<SortKey> splitters;
   for (int r = 1; r < m.size; ++r)

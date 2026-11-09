@@ -20,6 +20,7 @@ MPI 領域分割と rank 内 OpenMP に対応し、組込メッシュは初期�
 - [流入・表面物理・周期/自由空間境界・restart の設定](docs/es_extensions.md)
 - [拡張機能の検証記録](docs/es_validation.md)
 - [MPI/OpenMP・分散メッシュ・メモリ削減の設定](docs/hybrid_parallel.md)
+- [optimized PETSc・性能設定・粒子メモリ・大規模移送の上限](docs/performance.md)
 - [ハイブリッド並列の検証と測定](docs/hybrid_validation.md)
 - [PCG64・stream割当・checkpoint互換性](docs/random_numbers.md)
 - [数値条件の起動時報告・捕捉反射・入力検査・異常終了の診断](docs/defect_fixes.md)
@@ -51,6 +52,10 @@ PETSc が見つからない場合は、インストール先の `lib/pkgconfig` 
 HDF5 が見つからない場合は `-DHDF5_ROOT=/path/to/parallel-hdf5` を指定する。
 PCGは本家ヘッダーをcommit固定で同梱しており、追加インストールやビルド時の通信は不要。
 IntelLLVMでは本体とコアライブラリに `-fp-model=precise` を指定し、NaN/Inf入力を拒否する。
+custom PETScは `-DPETSC_DIR=PREFIX` / `-DPETSC_ARCH=ARCH` または
+`-DPETSC_PKGCONFIG_DIR=DIR` で選べる。`-DPLASMASIM_XHOST=ON` はIntel CPU最適化の
+明示的な選択（既定OFF）。ヘッダーと実行時ライブラリをそろえる手順は
+[性能設定](docs/performance.md)を参照。
 
 KUDPC ではログインノードからコンパイル・テスト・解析を直接実行しない。
 この checkout で確認した環境は SysC、PrgEnvIntel/2023、PETSc 3.22.4、parallel HDF5 1.12.2。
@@ -89,6 +94,10 @@ tssrun -p gr20001c -t 0:10:00 --rsc p=4:t=1:c=1 \
 粒子の流入を持たない transient case であり、定常 sheath の例ではない。
 継続流入と表面放出を使う例は `cases/driven_charging.opts`、全周期3種は
 `cases/periodic.opts`、自由空間電位は `cases/free_space.opts`。
+時間ループのKSPはwarm startを既定とし、通常Poissonのrtol=1e-11は維持する。
+暫定の本番向けrtol=1e-8は `cases/production.opts` で明示的に選べる。
+粒子の局所性を保つセル順の並べ替えは `-particle_sort_every N` で指定する（既定0で無効）。
+計測方法・適用条件・メモリ上限は[性能設定](docs/performance.md)を参照。
 自由空間境界は既定の密行列方式と `-bem_matrix_free true` の省メモリ方式を選べる。
 後者でも面対積分の計算量 O(Nboundary²) は残るため、大規模化には高速化が必要。
 

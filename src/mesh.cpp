@@ -1,4 +1,5 @@
 #include "plasmasim/mesh.hpp"
+#include "plasmasim/distributed.hpp"
 #include <algorithm>
 #include <fstream>
 #include <iomanip>
@@ -68,7 +69,7 @@ V3 Cell::center() const {
 
 RawMesh make_slab(int n, double amplitude, double grading, bool dielectric) {
   require(n >= 2 && n % 2 == 0 && n <= 512, "-n must be even and in [2,512]");
-  mpi_count(6 * static_cast<std::size_t>(n) * n * n * sizeof(Cell));
+  mpi_count(6 * static_cast<std::size_t>(n) * n * n);
   require(is_finite(amplitude) && std::abs(amplitude) < .25,
           "surface amplitude must have magnitude < 0.25");
   require(is_finite(grading) && grading >= 1 && grading <= 4, "grading must be in [1,4]");
@@ -267,7 +268,7 @@ Mesh distribute(RawMesh raw, MPI_Comm comm, MeshOptions options) {
     require(raw.points.size() <= static_cast<std::size_t>(std::numeric_limits<PetscInt>::max()),
             "Too many nodes for this PETSc index width");
     require(raw.cells.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()),
-            "MVP cell indexing exceeds INT_MAX");
+            "Cell indexing exceeds INT_MAX");
     const int nc = static_cast<int>(raw.cells.size());
     const std::size_t nv = raw.points.size();
     m.global_nodes = static_cast<PetscInt>(nv);
@@ -506,10 +507,10 @@ Mesh distribute(RawMesh raw, MPI_Comm comm, MeshOptions options) {
       packed[begin[cell_rank[c]] + cell_local[c]] = cells[c];
     }
     for (int r = 0; r < m.size; ++r) {
-      counts[r] = mpi_count(static_cast<std::size_t>(num[r]) * sizeof(Cell));
-      offsets[r] = mpi_count(static_cast<std::size_t>(begin[r]) * sizeof(Cell));
+      counts[r] = num[r];
+      offsets[r] = begin[r];
     }
-    mpi_count(packed.size() * sizeof(Cell));
+    mpi_count(packed.size());
   }
   MPI_Bcast(&m.global_nodes, 1, MPIU_INT, 0, comm);
   MPI_Bcast(&m.global_vertices, 1, MPIU_INT, 0, comm);
@@ -517,11 +518,12 @@ Mesh distribute(RawMesh raw, MPI_Comm comm, MeshOptions options) {
   MPI_Bcast(m.upper.data(), 3, MPI_DOUBLE, 0, comm);
   MPI_Bcast(&m.global_cells, 1, MPIU_INT, 0, comm);
   MPI_Scatter(owners.data(), 1, MPIU_INT, &m.owned_nodes, 1, MPIU_INT, 0, comm);
-  int bytes = 0;
-  MPI_Scatter(counts.data(), 1, MPI_INT, &bytes, 1, MPI_INT, 0, comm);
-  m.cells.resize(bytes / sizeof(Cell));
-  MPI_Scatterv(packed.data(), counts.data(), offsets.data(), MPI_BYTE, m.cells.data(), bytes,
-               MPI_BYTE, 0, comm);
+  int count = 0;
+  MPI_Scatter(counts.data(), 1, MPI_INT, &count, 1, MPI_INT, 0, comm);
+  m.cells.resize(count);
+  const MpiRecord<Cell> record;
+  MPI_Scatterv(packed.data(), counts.data(), offsets.data(), record, m.cells.data(), count,
+               record, 0, comm);
   m.cell_offsets.resize(m.size + 1);
   for (int r = 0; r <= m.size; ++r)
     m.cell_offsets[r] = (static_cast<long long>(r) * m.global_cells + m.size - 1) / m.size;

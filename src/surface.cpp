@@ -1,4 +1,5 @@
 #include "plasmasim/surface.hpp"
+#include "plasmasim/distributed.hpp"
 #include "plasmasim/particles.hpp"
 #include <algorithm>
 #include <iomanip>
@@ -194,19 +195,7 @@ void SurfaceObservables::redistribute(const Mesh &mesh, const std::vector<PetscI
     for (std::size_t si = 0; si < species_count; ++si)
       outgoing[rank].push_back({e.first, si, e.second.species[si], e.second.integral});
   }
-  std::vector<int> sc(mesh.size), rc(mesh.size), sd(mesh.size), rd(mesh.size);
-  for (int r = 0; r < mesh.size; ++r) sc[r] = mpi_count(outgoing[r].size() * sizeof(Wire));
-  MPI_Alltoall(sc.data(), 1, MPI_INT, rc.data(), 1, MPI_INT, mesh.comm);
-  std::size_t ns = 0, nr = 0;
-  for (int r = 0; r < mesh.size; ++r) {
-    sd[r] = mpi_count(ns); rd[r] = mpi_count(nr); ns += sc[r]; nr += rc[r];
-  }
-  mpi_count(ns); mpi_count(nr);
-  std::vector<Wire> send(ns / sizeof(Wire)), receive(nr / sizeof(Wire));
-  for (int r = 0; r < mesh.size; ++r)
-    std::copy(outgoing[r].begin(), outgoing[r].end(), send.begin() + sd[r] / sizeof(Wire));
-  MPI_Alltoallv(send.data(), sc.data(), sd.data(), MPI_BYTE, receive.data(), rc.data(), rd.data(),
-                MPI_BYTE, mesh.comm);
+  const auto receive = exchange_records(std::move(outgoing), mesh.comm);
   faces.clear();
   for (const auto &w : receive) {
     auto &face = faces[w.key];

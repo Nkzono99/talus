@@ -1,4 +1,5 @@
 #include "plasmasim/state_io.hpp"
+#include "plasmasim/distributed.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <exception>
@@ -136,7 +137,8 @@ struct File {
         require(data.size() == rows * width, "Wrong dataset size " + name);
         if constexpr (std::is_same_v<T, double>)
           for (double value : data)
-            require(is_finite(value), "Nonfinite checkpoint dataset " + name);
+            if (!is_finite(value))
+              throw std::runtime_error("Nonfinite checkpoint dataset " + name);
       }
     });
     const int ndim = width == 1 ? 1 : 2;
@@ -179,7 +181,8 @@ struct File {
       if constexpr (std::is_same_v<T, double>)
         if (!writing)
           for (double value : data)
-            require(is_finite(value), "Nonfinite checkpoint dataset " + name);
+            if (!is_finite(value))
+              throw std::runtime_error("Nonfinite checkpoint dataset " + name);
     });
     hcheck(H5Sclose(memory), name);
     hcheck(H5Sclose(space), name);
@@ -865,7 +868,15 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
        weight = read_values<double>(f, "/particles/weight", np, start, n),
        charge = read_values<double>(f, "/particles/charge", np, start, n),
        mass = read_values<double>(f, "/particles/mass", np, start, n);
+  std::vector<std::size_t> destination_counts(m.size);
+  for (auto cell : cells) {
+    require(cell >= 0 && cell < m.global_cells, "Invalid checkpoint particle owner/species");
+    const auto owner = std::upper_bound(m.cell_offsets.begin(), m.cell_offsets.end(), cell) -
+                       m.cell_offsets.begin() - 1;
+    ++destination_counts[owner];
+  }
   std::vector<std::vector<Particle>> outgoing(m.size);
+  for (int r = 0; r < m.size; ++r) outgoing[r].reserve(destination_counts[r]);
   for (std::size_t i = 0; i < n; ++i) {
     require(cells[i] >= 0 && cells[i] < m.global_cells && species[i] >= 0 &&
                 species[i] < static_cast<int>(p.physics.species.size()),
@@ -892,25 +903,12 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
     }
     outgoing[owner].push_back(particle);
   }
-  std::vector<int> sc(m.size), rc(m.size), sd(m.size), rd(m.size);
-  std::size_t ns = 0, nr = 0;
-  for (int r = 0; r < m.size; ++r)
-    sc[r] = mpi_count(outgoing[r].size() * sizeof(Particle));
-  MPI_Alltoall(sc.data(), 1, MPI_INT, rc.data(), 1, MPI_INT, m.comm);
-  for (int r = 0; r < m.size; ++r) {
-    sd[r] = mpi_count(ns);
-    rd[r] = mpi_count(nr);
-    ns += sc[r];
-    nr += rc[r];
-  }
-  mpi_count(ns);
-  mpi_count(nr);
-  std::vector<Particle> send(ns / sizeof(Particle));
-  p.particles.resize(nr / sizeof(Particle));
-  for (int r = 0; r < m.size; ++r)
-    std::copy(outgoing[r].begin(), outgoing[r].end(), send.begin() + sd[r] / sizeof(Particle));
-  MPI_Alltoallv(send.data(), sc.data(), sd.data(), MPI_BYTE, p.particles.data(), rc.data(),
-                rd.data(), MPI_BYTE, m.comm);
+  // Release the decoded columns before allocating communication/receive buffers.
+  decltype(ids)().swap(ids); decltype(rng)().swap(rng);
+  decltype(cells)().swap(cells); decltype(species)().swap(species);
+  decltype(x)().swap(x); decltype(v)().swap(v); decltype(weight)().swap(weight);
+  decltype(charge)().swap(charge); decltype(mass)().swap(mass);
+  p.particles = exchange_records(std::move(outgoing), m.comm);
   for (const auto &particle : p.particles) {
     const auto &c = m.cells.at(particle.cell);
     const auto w = c.barycentric(particle.x);

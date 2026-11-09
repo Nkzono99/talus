@@ -12,7 +12,11 @@ struct Particle {
   double weight = 1, charge = -1, mass = 1, remaining = 0;
   double end_kick = 0;
   int cell = 0, species = 0, crossings = 0;
-  // Transient substep state, carried through migration, reset at complete steps.
+  // Index into drift's sparse transient wall records; occupies former padding.
+  int wall_state = -1;
+};
+struct ParticleWallState {
+  // Only reflecting particles need this state; it travels separately on migration.
   V3 wall_normal{}, hop_velocity{};
   double hop_tail = 0, last_hit_remaining = -1;
   int wall_mode = 0, hops = 0, zero_elapsed_hits = 0; // 0 flight, 1 hop, 2 slide
@@ -33,6 +37,7 @@ struct ParticleSet {
   std::uint64_t dielectric_hits = 0, electrode_hits = 0, migrations = 0;
   std::uint64_t injected = 0, emitted = 0, escaped = 0, reflected = 0;
   std::uint64_t surface_hops = 0, surface_slides = 0;
+  std::size_t peak_wall_records = 0; // transient capacity high-water mark, not restart state
   explicit ParticleSet(const Mesh &m)
       : mesh(m), surface(m.cells.size()), birth_counter(m.cells.size()) {}
   void initialize(int ppc, double density, double ion_mass, double ion_temperature,
@@ -48,6 +53,7 @@ struct ParticleSet {
   void advance(const Field &, double dt, std::uint64_t step);
   void finish_step(const Field &);
   void deposit(Field &field) const;
+  void sort_by_cell();
   // Velocity Verlet: kick half step, trace drift and migrate, solve, kick half.
   void kick(const Field &field, double dt);
   void drift(double dt, bool prepared = false, const Field *field = nullptr);

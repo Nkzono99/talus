@@ -1,3 +1,4 @@
+#include "plasmasim/distributed.hpp"
 #include "plasmasim/mesh.hpp"
 #include <algorithm>
 #include <numeric>
@@ -99,9 +100,9 @@ void mark_free_space_boundary(Mesh &mesh) {
     for (int face = 0; face < 4; ++face)
       if (c.neighbor_rank[face] < 0)
         local.push_back(facet(c, face));
-  const int bytes = mpi_count(local.size() * sizeof(Facet));
+  const int count = mpi_count(local.size());
   std::vector<int> counts(mesh.size), offsets(mesh.size);
-  MPI_Allgather(&bytes, 1, MPI_INT, counts.data(), 1, MPI_INT, mesh.comm);
+  MPI_Allgather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, mesh.comm);
   std::size_t total = 0;
   for (int r = 0; r < mesh.size; ++r) {
     offsets[r] = mpi_count(total);
@@ -109,9 +110,10 @@ void mark_free_space_boundary(Mesh &mesh) {
   }
   mpi_count(total);
   // Mesh reuse needs only the boundary topology, not the volume mesh.
-  std::vector<Facet> faces(total / sizeof(Facet));
-  MPI_Allgatherv(local.data(), bytes, MPI_BYTE, faces.data(), counts.data(), offsets.data(),
-                 MPI_BYTE, mesh.comm);
+  std::vector<Facet> faces(total);
+  const MpiRecord<Facet> record;
+  MPI_Allgatherv(local.data(), count, record, faces.data(), counts.data(), offsets.data(),
+                 record, mesh.comm);
   const auto outer = outer_shells(faces);
   std::map<PetscInt, int> conductor;
   for (std::size_t i = 0; i < faces.size(); ++i)
@@ -121,7 +123,7 @@ void mark_free_space_boundary(Mesh &mesh) {
                 "Conflicting conductor tags on a vertex");
         conductor[v] = faces[i].tag;
       }
-  std::size_t i = offsets[mesh.rank] / sizeof(Facet);
+  std::size_t i = offsets[mesh.rank];
   for (auto &c : mesh.cells) {
     for (int face = 0; face < 4; ++face)
       if (c.neighbor_rank[face] < 0 && outer[i++])

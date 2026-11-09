@@ -1,5 +1,6 @@
 #include "plasmasim/output.hpp"
 #include "plasmasim/parallel.hpp"
+#include <algorithm>
 #include <iostream>
 
 namespace ps {
@@ -81,6 +82,53 @@ void matrix_free(MPI_Comm comm) {
               << " energy_error=" << energy_error << " residual=" << streamed.relative_residual
               << '\n';
 }
+void emission_order(MPI_Comm comm) {
+  auto mesh = distribute_slab(4, 0, 1, false, comm);
+  Field field(mesh);
+  for (auto &e : field.electric) e = {};
+  Physics model;
+  Species primary;
+  primary.name = "primary"; primary.ppc = 0; primary.density = 0;
+  primary.macro_weight = .01;
+  auto secondary = primary;
+  secondary.name = "secondary"; secondary.mass = 1e6;
+  model.species = {primary, secondary};
+  SurfaceLaw law;
+  law.yield_max = 1; law.yield_peak_energy = 2;
+  law.secondary_temperature = .03; law.emitted_species = 1;
+  model.surfaces[20] = law;
+  ParticleSet forward(mesh), reverse(mesh);
+  forward.configure(model); reverse.configure(model);
+  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci)
+    for (int j = 0; j < 3; ++j) {
+      const auto x = mesh.cells[ci].center();
+      const V3 v{-2., .005 * j, .003 * j};
+      forward.particles.push_back(forward.create_particle(ci, 0, x, v, .01));
+      reverse.particles.push_back(reverse.create_particle(ci, 0, x, v, .01));
+    }
+  std::reverse(reverse.particles.begin(), reverse.particles.end());
+  forward.advance(field, .6, 1); forward.finish_step(field);
+  reverse.advance(field, .6, 1); reverse.finish_step(field);
+  const auto less = [](const Particle &a, const Particle &b) { return a.id < b.id; };
+  std::sort(forward.particles.begin(), forward.particles.end(), less);
+  std::sort(reverse.particles.begin(), reverse.particles.end(), less);
+  bool same = forward.particles.size() == reverse.particles.size() &&
+              forward.birth_counter == reverse.birth_counter;
+  std::uint64_t fingerprint = 0;
+  for (std::size_t i = 0; same && i < forward.particles.size(); ++i) {
+    const auto &a = forward.particles[i], &b = reverse.particles[i];
+    same = a.id == b.id && a.random_state == b.random_state && a.x == b.x && a.v == b.v &&
+           a.species == b.species && a.cell == b.cell;
+    fingerprint ^= a.id * 0x9e3779b97f4a7c15ULL ^ a.random_state[0] ^ a.random_state[1];
+  }
+  const double emitted = global_sum(forward.emitted, comm);
+  check(same && emitted > 100,
+        "secondary IDs/RNG/trajectories independent of input and migration arrival order", comm);
+  MPI_Allreduce(MPI_IN_PLACE, &fingerprint, 1, MPI_UINT64_T, MPI_BXOR, comm);
+  const auto count = forward.count();
+  if (!mesh.rank)
+    std::cout << "PASS secondary_birth_order count=" << count << " fingerprint=" << fingerprint << '\n';
+}
 } // namespace
 void verify_hybrid(MPI_Comm comm) {
   int rank;
@@ -119,6 +167,7 @@ void verify_hybrid(MPI_Comm comm) {
   }
   compare_meshes(4, true, {}, true, comm);
   matrix_free(comm);
+  emission_order(comm);
   if (!rank)
     std::cout << "HYBRID VERIFICATIONS PASSED threads=" << active << '\n';
 }

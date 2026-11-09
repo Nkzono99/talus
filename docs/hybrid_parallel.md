@@ -64,8 +64,10 @@ Gmsh parser 自体の分散化、graph partitioner、動的 AMR は今回追加�
 
 通常の Poisson では Dirichlet lift を計算した後に同じ疎行列へ境界条件を適用し、
 従来の二枚目の体積行列をなくした。組立の COO index/value バッファも使用後に解放する。
-MPI の一回の送受信は int byte count に制限され、各 rank の payload が上限を超えると
-停止する。分散生成でも送受信中の一時コピーと sample sort の一時的不均衡は残る。
+MPI派生型によりcount/displacementはrecord単位とし、2 GiBのbyte上限は撤去した。
+rank内の送受信record数合計にはINT_MAXの制限が残る。
+分散生成でも送受信中の一時コピーとsample sortの一時的不均衡は残る。
+粒子メモリと実測した大規模検査は[性能設定](performance.md)を参照。
 
 ## 自由空間境界のメモリ
 

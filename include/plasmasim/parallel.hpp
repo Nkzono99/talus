@@ -1,6 +1,8 @@
 #pragma once
 #include "types.hpp"
 #include <exception>
+#include <fstream>
+#include <sstream>
 #include <sys/resource.h>
 #ifdef _OPENMP
 #include <omp.h>
@@ -55,8 +57,25 @@ struct MpiRuntime {
   MpiRuntime &operator=(const MpiRuntime &) = delete;
 };
 inline double peak_rss_bytes() {
+#ifdef __linux__
+  // icpx 2023.2 can eliminate the getrusage output at -O2/-O3. Linux reports
+  // the same resident high-water mark in KiB through this procfs entry.
+  std::ifstream status("/proc/self/status");
+  std::string line;
+  while (std::getline(status, line))
+    if (line.compare(0, 6, "VmHWM:") == 0) {
+      std::istringstream value(line.substr(6));
+      double kib = 0;
+      std::string unit;
+      require(bool(value >> kib >> unit) && kib > 0 && unit == "kB",
+              "Cannot read process peak RSS");
+      return 1024. * kib;
+    }
+  throw std::runtime_error("Cannot read process peak RSS");
+#else
   rusage usage{};
   require(getrusage(RUSAGE_SELF, &usage) == 0, "Cannot read process peak RSS");
   return 1024. * usage.ru_maxrss; // Linux/KUDPC: ru_maxrss is in KiB.
+#endif
 }
 } // namespace ps

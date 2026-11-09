@@ -24,6 +24,12 @@ MPIEMSES3Dとはstreamの割当とdoubleへの変換が異なるため、同じs
 粒子ID、流入・放出源にはセル・面・stepを使い、MPI rank / OpenMP thread IDを含めない。
 共有の可変RNGやグローバルな `random_device` は使わない。
 
+二次放出では次の表面イベントまでrank移送を完了し、parent ID順にセル出生counterを
+消費する。新生IDとそのPCG streamはイベントの到着順に依存しない。
+従来のSEE runとは出生ラベルと以後の確率過程の署名が変わりうる。
+旧checkpointの既存ID/RNGは保持し、新しい出生からこの規則を適用する。
+[出生順序と移送](performance.md)に詳細を示す。
+
 以下の演算は128-bit unsigned整数で、`|` はbit OR。
 
 | 用途 | stream 番号 |

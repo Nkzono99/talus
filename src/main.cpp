@@ -188,6 +188,7 @@ int main(int argc, char **argv) {
       "-output_format hdf5|vtk|both -checkpoint_every 0 -restart FILE\n"
       "-balance_initial true -balance_every 20 -balance_threshold 1.15\n"
       "-balance_cell_weight 4 -balance_particle_weight 1 -balance_min_improvement 0.05\n"
+      "-particle_sort_every 0 : stable cell sort interval (0 disables)\n"
       "-options_file cases/dielectric.opts : load a PETSc options file\n"
       "-allow_unused_options false : reject unknown or mode-inapplicable options at startup\n"
       "All physical input/output uses normalized units; see docs/design.md.\n";
@@ -203,6 +204,11 @@ int main(int argc, char **argv) {
       PetscFinalize();
       return 0;
     }
+#if defined(PETSC_USE_DEBUG)
+    if (rank == 0)
+      std::cerr << "Performance warning: linked PETSc is a debug build; see "
+                   "docs/performance.md for an optimized build.\n";
+#endif
     if (flag("-verify_defects")) {
       verification_options(allow_unused, true, true);
       ps::verify_defects(PETSC_COMM_WORLD);
@@ -254,6 +260,8 @@ int main(int argc, char **argv) {
       run = ps::read_run_state(restart, PETSC_COMM_WORLD);
     }
     const int initial_step = run.step;
+    const int particle_sort_every = int_option("-particle_sort_every", 0);
+    ps::require(particle_sort_every >= 0, "-particle_sort_every must be nonnegative");
     run.surface.average_start = real_option("-surface_average_start", run.surface.average_start);
     run.surface.reset_every = real_option("-surface_average_reset_every", run.surface.reset_every);
     run.surface.filter = flag("-surface_flux_filter", run.surface.filter);
@@ -346,7 +354,7 @@ int main(int argc, char **argv) {
           "-checkpoint_every", "-dt", "-epsilon", "-density", "-ion_mass", "-ion_temperature",
           "-voltage_bottom", "-voltage_top", "-output", "-output_format", "-neutralizing_background",
           "-bem_max_faces", "-bem_matrix_free", "-periodic", "-distributed_mesh", "-nspecies",
-          "-magnetic_field", "-surface_tags", "-init_weight"};
+          "-magnetic_field", "-surface_tags", "-init_weight", "-particle_sort_every"};
       ignored_options.insert(ignored_options.end(), unused.begin(), unused.end());
       char *all_options = nullptr;
       PS_PETSC(PetscOptionsGetAll(nullptr, &all_options));
@@ -384,6 +392,14 @@ int main(int argc, char **argv) {
           1 + charge_density_scale * ps::global_sum(local_plasma_volume, mesh.comm);
       const double mesh_seconds = ps::global_max(MPI_Wtime() - start, mesh.comm);
       start = MPI_Wtime();
+      // Production time integration reuses the previous potential. Explicit
+      // PETSc options still win; verification keeps its established defaults.
+      PetscBool guess_set = PETSC_FALSE;
+      const char *guess_option = field_options.free_space ? "-exterior_ksp_initial_guess_nonzero"
+                                                        : "-ksp_initial_guess_nonzero";
+      PS_PETSC(PetscOptionsHasName(nullptr, nullptr, guess_option, &guess_set));
+      if (!guess_set)
+        PS_PETSC(PetscOptionsSetValue(nullptr, guess_option, "true"));
       ps::Field field(
           mesh, eps,
           [bottom, top](const ps::Node &node) { return node.boundary == 10 ? bottom : top; },
@@ -473,6 +489,7 @@ int main(int argc, char **argv) {
                << "\nbalance_particle_weight=" << balance.particle_weight
                << "\nbalance_threshold=" << balance.threshold
                << "\nbalance_min_improvement=" << balance.min_improvement << '\n';
+        config << "particle_sort_every=" << particle_sort_every << '\n';
         config << resolution;
         config.close();
         ps::require(bool(config), "Run configuration write failed");
@@ -504,12 +521,18 @@ int main(int argc, char **argv) {
       }
       log_balance(initial_step, initial_balance);
       double total_solve = 0, total_drift = 0, total_balance = 0, total_advance = 0;
+      double total_sort = 0;
       for (int step = initial_step; step <= steps; ++step) {
         double solve_time = 0, drift_time = 0;
         if (step > initial_step) {
           const double advance_start = MPI_Wtime();
           start = MPI_Wtime();
           particles.advance(field, dt, static_cast<std::uint64_t>(step));
+          if (particle_sort_every > 0 && step % particle_sort_every == 0) {
+            const double sort_start = MPI_Wtime();
+            particles.sort_by_cell();
+            total_sort += ps::global_max(MPI_Wtime() - sort_start, mesh.comm);
+          }
           drift_time = ps::global_max(MPI_Wtime() - start, mesh.comm);
           start = MPI_Wtime();
           particles.deposit(field);
@@ -577,6 +600,7 @@ int main(int argc, char **argv) {
       const auto final_load = ps::load_stats(mesh, particles, balance);
       const double peak = ps::peak_rss_bytes(), max_peak = ps::global_max(peak, mesh.comm),
                    sum_peak = ps::global_sum(peak, mesh.comm);
+      const double max_wall_records = ps::global_max(particles.peak_wall_records, mesh.comm);
       std::uint64_t local[9] = {particles.dielectric_hits, particles.electrode_hits,
                                 particles.migrations,      particles.injected,
                                 particles.emitted,         particles.escaped,
@@ -591,10 +615,14 @@ int main(int argc, char **argv) {
                 << "\nthreads=" << ps::thread_count() << "\nmpi_thread_level=" << runtime.provided
                 << "\nmax_rank_peak_rss_bytes=" << max_peak
                 << "\nsum_rank_peak_rss_bytes=" << sum_peak << "\nnodes=" << mesh.global_nodes
+                << "\nparticle_record_bytes=" << sizeof(ps::Particle)
+                << "\nwall_record_bytes=" << sizeof(ps::ParticleWallState)
+                << "\nmax_rank_wall_record_capacity=" << max_wall_records
                 << "\nmax_local_cells=" << max_cells << "\nmax_local_nodes=" << max_nodes
                 << "\nmax_local_particles=" << max_particles << "\nmesh_seconds=" << mesh_seconds
                 << "\nsetup_seconds=" << setup_seconds << "\nsolve_seconds=" << total_solve
                 << "\ndrift_seconds=" << total_drift << "\nadvance_seconds=" << total_advance
+                << "\nparticle_sort_seconds=" << total_sort
                 << "\ninitial_balance_seconds=" << initial_balance.seconds
                 << "\nbalance_seconds=" << total_balance << "\nrebalances=" << rebalances
                 << "\nbalance_moved_cells=" << moved_cells

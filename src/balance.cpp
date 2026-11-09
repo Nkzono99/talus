@@ -1,4 +1,5 @@
 #include "plasmasim/balance.hpp"
+#include "plasmasim/distributed.hpp"
 #include <algorithm>
 #include <numeric>
 #include <type_traits>
@@ -14,31 +15,6 @@ std::uint64_t sum_count(std::uint64_t n, MPI_Comm comm) {
   MPI_Allreduce(&n, &total, 1, MPI_UINT64_T, MPI_SUM, comm);
   return total;
 }
-template <class T>
-std::vector<T> exchange_packets(const std::vector<std::vector<T>> &outgoing, MPI_Comm comm) {
-  static_assert(std::is_trivially_copyable<T>::value, "Repartition wire format must be POD");
-  const int size = mpi_count(outgoing.size());
-  std::vector<int> sc(size), rc(size), sd(size), rd(size);
-  for (int r = 0; r < size; ++r)
-    sc[r] = mpi_count(outgoing[r].size() * sizeof(T));
-  MPI_Alltoall(sc.data(), 1, MPI_INT, rc.data(), 1, MPI_INT, comm);
-  std::size_t ns = 0, nr = 0;
-  for (int r = 0; r < size; ++r) {
-    sd[r] = mpi_count(ns);
-    rd[r] = mpi_count(nr);
-    ns += sc[r];
-    nr += rc[r];
-  }
-  mpi_count(ns);
-  mpi_count(nr);
-  std::vector<T> send(ns / sizeof(T)), receive(nr / sizeof(T));
-  for (int r = 0; r < size; ++r)
-    std::copy(outgoing[r].begin(), outgoing[r].end(), send.begin() + sd[r] / sizeof(T));
-  MPI_Alltoallv(send.data(), sc.data(), sd.data(), MPI_BYTE, receive.data(), rc.data(), rd.data(),
-                MPI_BYTE, comm);
-  return receive;
-}
-
 std::vector<PetscInt> weighted_cuts(const Mesh &mesh, const std::vector<double> &weights,
                                     double total) {
   std::vector<double> prefix(weights.size() + 1, 0);
@@ -175,11 +151,11 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
       ++result.moved_particles;
     }
   }
-  auto received_cells = exchange_packets(outgoing_cells, mesh.comm);
+  auto received_cells = exchange_records(std::move(outgoing_cells), mesh.comm);
   retained_cells.insert(retained_cells.end(), received_cells.begin(), received_cells.end());
   std::sort(retained_cells.begin(), retained_cells.end(),
             [](const auto &a, const auto &b) { return a.cell.order < b.cell.order; });
-  auto received_particles = exchange_packets(outgoing_particles, mesh.comm);
+  auto received_particles = exchange_records(std::move(outgoing_particles), mesh.comm);
   retained_particles.insert(retained_particles.end(), received_particles.begin(),
                             received_particles.end());
   require(retained_cells.size() == static_cast<std::size_t>(cuts[mesh.rank + 1] - cuts[mesh.rank]),

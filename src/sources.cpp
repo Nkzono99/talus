@@ -233,9 +233,7 @@ void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) {
     p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, p.charge / p.mass, .5 * dt);
     p.remaining = dt;
     p.crossings = 0;
-    p.wall_mode = p.hops = p.zero_elapsed_hits = 0;
-    p.hop_tail = 0;
-    p.last_hit_remaining = -1;
+    p.wall_state = -1;
   });
   observables.begin_step();
   inject_sources(field, dt, step);
@@ -249,10 +247,7 @@ void ParticleSet::finish_step(const Field &field) {
                          p.end_kick);
     p.end_kick = 0;
     p.segment_electric = {};
-    p.wall_mode = p.hops = p.zero_elapsed_hits = 0;
-    p.wall_normal = p.hop_velocity = {};
-    p.hop_tail = 0;
-    p.last_hit_remaining = -1;
+    p.wall_state = -1;
     require(is_finite(dot(p.v, p.v)), "Nonfinite particle velocity");
   });
 }

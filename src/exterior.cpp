@@ -1,4 +1,5 @@
 #include "plasmasim/exterior.hpp"
+#include "plasmasim/distributed.hpp"
 #include "plasmasim/parallel.hpp"
 #include <algorithm>
 #include <numeric>
@@ -142,9 +143,10 @@ struct ExteriorKernel {
           0);
       if (step + 1 < size) {
         incoming.resize(counts[(owner + size - 1) % size]);
-        MPI_Sendrecv(source.data(), mpi_count(source.size() * sizeof(Packet)), MPI_BYTE,
+        const MpiRecord<Packet> record;
+        MPI_Sendrecv(source.data(), mpi_count(source.size()), record,
                      (rank + 1) % size, 431, incoming.data(),
-                     mpi_count(incoming.size() * sizeof(Packet)), MPI_BYTE,
+                     mpi_count(incoming.size()), record,
                      (rank + size - 1) % size, 431, comm, MPI_STATUS_IGNORE);
         source.swap(incoming);
       }
@@ -199,15 +201,14 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
         local.push_back(t);
       }
   const int count = mpi_count(local.size());
-  std::vector<int> counts(m.size), bytes(m.size), offsets(m.size);
+  std::vector<int> counts(m.size), offsets(m.size);
   MPI_Allgather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, m.comm);
   int total = 0, first = 0;
   for (int r = 0; r < m.size; ++r) {
     if (r == m.rank)
       first = total;
     if (!matrix_free)
-      offsets[r] = mpi_count(total * sizeof(Triangle));
-    bytes[r] = mpi_count(counts[r] * sizeof(Triangle));
+      offsets[r] = total;
     require(counts[r] <= std::numeric_limits<int>::max() - total,
             "Exterior face count exceeds MPI/PETSc index range");
     total += counts[r];
@@ -245,8 +246,9 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
                                   reinterpret_cast<void (*)(void)>(ExteriorKernel::vectors)));
   } else {
     std::vector<Triangle> triangles(total);
-    MPI_Allgatherv(local.data(), mpi_count(local.size() * sizeof(Triangle)), MPI_BYTE,
-                   triangles.data(), bytes.data(), offsets.data(), MPI_BYTE, m.comm);
+    const MpiRecord<Triangle> record;
+    MPI_Allgatherv(local.data(), count, record,
+                   triangles.data(), counts.data(), offsets.data(), record, m.comm);
     row.clear();
     col.clear();
     data.clear();

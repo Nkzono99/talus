@@ -157,8 +157,9 @@ MPI 数に依存しない初期乱数は global cell ID、cell 内 particle inde
 MVP の scalability 限界は次の通り。
 
 - Gmsh 初回読込と明示的な従来生成経路には root の O(Nmesh) メモリが必要。
-- 一回の移送は MPI int counts を使う。rank 内の送受信総 byte count が INT_MAX を超える場合は拒否。
-  従来の root scatter 経路は全体 byte count にもこの上限がある。
+- 移送はrecordのMPI派生型とint countsを使い、rank内の送受信record数合計をINT_MAX以内とする。
+  root scatterもrecord単位とし、従来の2 GiB byte上限は撤去した。
+  [メモリとサイズ制限](performance.md)に実測範囲を示す。
 - 毎回の移送は Alltoallv。drift payload は隣接 rank のみ、再分割は新 owner へ渡す。
   count metadata はどちらも O(P)。
 - Morton は要素と粒子の推定コストを均衡させる。AMG の行所有権は固定し、
