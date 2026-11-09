@@ -616,13 +616,18 @@ int main(int argc, char **argv) {
       }
       log_balance(initial_step, initial_balance);
       double total_solve = 0, total_drift = 0, total_balance = 0, total_advance = 0;
-      double total_sort = 0;
+      double total_sort = 0, total_weight_control = 0;
+      std::uint64_t weight_control_steps = 0;
       for (int step = initial_step; step <= steps; ++step) {
         double solve_time = 0, drift_time = 0;
         if (step > initial_step) {
           const double advance_start = MPI_Wtime();
           start = MPI_Wtime();
           particles.advance(field, dt, static_cast<std::uint64_t>(step));
+          if (physics.weights.mode != "none" && step % physics.weights.every == 0) {
+            total_weight_control += ps::global_max(particles.weight_control_seconds, mesh.comm);
+            ++weight_control_steps;
+          }
           if (particle_sort_every > 0 && step % particle_sort_every == 0) {
             const double sort_start = MPI_Wtime();
             particles.sort_by_cell();
@@ -742,6 +747,12 @@ int main(int argc, char **argv) {
                 << "\nsetup_seconds=" << setup_seconds << "\nsolve_seconds=" << total_solve
                 << "\ndrift_seconds=" << total_drift << "\nadvance_seconds=" << total_advance
                 << "\nparticle_sort_seconds=" << total_sort
+                << "\nweight_control_seconds=" << total_weight_control
+                << "\nweight_control_steps=" << weight_control_steps
+                << "\nweight_control_seconds_per_step="
+                << (steps > initial_step ? total_weight_control / (steps - initial_step) : 0)
+                << "\nweight_control_seconds_per_call="
+                << (weight_control_steps ? total_weight_control / weight_control_steps : 0)
                 << "\ninitial_balance_seconds=" << initial_balance.seconds
                 << "\nbalance_seconds=" << total_balance << "\nrebalances=" << rebalances
                 << "\nbalance_moved_cells=" << moved_cells

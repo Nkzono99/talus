@@ -129,6 +129,44 @@ void verify_weights(MPI_Comm comm, const std::string &directory) {
   require(single.electrode_charge == .125 && single.floating_charge.at(123) == .25,
           "Resampling changed boundary charge ledger");
   PS_PETSC(PetscPrintf(comm, "PASS per_operation_weight_conservation\n"));
+  // A sparse selection must leave every outside particle in drift order and
+  // make the same selected-cell birth decisions after an arbitrary permutation.
+  ParticleSet masked(mesh), permuted(mesh);
+  masked.configure(model);
+  masked.physics.weights.every = 2;
+  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) {
+    masked.weight_selected[ci] = mesh.cells[ci].id % 2 == 0;
+    for (int j = 0; j < 3; ++j)
+      masked.particles.push_back(masked.create_particle(
+          ci, 0, mesh.cells[ci].center(), {.2, -.1, .3}, mesh.cells[ci].volume * .83));
+  }
+  std::reverse(masked.particles.begin(), masked.particles.end());
+  const auto original = masked.particles;
+  permuted.configure(masked.physics);
+  permuted.weight_selected = masked.weight_selected;
+  permuted.particles = masked.particles;
+  permuted.birth_counter = masked.birth_counter;
+  std::reverse(permuted.particles.begin(), permuted.particles.end());
+  masked.control_weights(f, 0, 2);
+  permuted.control_weights(f, 0, 2);
+  require(fingerprint(masked) == fingerprint(permuted) &&
+              masked.birth_counter == permuted.birth_counter,
+          "Selected-cell control depends on input particle order");
+  std::size_t outside = 0;
+  for (const auto &a : original)
+    if (!masked.weight_selected[a.cell]) {
+      const auto &b = masked.particles.at(outside++);
+      require(a.id == b.id && a.random_state == b.random_state && a.cell == b.cell &&
+                  a.x == b.x && a.v == b.v && a.weight == b.weight &&
+                  a.remaining == b.remaining && a.end_kick == b.end_kick &&
+                  a.segment_electric == b.segment_electric && a.wall_state == b.wall_state,
+              "Weight control changed an unselected particle or its drift order");
+    }
+  const auto held = fingerprint(masked);
+  masked.control_weights(f, 0, 3);
+  require(fingerprint(masked) == held && masked.weight_control_seconds == 0,
+          "Skipped weight-control step changed particles or retained timing");
+  PS_PETSC(PetscPrintf(comm, "PASS selected_cell_order_and_skipped_control\n"));
   // Many independent Maxwellian velocity groups with unequal weights.
   p.particles.clear();
   for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) {

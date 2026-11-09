@@ -45,6 +45,8 @@ struct ParticleSet {
   // Local cumulative shares, restored on rank zero like the surface energy ledger.
   std::uint64_t weight_splits = 0, weight_children = 0, weight_merges = 0, weight_removed = 0;
   double weight_potential_change = 0, weight_kinetic_change = 0;
+  // Last call's local elapsed time (zero on skipped steps), not checkpoint state.
+  double weight_control_seconds = 0;
   Physics physics;
   // Rank-local shares; their global sum is the body's total charge. Repartition
   // does not move these scalar shares; restart assigns the total to rank zero.

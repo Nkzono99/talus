@@ -121,7 +121,7 @@ tssrun -p gr20001c -t 0:10:00 --rsc p=4:t=1:c=1 \
 | `-epsilon` | 4 | 誘電体の相対誘電率 |
 | `-ppc` | 8 | 初期 plasma tetra 当たり・species 当たりの粒子数 |
 | `-density` | 1 | n/n0 |
-| `-weight_control` | `none` | `split` / `split_merge` で細分化セルの重みを制御。 [設定・保存則・制限](docs/weight_control.md) |
+| `-weight_control` | `none` | `split` / `split_merge` で細分化セルの重みを制御。同雑音費用の測定から既定は無効を維持。 [設定・保存則・測定結果](docs/weight_control.md) |
 | `-weight_target_ppc` / `-weight_every` | 8 / 1 | 基準密度での目標占有数 / drift後の制御周期 |
 | `-ion_mass` | 1836 | mi/me |
 | `-ion_temperature` | 0.1 | Ti/T0 |
