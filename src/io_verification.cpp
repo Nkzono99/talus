@@ -82,6 +82,7 @@ void equivalent(const ParticleSet &a, const Field &af, const ParticleSet &b, con
   double ledger_error = 0;
   for (const auto &e : a.observables.faces) {
     const auto &other = b.observables.faces.at(e.first);
+    okay = okay && e.second.lit_fraction == other.lit_fraction;
     for (int k = 0; k < 4; ++k)
       ledger_error = std::max(ledger_error, std::abs(e.second.integral[k] - other.integral[k]));
     for (std::size_t si = 0; si < e.second.species.size(); ++si) {

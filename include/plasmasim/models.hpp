@@ -24,6 +24,8 @@ struct SurfaceLaw {
 };
 struct Physics {
   bool equal_weight = true;
+  bool photo_shadowing = true;
+  int photo_shadow_samples = 65; // centroid plus 64 fixed equal-area strata
   std::vector<Species> species;
   std::map<int, SurfaceLaw> surfaces;
   V3 magnetic{}; // Uniform, fixed B, in me/(e*t0).

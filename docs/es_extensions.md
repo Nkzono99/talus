@@ -66,7 +66,11 @@ tag 20 は既定で鏡面反射、10/11/30 は吸収、50 は外部 reservoir �
 
 光の進行方向を指定した場合、光電子流束に
 `max(n_out_plasma . light_direction/|light_direction|, 0)` を掛ける。
-自己遮蔽の ray tracing は含まない。熱電子は指定流束と温度から放出し、
+さらに既定で、全境界・界面の遮蔽を ray tracing した `lit_fraction` を掛ける。
+`-photo_shadowing false` で旧来の cosine のみへ戻せる。
+標本数は `-photo_shadow_samples`（既定65）。0ベクトルの指定流束は影を適用しない。
+周期境界・再開・精度の仕様は [光電子の幾何学的遮蔽](photo_shadowing.md) を参照。
+熱電子は指定流束と温度から放出し、
 Richardson–Dushman 則や仕事関数からの流束計算、材料の熱伝導は含まない。
 放出速度は指定温度の内向き半 Maxwell **流束分布**。
 

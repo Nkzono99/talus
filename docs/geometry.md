@@ -151,7 +151,8 @@ JSON は展開済み設定、入力 TOML/OBJ とメッシュの SHA256、Gmsh �
 **物体ごとの誘電率・表面則、浮遊導体はまだない**。共通の `-epsilon` と
 `-surface_30_*` が全物体へ適用され、局所自由電荷は各界面に蓄積する。
 地面に接した誘電体には、後述の terrain generator または既存の slab generator を使う。
-物体間の光の遮蔽は既存の光電子モデルにも未実装。
+物体間・地形の光の遮蔽は、方向付き光源で既定の `-photo_shadowing true` により計算する。
+面積標本・周期像・精度の仕様は [光電子の幾何学的遮蔽](photo_shadowing.md) を参照。
 
 設計に用いた一次資料: [Gmsh の OCC API](https://gmsh.info/doc/texinfo/#Namespace-gmsh_002fmodel_002focc)、
 [Boolean fragment による適合メッシュ](https://gmsh.info/doc/texinfo/#t16)。

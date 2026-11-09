@@ -20,6 +20,7 @@ struct SpeciesLedger {
   double absorbed = 0, emitted = 0; // signed particle charge in the active window
 };
 struct FaceObservable {
+  double lit_fraction = 1; // static geometric visibility; recalculated on configure/restart
   std::vector<SpeciesLedger> species;
   std::array<double, 4> integral{}; // phi, raw E_n, lumped E_n, filtered E_n
 };

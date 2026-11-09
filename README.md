@@ -25,6 +25,7 @@ MPI 領域分割と rank 内 OpenMP に対応し、組込メッシュは初期�
 - [PCG64・stream割当・checkpoint互換性](docs/random_numbers.md)
 - [数値条件の起動時報告・捕捉反射・入力検査・異常終了の診断](docs/defect_fixes.md)
 - [表面の種別電流・時間平均・consistent flux・等重み初期ロード](docs/surface_observables.md)
+- [地形の光電子放出と幾何学的な影](docs/photo_shadowing.md): 方向付き光源は既定で影を計算する。
 - [複数物体・基本形状・OBJ の入力と局所細分化](docs/geometry.md)
 - [次の開発段階と合格条件](docs/roadmap.md)
 
@@ -185,6 +186,7 @@ MPI solver は別の `tssrun ... --rsc p=4:t=1:c=1` で起動する。
 - `load_balance.csv`: 再分割前後の不均衡、移送数、所要時間。
 - `state_00000040.h5` / `.xdmf`: 並列保存した場・粒子・表面。ParaView では XDMF を開く。
   HDF5 は checkpoint としても使える。
+  `/surface/lit_fraction` は光電子放出の面平均照明率。XDMF でも表示できる。
   現行schemaはPCG64のv2。旧SplitMixのv1は継続再開できず、`-mesh_state` による幾何の再利用に対応する。
 - `-output_format vtk` / `both` では従来の `field_*.pvtu`、界面の `surface_*.pvtp`、
   rank 別 `particles_*csv` も出す。VTK/CSV からは再開しない。

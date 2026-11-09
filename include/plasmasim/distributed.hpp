@@ -20,6 +20,25 @@ public:
   operator MPI_Datatype() const { return type_; }
 };
 
+// All ranks receive the same records; payload sizes/displacements are never bytes.
+template <class T> std::vector<T> allgather_records(const std::vector<T> &local, MPI_Comm comm) {
+  int size;
+  MPI_Comm_size(comm, &size);
+  const int count = mpi_count(local.size());
+  std::vector<int> counts(size), offsets(size);
+  MPI_Allgather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, comm);
+  std::size_t total = 0;
+  for (int r = 0; r < size; ++r) {
+    offsets[r] = mpi_count(total);
+    total += counts[r];
+  }
+  mpi_count(total);
+  std::vector<T> all(total);
+  const MpiRecord<T> record;
+  MPI_Allgatherv(local.data(), count, record, all.data(), counts.data(), offsets.data(), record, comm);
+  return all;
+}
+
 // Bounded per-rank payloads; no gather of the global mesh. Intermediate send
 // buckets are released before receiving, limiting the transient memory peak.
 template <class T>

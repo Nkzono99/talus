@@ -147,6 +147,8 @@ void validate_restart_options() {
                                      "-grading",
                                      "-ppc",
                                      "-init_weight",
+                                     "-photo_shadowing",
+                                     "-photo_shadow_samples",
                                      "-density",
                                      "-seed",
                                      "-nspecies",
@@ -209,6 +211,12 @@ int main(int argc, char **argv) {
       std::cerr << "Performance warning: linked PETSc is a debug build; see "
                    "docs/performance.md for an optimized build.\n";
 #endif
+    if (flag("-verify_shadowing")) {
+      validate_unused_options(allow_unused);
+      ps::verify_shadowing(PETSC_COMM_WORLD);
+      PetscFinalize();
+      return 0;
+    }
     if (flag("-verify_defects")) {
       verification_options(allow_unused, true, true);
       ps::verify_defects(PETSC_COMM_WORLD);
@@ -354,7 +362,8 @@ int main(int argc, char **argv) {
           "-checkpoint_every", "-dt", "-epsilon", "-density", "-ion_mass", "-ion_temperature",
           "-voltage_bottom", "-voltage_top", "-output", "-output_format", "-neutralizing_background",
           "-bem_max_faces", "-bem_matrix_free", "-periodic", "-distributed_mesh", "-nspecies",
-          "-magnetic_field", "-surface_tags", "-init_weight", "-particle_sort_every"};
+          "-magnetic_field", "-surface_tags", "-init_weight", "-particle_sort_every",
+          "-photo_shadowing", "-photo_shadow_samples"};
       ignored_options.insert(ignored_options.end(), unused.begin(), unused.end());
       char *all_options = nullptr;
       PS_PETSC(PetscOptionsGetAll(nullptr, &all_options));

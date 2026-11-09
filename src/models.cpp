@@ -133,6 +133,8 @@ void SurfaceLaw::validate(int species_count) const {
           "Emission requires an emitted_species");
   for (double x : light_direction)
     require(is_finite(x), "Nonfinite light direction");
+  require(is_finite(std::hypot(light_direction[0], light_direction[1], light_direction[2])),
+          "Light direction magnitude is not finite");
 }
 double SurfaceLaw::secondary_yield(double energy) const {
   if (energy <= yield_threshold || yield_max == 0)
@@ -158,6 +160,8 @@ bool Physics::reservoir(int tag) const {
   return false;
 }
 void Physics::validate() const {
+  require(photo_shadow_samples >= 1 && photo_shadow_samples <= 1048577,
+          "-photo_shadow_samples must be in [1,1048577]");
   require(!species.empty() && species.size() <= 1024, "nspecies must be in [1,1024]");
   std::set<std::string> names;
   for (const auto &s : species) {
@@ -184,6 +188,10 @@ void Physics::validate() const {
 Physics read_physics(int ppc, double density, double ion_mass, double ion_temperature,
                      std::uint64_t seed) {
   Physics result;
+  PetscBool shadowing = PETSC_TRUE;
+  PS_PETSC(PetscOptionsGetBool(nullptr, nullptr, "-photo_shadowing", &shadowing, nullptr));
+  result.photo_shadowing = shadowing;
+  result.photo_shadow_samples = integer("-photo_shadow_samples", 65);
   char loading[32] = "equal";
   PS_PETSC(PetscOptionsGetString(nullptr, nullptr, "-init_weight", loading, sizeof(loading), nullptr));
   require(std::string(loading) == "equal" || std::string(loading) == "volume",
@@ -295,6 +303,8 @@ std::string Physics::options() const {
     vector_out(s.light_direction);
   }
   out << "-init_weight " << (equal_weight ? "equal" : "volume") << '\n';
+  out << "-photo_shadowing " << (photo_shadowing ? "true" : "false") << '\n'
+      << "-photo_shadow_samples " << photo_shadow_samples << '\n';
   return out.str();
 }
 V3 boris_velocity(const V3 &v, const V3 &e, const V3 &b, double qm, double dt) {

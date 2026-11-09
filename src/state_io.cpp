@@ -271,6 +271,9 @@ void run_metadata(File &file, RunState &state) {
     // Old v2 states used volume-dependent initial weights. Preserve their meaning.
     if (config.find("-init_weight ") == std::string::npos)
       config += "-init_weight volume\n";
+    // Legacy checkpoints predate optical shadows. Recompute with the new default.
+    if (config.find("-photo_shadowing ") == std::string::npos)
+      config += "-photo_shadowing true\n-photo_shadow_samples 65\n";
     PetscOptions options;
     PS_PETSC(PetscOptionsCreate(&options));
     // PETSc's string tokenizer separates on spaces, unlike its options-file reader.
@@ -413,7 +416,7 @@ void xdmf(const std::string &path, hsize_t cells, hsize_t faces, hsize_t particl
     data("/surface/points", 3 * faces, 3);
     out << "</Geometry>\n";
     for (const auto *name : {"charge", "sigma", "normal_electric", "potential", "normal_electric_flux",
-                              "normal_electric_filtered", "potential_average", "normal_electric_flux_average"})
+                              "normal_electric_filtered", "potential_average", "normal_electric_flux_average", "lit_fraction"})
       attribute(name, std::string("/surface/") + name, faces, 1, "Cell");
     attribute("tag", "/surface/tag", faces, 1, "Cell", "Int", 4);
     out << "</Grid>\n";
@@ -571,6 +574,9 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
   }
   f.array("/cells/surface_offset", cell_face_offset, nc, first, count);
   const auto values = surface_fields(field, p, p.observables.options.filter);
+  write_values<double>(f, "/surface/lit_fraction", nf, face_first, face_count, 1,
+      [&](auto i, auto) { auto [ci, face] = faces[i];
+        return p.observables.faces.at(surface_key(m.cells[ci], face)).lit_fraction; });
   write_values<double>(
       f, "/surface/points", 3 * nf, 3 * face_first, 3 * face_count, 3, [&](auto i, auto j) {
         const auto [ci, face] = faces[i / 3];

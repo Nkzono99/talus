@@ -1,5 +1,6 @@
 #include "plasmasim/parallel.hpp"
 #include "plasmasim/particles.hpp"
+#include "plasmasim/shadow.hpp"
 #include <algorithm>
 
 namespace ps {
@@ -60,6 +61,7 @@ void ParticleSet::configure(Physics model) {
   }
   physics = std::move(model);
   observables.configure(mesh, physics.species.size());
+  configure_photo_shadowing(*this);
 }
 Particle ParticleSet::create_particle(int ci, int si, const V3 &x, const V3 &v, double weight) {
   const auto &s = physics.species.at(si);
@@ -207,11 +209,16 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
       if (law.photo_flux == 0 && law.thermal_flux == 0)
         continue;
       const auto &s = physics.species.at(law.emitted_species);
+      const double magnitude = std::hypot(law.light_direction[0], law.light_direction[1], law.light_direction[2]);
+      V3 incident{};
+      if (magnitude > 0)
+        for (int k = 0; k < 3; ++k) incident[k] = law.light_direction[k] / magnitude;
       const double light =
-          norm(law.light_direction) == 0
+          magnitude == 0
               ? 1
-              : std::max(0., dot(c.outward(face), law.light_direction) / norm(law.light_direction));
-      const std::array<double, 2> flux{law.photo_flux * light, law.thermal_flux};
+              : std::max(0., dot(c.outward(face), incident));
+      const double lit = observables.faces.at(surface_key(c, face)).lit_fraction;
+      const std::array<double, 2> flux{law.photo_flux * light * lit, law.thermal_flux};
       const std::array<double, 2> temperature{law.photo_temperature, law.thermal_temperature};
       for (int kind = 0; kind < 2; ++kind) {
         const auto count = stochastic_count(flux[kind] * c.area(face) * dt / s.macro_weight, rng);

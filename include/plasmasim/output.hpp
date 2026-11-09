@@ -7,6 +7,7 @@ void write_output(const Mesh &, const Field &, const ParticleSet &, const std::s
 void verify(MPI_Comm comm);
 void verify_hybrid(MPI_Comm comm);
 void verify_extensions(MPI_Comm comm, const std::string &directory);
+void verify_shadowing(MPI_Comm comm);
 void verify_boundaries(MPI_Comm comm);
 void verify_exterior_dielectric(MPI_Comm,const std::string &coarse,const std::string &fine);
 } // namespace ps

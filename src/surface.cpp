@@ -186,6 +186,7 @@ void SurfaceObservables::redistribute(const Mesh &mesh, const std::vector<PetscI
     std::size_t species;
     SpeciesLedger ledger;
     std::array<double, 4> integral;
+    double lit_fraction;
   };
   static_assert(std::is_trivially_copyable_v<Wire>);
   std::vector<std::vector<Wire>> outgoing(mesh.size);
@@ -193,7 +194,7 @@ void SurfaceObservables::redistribute(const Mesh &mesh, const std::vector<PetscI
     const auto order = e.first / 4;
     const int rank = std::upper_bound(cuts.begin(), cuts.end(), order) - cuts.begin() - 1;
     for (std::size_t si = 0; si < species_count; ++si)
-      outgoing[rank].push_back({e.first, si, e.second.species[si], e.second.integral});
+      outgoing[rank].push_back({e.first, si, e.second.species[si], e.second.integral, e.second.lit_fraction});
   }
   const auto receive = exchange_records(std::move(outgoing), mesh.comm);
   faces.clear();
@@ -202,6 +203,7 @@ void SurfaceObservables::redistribute(const Mesh &mesh, const std::vector<PetscI
     face.species.resize(species_count);
     face.species.at(w.species) = w.ledger;
     face.integral = w.integral;
+    face.lit_fraction = w.lit_fraction;
   }
 }
 void SurfaceObservables::csv(const Mesh &mesh, std::ostream &out, int step, double time, bool header) const {
