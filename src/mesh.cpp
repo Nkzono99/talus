@@ -34,7 +34,7 @@ void Cell::geometry() {
   const V3 a = x[1] - x[0], b = x[2] - x[0], c = x[3] - x[0];
   const double det = dot(a, cross(b, c));
   const double scale = std::max({norm(a), norm(b), norm(c)});
-  require(std::isfinite(det) && scale > 0 && std::abs(det) > 1e-12 * scale * scale * scale,
+  require(is_finite(det) && scale > 0 && std::abs(det) > 1e-12 * scale * scale * scale,
           "Degenerate or extremely ill-conditioned tetrahedron " + std::to_string(id));
   volume = std::abs(det) / 6;
   grad[1] = (1 / det) * cross(b, c);
@@ -43,11 +43,24 @@ void Cell::geometry() {
   grad[0] = -1. * (grad[1] + grad[2] + grad[3]);
 }
 std::array<double, 4> Cell::barycentric(const V3 &p) const {
+  // Subtract the cell-local origin before applying the inverse element map.
   std::array<double, 4> l{};
   for (int i = 1; i < 4; ++i)
     l[i] = dot(grad[i], p - x[0]);
   l[0] = 1 - l[1] - l[2] - l[3];
   return l;
+}
+double Cell::barycentric_tolerance(const V3 &p, double floor) const {
+  double error = 0;
+  for (const auto &g : grad) {
+    double scale = 1;
+    for (int d = 0; d < 3; ++d)
+      scale += std::abs(g[d]) * (std::abs(p[d]) + std::abs(x[0][d]));
+    error = std::max(error, 8 * std::numeric_limits<double>::epsilon() * scale);
+  }
+  require(is_finite(error) && error < .01,
+          "Cell coordinates cannot resolve particle positions: translate mesh closer to origin");
+  return std::max(floor, error);
 }
 V3 Cell::center() const {
   return .25 * (x[0] + x[1] + x[2] + x[3]);
@@ -56,9 +69,9 @@ V3 Cell::center() const {
 RawMesh make_slab(int n, double amplitude, double grading, bool dielectric) {
   require(n >= 2 && n % 2 == 0 && n <= 512, "-n must be even and in [2,512]");
   mpi_count(6 * static_cast<std::size_t>(n) * n * n * sizeof(Cell));
-  require(std::isfinite(amplitude) && std::abs(amplitude) < .25,
+  require(is_finite(amplitude) && std::abs(amplitude) < .25,
           "surface amplitude must have magnitude < 0.25");
-  require(std::isfinite(grading) && grading >= 1 && grading <= 4, "grading must be in [1,4]");
+  require(is_finite(grading) && grading >= 1 && grading <= 4, "grading must be in [1,4]");
   RawMesh m;
   const auto index = [n](int i, int j, int k) -> PetscInt {
     return (static_cast<PetscInt>(k) * (n + 1) + j) * (n + 1) + i;
@@ -140,8 +153,8 @@ RawMesh read_gmsh(const std::string &path) {
         long long id;
         V3 p{};
         s >> id >> p[0] >> p[1] >> p[2];
-        require(bool(s) && id > 0 && std::isfinite(p[0]) && std::isfinite(p[1]) &&
-                    std::isfinite(p[2]),
+        require(bool(s) && id > 0 && is_finite(p[0]) && is_finite(p[1]) &&
+                    is_finite(p[2]),
                 "Invalid node");
         require(ids.emplace(id, static_cast<PetscInt>(m.points.size())).second,
                 "Duplicate node id");
@@ -266,7 +279,7 @@ Mesh distribute(RawMesh raw, MPI_Comm comm, MeshOptions options) {
     V3 lo = raw.points.at(0), hi = lo;
     for (const auto &x : raw.points)
       for (int d = 0; d < 3; ++d) {
-        require(std::isfinite(x[d]), "Nonfinite node");
+        require(is_finite(x[d]), "Nonfinite node");
         lo[d] = std::min(lo[d], x[d]);
         hi[d] = std::max(hi[d], x[d]);
       }

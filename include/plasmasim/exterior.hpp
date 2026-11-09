@@ -12,11 +12,13 @@ class Exterior {
   std::unique_ptr<ExteriorKernel> kernel;
 
 public:
-  Exterior(const Mesh &, Mat stiffness, Vec phi, Vec load, int max_faces, bool matrix_free = false);
+  Exterior(const Mesh &, Mat stiffness, Vec phi, Vec load, int max_faces, bool matrix_free = false,
+           const std::vector<PetscInt> &fixed = {});
   ~Exterior();
   Exterior(const Exterior &) = delete;
   Exterior &operator=(const Exterior &) = delete;
   void solve(PetscInt &iterations, double &relative_residual);
+  void setup_solver();
   double energy(Vec phi) const;
 };
 } // namespace ps

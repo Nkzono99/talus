@@ -1,4 +1,5 @@
 #include "plasmasim/random.hpp"
+#include "plasmasim/numeric.hpp"
 #include <iostream>
 #include <set>
 #include <sstream>
@@ -99,7 +100,7 @@ int main() {
     check(ps::Random::uniform_from_bits(UINT64_MAX) == 1 - 0x1p-53, "Uniform includes one");
     ps::Random rng(123);
     for (int i = 0; i < 10000; ++i)
-      check(std::isfinite(rng.normal()), "Nonfinite Gaussian sample");
+      check(ps::is_finite(rng.normal()), "Nonfinite Gaussian sample");
     std::cout << "PCG64 VERIFICATIONS PASSED emulated128="
 #ifdef PCG_EMULATED_128BIT_MATH
               << 1

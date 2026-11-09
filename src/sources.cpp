@@ -201,7 +201,7 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
   }
 }
 void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) {
-  require(std::isfinite(dt) && dt > 0, "Invalid timestep");
+  require(is_finite(dt) && dt > 0, "Invalid timestep");
   parallel_for(particles.size(), [&](std::size_t i) {
     auto &p = particles[i];
     p.segment_electric = field.electric.at(p.cell);
@@ -209,6 +209,9 @@ void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) {
     p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, p.charge / p.mass, .5 * dt);
     p.remaining = dt;
     p.crossings = 0;
+    p.wall_mode = p.hops = p.zero_elapsed_hits = 0;
+    p.hop_tail = 0;
+    p.last_hit_remaining = -1;
   });
   inject_sources(field, dt, step);
   drift(dt, true, &field);
@@ -221,7 +224,11 @@ void ParticleSet::finish_step(const Field &field) {
                          p.end_kick);
     p.end_kick = 0;
     p.segment_electric = {};
-    require(std::isfinite(dot(p.v, p.v)), "Nonfinite particle velocity");
+    p.wall_mode = p.hops = p.zero_elapsed_hits = 0;
+    p.wall_normal = p.hop_velocity = {};
+    p.hop_tail = 0;
+    p.last_hit_remaining = -1;
+    require(is_finite(dot(p.v, p.v)), "Nonfinite particle velocity");
   });
 }
 } // namespace ps

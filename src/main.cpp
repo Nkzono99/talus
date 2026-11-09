@@ -18,7 +18,7 @@ int int_option(const char *name, int value) {
 }
 double real_option(const char *name, double x) {
   PS_PETSC(PetscOptionsGetReal(nullptr, nullptr, name, &x, nullptr));
-  ps::require(std::isfinite(x), std::string("Nonfinite option ") + name);
+  ps::require(ps::is_finite(x), std::string("Nonfinite option ") + name);
   return x;
 }
 std::string string_option(const char *name, const std::string &value) {
@@ -31,6 +31,106 @@ bool flag(const char *name, bool default_value = false) {
   PetscBool value = default_value ? PETSC_TRUE : PETSC_FALSE;
   PS_PETSC(PetscOptionsGetBool(nullptr, nullptr, name, &value, nullptr));
   return value;
+}
+void validate_unused_options(bool allow, const std::vector<std::string> &ignored = {}) {
+  // PETSc consumes these reporting options in PetscFinalize, after our audit.
+  // Register them without changing the database or suppressing that report.
+  PetscBool reporting = PETSC_FALSE;
+  PS_PETSC(PetscOptionsGetBool(nullptr, nullptr, "-options_left", &reporting, nullptr));
+  PS_PETSC(PetscOptionsHasName(nullptr, nullptr, "-options_view", &reporting));
+  PetscInt count = 0;
+  char **names = nullptr, **values = nullptr;
+  PS_PETSC(PetscOptionsLeftGet(nullptr, &count, &names, &values));
+  std::ostringstream message;
+  for (PetscInt i = 0; i < count; ++i)
+    message << ' ' << (names[i][0] == '-' ? "" : "-") << names[i];
+  PS_PETSC(PetscOptionsLeftRestore(nullptr, &count, &names, &values));
+  for (const auto &name : ignored) {
+    PetscBool present = PETSC_FALSE;
+    PS_PETSC(PetscOptionsHasName(nullptr, nullptr, name.c_str(), &present));
+    if (present)
+      message << ' ' << name << " (ignored by selected mode)";
+  }
+  if (!message.str().empty()) {
+    const auto text = "Unused options at startup:" + message.str();
+    ps::require(allow, text + "; remove them or use -allow_unused_options true");
+    PS_PETSC(PetscPrintf(PETSC_COMM_WORLD, "WARNING: %s\n", text.c_str()));
+  }
+}
+void verification_options(bool allow, bool regular, bool exterior) {
+  // Verification modes build several solver objects later. Register their
+  // selected backends now, including nested PC options, before running tests.
+  int size;
+  MPI_Comm_size(PETSC_COMM_WORLD, &size);
+  int n = 2;
+  while (6 * n * n * n < size) n += 2;
+  for (bool open : {false, true}) {
+    if (open ? !exterior : !regular) continue;
+    auto mesh = ps::distribute_slab(n, 0, 1, false, PETSC_COMM_WORLD, {}, open);
+    ps::FieldOptions options;
+    options.free_space = open;
+    ps::Field field(mesh, 1, {}, options);
+    field.setup_solver();
+  }
+  validate_unused_options(allow);
+}
+std::string numerical_report(const ps::Mesh &mesh, const ps::Physics &model, double dt) {
+  double hmax = 0, surface_min = std::numeric_limits<double>::max(), volume_min = surface_min;
+  for (const auto &c : mesh.cells) {
+    double h = std::numeric_limits<double>::max();
+    for (const auto &g : c.grad)
+      h = std::min(h, 1 / ps::norm(g));
+    hmax = std::max(hmax, h);
+    if (c.material == 1) {
+      volume_min = std::min(volume_min, c.volume);
+      for (int tag : c.boundary)
+        if (tag > 0 && tag != 40)
+          surface_min = std::min(surface_min, c.volume);
+    }
+  }
+  hmax = ps::global_max(hmax, mesh.comm);
+  MPI_Allreduce(MPI_IN_PLACE, &surface_min, 1, MPI_DOUBLE, MPI_MIN, mesh.comm);
+  MPI_Allreduce(MPI_IN_PLACE, &volume_min, 1, MPI_DOUBLE, MPI_MIN, mesh.comm);
+  const bool has_surface = surface_min != std::numeric_limits<double>::max();
+  if (!has_surface)
+    surface_min = volume_min;
+  std::ostringstream out;
+  out << std::setprecision(17) << "h_min=" << mesh.hmin << "\nh_max=" << hmax
+      << "\nsmallest_surface_cell_volume=" << surface_min
+      << "\nsurface_cell_fallback_to_volume=" << !has_surface << '\n';
+  for (std::size_t i = 0; i < model.species.size(); ++i) {
+    const auto &s = model.species[i];
+    const auto prefix = "species_" + std::to_string(i) + "_";
+    const double temperature = (s.temperature[0] + s.temperature[1] + s.temperature[2]) / 3;
+    const double thermal = std::sqrt(*std::max_element(s.temperature.begin(), s.temperature.end()) / s.mass);
+    const double drift = ps::norm(s.drift), thermal_ratio = thermal * dt / mesh.hmin;
+    const double expected = s.density * surface_min / s.macro_weight;
+    const double self_field = .07 * std::abs(s.charge) * s.macro_weight / (mesh.hmin * mesh.hmin);
+    const double sheath_field = std::sqrt(s.density * temperature);
+    out << prefix << "name=" << s.name << '\n'
+        << prefix << "thermal_speed=" << thermal << '\n'
+        << prefix << "drift_speed=" << drift << '\n'
+        << prefix << "thermal_dt_over_h_min=" << thermal_ratio << '\n'
+        << prefix << "drift_dt_over_h_min=" << drift * dt / mesh.hmin << '\n'
+        << prefix << "macro_weight=" << s.macro_weight << '\n'
+        << prefix << "expected_particles_smallest_surface_cell=" << expected << '\n'
+        << prefix << "self_field_scale=" << self_field << '\n'
+        << prefix << "sheath_field_scale=" << sheath_field << '\n';
+    if (s.density > 0 && temperature > 0)
+      out << prefix << "h_min_over_lambda_D="
+          << mesh.hmin * std::sqrt(s.density * s.charge * s.charge / temperature) << '\n'
+          << prefix << "self_field_over_sheath=" << self_field / sheath_field << '\n';
+    else
+      out << prefix << "h_min_over_lambda_D=undefined (zero density or temperature)\n"
+          << prefix << "self_field_over_sheath=undefined (zero sheath scale)\n";
+    if (thermal_ratio > .3 || drift * dt / mesh.hmin > .3)
+      out << "WARNING: " << s.name << " speed * dt / h_min > 0.3; check timestep convergence.\n";
+    if (s.density > 0 && expected < 1)
+      out << "WARNING: " << s.name << " expected macro particles per smallest surface cell < 1.\n";
+    if (sheath_field > 0 && self_field > .1 * sheath_field)
+      out << "WARNING: " << s.name << " single-particle self field exceeds 10% of sheath scale.\n";
+  }
+  return out.str();
 }
 void validate_restart_options() {
   char *text = nullptr;
@@ -86,41 +186,60 @@ int main(int argc, char **argv) {
       "-balance_initial true -balance_every 20 -balance_threshold 1.15\n"
       "-balance_cell_weight 4 -balance_particle_weight 1 -balance_min_improvement 0.05\n"
       "-options_file cases/dielectric.opts : load a PETSc options file\n"
+      "-allow_unused_options false : reject unknown or mode-inapplicable options at startup\n"
       "All physical input/output uses normalized units; see docs/design.md.\n";
   if (PetscInitialize(&argc, &argv, nullptr, help))
     return 1;
   int rank = 0;
   MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
   try {
+    const bool allow_unused = flag("-allow_unused_options");
     PetscBool helping = PETSC_FALSE;
     PS_PETSC(PetscOptionsHasName(nullptr, nullptr, "-help", &helping));
     if (helping) {
       PetscFinalize();
       return 0;
     }
+    if (flag("-verify_defects")) {
+      verification_options(allow_unused, true, true);
+      ps::verify_defects(PETSC_COMM_WORLD);
+      validate_unused_options(allow_unused);
+      PetscFinalize();
+      return 0;
+    }
     if (flag("-verify_extensions")) {
-      ps::verify_extensions(PETSC_COMM_WORLD,
-                            string_option("-verify_directory", "runs/extensions"));
+      const auto directory = string_option("-verify_directory", "runs/extensions");
+      verification_options(allow_unused, true, true);
+      ps::verify_extensions(PETSC_COMM_WORLD, directory);
       PetscFinalize();
       return 0;
     }
     if (flag("-verify_hybrid")) {
+      verification_options(allow_unused, false, true);
       ps::verify_hybrid(PETSC_COMM_WORLD);
       PetscFinalize();
       return 0;
     }
     if (flag("-verify_exterior_dielectric")) {
-      ps::verify_exterior_dielectric(PETSC_COMM_WORLD, string_option("-coarse_mesh", ""),
-                                     string_option("-fine_mesh", ""));
+      const auto coarse = string_option("-coarse_mesh", ""), fine = string_option("-fine_mesh", "");
+      verification_options(allow_unused, false, true);
+      ps::verify_exterior_dielectric(PETSC_COMM_WORLD, coarse, fine);
       PetscFinalize();
       return 0;
     }
     if (flag("-verify_io")) {
-      ps::verify_state_io(PETSC_COMM_WORLD, string_option("-verify_directory", "runs/io"));
+      const auto directory = string_option("-verify_directory", "runs/io");
+      verification_options(allow_unused, true, false);
+      ps::verify_state_io(PETSC_COMM_WORLD, directory);
       PetscFinalize();
       return 0;
     }
     if (flag("-verify")) {
+      string_option("-verify_directory", "runs/verification");
+      const bool balance_only = flag("-verify_balance_only"), plasma_only = flag("-verify_plasma_only");
+      ps::require(allow_unused || !(balance_only && plasma_only),
+                  "-verify_balance_only ignores -verify_plasma_only; select one verification mode");
+      verification_options(allow_unused, true, false);
       ps::verify(PETSC_COMM_WORLD);
       PetscFinalize();
       return 0;
@@ -157,8 +276,6 @@ int main(int argc, char **argv) {
     field_options.free_space = flag("-free_space", field_options.free_space);
     field_options.bem_max_faces = int_option("-bem_max_faces", field_options.bem_max_faces);
     field_options.bem_matrix_free = flag("-bem_matrix_free", field_options.bem_matrix_free);
-    ps::require(!field_options.free_space || (bottom == 0 && top == 0),
-                "Free space cannot impose electrode voltages");
     const bool dielectric = flag("-dielectric", true);
     const std::string input = string_option("-mesh", ""),
                       mesh_state = string_option("-mesh_state", ""),
@@ -171,6 +288,14 @@ int main(int argc, char **argv) {
     const bool distributed_mesh = restart.empty() && flag("-distributed_mesh", true) &&
                                   input.empty() && mesh_state.empty() && meshout.empty() &&
                                   !flag("-mesh_only");
+    std::vector<std::string> ignored_options;
+    if (!input.empty() || !mesh_state.empty())
+      ignored_options = {"-n", "-surface_amplitude", "-grading", "-dielectric", "-distributed_mesh"};
+    if (!field_options.free_space) {
+      ignored_options.push_back("-bem_max_faces");
+      ignored_options.push_back("-bem_matrix_free");
+    } else if (field_options.bem_matrix_free)
+      ignored_options.push_back("-bem_max_faces");
     ps::require(format == "hdf5" || format == "vtk" || format == "both",
                 "-output_format must be hdf5, vtk or both");
     if (rank == 0)
@@ -205,13 +330,27 @@ int main(int argc, char **argv) {
     if (rank == 0 && restart.empty() && mesh_state.empty() && !distributed_mesh) {
       raw = input.empty() ? ps::make_slab(n, amplitude, grading, dielectric) : ps::read_gmsh(input);
       if (field_options.free_space)
-        for (auto &face : raw.faces)
-          if (face.second != 30)
-            face.second = 50;
+        ps::mark_free_space_boundary(raw);
       if (!meshout.empty())
         ps::write_gmsh(raw, meshout);
     }
     if (flag("-mesh_only")) {
+      const std::vector<std::string> unused{"-steps", "-ppc", "-output_every", "-seed",
+          "-checkpoint_every", "-dt", "-epsilon", "-density", "-ion_mass", "-ion_temperature",
+          "-voltage_bottom", "-voltage_top", "-output", "-output_format", "-neutralizing_background",
+          "-bem_max_faces", "-bem_matrix_free", "-periodic", "-distributed_mesh", "-nspecies",
+          "-magnetic_field", "-surface_tags"};
+      ignored_options.insert(ignored_options.end(), unused.begin(), unused.end());
+      char *all_options = nullptr;
+      PS_PETSC(PetscOptionsGetAll(nullptr, &all_options));
+      std::istringstream names(all_options ? all_options : "");
+      PS_PETSC(PetscFree(all_options));
+      std::string name;
+      while (names >> name)
+        if (name.rfind("-species_", 0) == 0 || name.rfind("-balance_", 0) == 0 ||
+            (name.rfind("-surface_", 0) == 0 && name != "-surface_amplitude" && name != "-surface_tags"))
+          ignored_options.push_back(name);
+      validate_unused_options(allow_unused, ignored_options);
       MPI_Barrier(PETSC_COMM_WORLD);
       PetscFinalize();
       return 0;
@@ -227,17 +366,8 @@ int main(int argc, char **argv) {
         if (periodic_set)
           ps::require(mesh.options.periodic == mesh_options.periodic,
                       "-mesh_state keeps the saved periodic topology");
-        if (field_options.free_space) {
-          for (auto &cell : mesh.cells) {
-            for (int face = 0; face < 4; ++face)
-              if (cell.neighbor_rank[face] < 0)
-                cell.boundary[face] = 50;
-            cell.node_boundary.fill(0);
-          }
-          for (auto &node : mesh.field_nodes)
-            node.boundary = 0;
-          mesh.refresh_local_nodes();
-        }
+        if (field_options.free_space)
+          ps::mark_free_space_boundary(mesh);
       }
       double local_plasma_volume = 0;
       for (const auto &cell : mesh.cells)
@@ -251,6 +381,27 @@ int main(int argc, char **argv) {
           mesh, eps,
           [bottom, top](const ps::Node &node) { return node.boundary == 10 ? bottom : top; },
           field_options);
+      // KSPSetUp reads nested PC options before any initialization/advance can
+      // fail. Keep unknown-option errors ahead of production computation.
+      field.setup_solver();
+      int present[51]{};
+      for (const auto &c : mesh.cells)
+        for (int tag : c.boundary)
+          if (tag > 0 && tag <= 50) present[tag] = 1;
+      MPI_Allreduce(MPI_IN_PLACE, present, 51, MPI_INT, MPI_MAX, mesh.comm);
+      if (!present[10]) ignored_options.push_back("-voltage_bottom");
+      if (!present[11]) ignored_options.push_back("-voltage_top");
+      char *all_options = nullptr;
+      PS_PETSC(PetscOptionsGetAll(nullptr, &all_options));
+      std::istringstream option_names(all_options ? all_options : "");
+      PS_PETSC(PetscFree(all_options));
+      std::string option_name;
+      while (option_names >> option_name)
+        for (const auto &entry : physics.surfaces)
+          if ((entry.first > 50 || !present[entry.first]) &&
+              option_name.rfind("-surface_" + std::to_string(entry.first) + "_", 0) == 0)
+            ignored_options.push_back(option_name);
+      validate_unused_options(allow_unused, ignored_options);
       ps::ParticleSet particles(mesh);
       if (restart.empty())
         particles.initialize(physics);
@@ -268,6 +419,7 @@ int main(int argc, char **argv) {
         initial_balance.before = initial_balance.after = ps::load_stats(mesh, particles, balance);
       particles.deposit(field);
       field.solve();
+      const auto resolution = numerical_report(mesh, particles.physics, dt);
       const double setup_seconds = ps::global_max(MPI_Wtime() - start, mesh.comm);
       if (rank == 0)
         std::filesystem::create_directories(output);
@@ -281,6 +433,7 @@ int main(int argc, char **argv) {
                       << result.after.work_imbalance << ',' << result.before.particle_imbalance
                       << ',' << result.after.particle_imbalance << ',' << result.moved_cells << ','
                       << result.moved_particles << ',' << result.seconds << '\n';
+          balance_log.flush();
           ps::require(bool(balance_log), "Load balance log write failed");
         }
       };
@@ -309,6 +462,7 @@ int main(int argc, char **argv) {
                << "\nbalance_particle_weight=" << balance.particle_weight
                << "\nbalance_threshold=" << balance.threshold
                << "\nbalance_min_improvement=" << balance.min_improvement << '\n';
+        config << resolution;
         config.close();
         ps::require(bool(config), "Run configuration write failed");
         std::ofstream physics_config(output + "/physics.opts");
@@ -321,7 +475,7 @@ int main(int argc, char **argv) {
         diagnostic << "step,time,particles,q_plasma,q_surface,q_electrode,charge_defect,kinetic_"
                       "energy,field_energy,absorbed_kinetic_energy,ksp_iterations,poisson_relative_"
                       "residual,solve_seconds,drift_seconds,q_external,external_energy,emitted_"
-                      "energy,reflection_heat,q_background\n";
+                      "energy,reflection_heat,q_background,surface_hops,surface_slides,sliding_heat\n";
         balance_log.open(output + "/load_balance.csv");
         ps::require(bool(balance_log), "Cannot write load balance log");
         balance_log << std::setprecision(17)
@@ -330,6 +484,7 @@ int main(int argc, char **argv) {
         std::cout << "mesh: " << mesh.global_cells << " cells, " << mesh.global_nodes << " nodes, "
                   << mesh.size << " ranks; h_min=" << mesh.hmin << '\n';
         std::cout << "mesh_seconds=" << mesh_seconds << " setup_seconds=" << setup_seconds << '\n';
+        std::cout << resolution;
         if (dt * std::sqrt(plasma_frequency_squared) > .2)
           std::cout << "Numerical resolution note: dt * omega_p > 0.2; run a timestep convergence "
                        "study.\n";
@@ -370,6 +525,9 @@ int main(int argc, char **argv) {
         const double external_energy = ps::global_sum(particles.external_energy, mesh.comm),
                      emitted_energy = ps::global_sum(particles.emitted_energy, mesh.comm),
                      reflection_heat = ps::global_sum(particles.reflection_heat, mesh.comm);
+        std::uint64_t hop_events[2]{particles.surface_hops, particles.surface_slides};
+        MPI_Allreduce(MPI_IN_PLACE, hop_events, 2, MPI_UINT64_T, MPI_SUM, mesh.comm);
+        const double sliding_heat = ps::global_sum(particles.sliding_heat, mesh.comm);
         const double charge_scale = initial_charge_scale + std::abs(qp) + std::abs(qs) +
                                     std::abs(qe) + std::abs(q_external) + std::abs(q0);
         ps::require(std::abs(defect) < 1e-10 * charge_scale,
@@ -382,7 +540,9 @@ int main(int argc, char **argv) {
                      << ',' << field.iterations << ',' << field.relative_residual << ','
                      << solve_time << ',' << drift_time << ',' << q_external << ','
                      << external_energy << ',' << emitted_energy << ',' << reflection_heat << ','
-                     << field.neutralizing_charge << '\n';
+                     << field.neutralizing_charge << ',' << hop_events[0] << ',' << hop_events[1]
+                     << ',' << sliding_heat << '\n';
+          diagnostic.flush();
           ps::require(bool(diagnostic), "Diagnostics write failed");
         }
         const bool snapshot = step == steps || (every > 0 && step % every == 0);
@@ -402,12 +562,12 @@ int main(int argc, char **argv) {
       const auto final_load = ps::load_stats(mesh, particles, balance);
       const double peak = ps::peak_rss_bytes(), max_peak = ps::global_max(peak, mesh.comm),
                    sum_peak = ps::global_sum(peak, mesh.comm);
-      std::uint64_t local[7] = {particles.dielectric_hits, particles.electrode_hits,
+      std::uint64_t local[9] = {particles.dielectric_hits, particles.electrode_hits,
                                 particles.migrations,      particles.injected,
                                 particles.emitted,         particles.escaped,
-                                particles.reflected},
-                    all[7]{};
-      MPI_Allreduce(local, all, 7, MPI_UINT64_T, MPI_SUM, mesh.comm);
+                                particles.reflected, particles.surface_hops, particles.surface_slides},
+                    all[9]{};
+      MPI_Allreduce(local, all, 9, MPI_UINT64_T, MPI_SUM, mesh.comm);
       if (rank == 0) {
         std::ofstream summary(output + "/summary.txt");
         ps::require(bool(summary), "Cannot write summary");
@@ -433,7 +593,8 @@ int main(int argc, char **argv) {
                 << "\nfinal_particle_imbalance=" << final_load.particle_imbalance
                 << "\ndielectric_hits=" << all[0] << "\nelectrode_hits=" << all[1]
                 << "\nmigrations=" << all[2] << "\ninjected=" << all[3] << "\nemitted=" << all[4]
-                << "\nescaped=" << all[5] << "\nreflected=" << all[6] << '\n';
+                << "\nescaped=" << all[5] << "\nreflected=" << all[6]
+                << "\nsurface_hops=" << all[7] << "\nsurface_slides=" << all[8] << '\n';
         summary.close();
         ps::require(bool(summary), "Summary write failed");
         std::cout << "completed " << steps << " steps; dielectric_hits=" << all[0]

@@ -179,14 +179,13 @@ struct ExteriorKernel {
   }
 };
 Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_faces,
-                   bool matrix_free) {
+                   bool matrix_free, const std::vector<PetscInt> &fixed) {
   for (int periodic : m.options.periodic)
     require(!periodic, "Free-space Green function cannot be combined with periodic directions");
   std::vector<Triangle> local;
   for (const auto &c : m.cells)
     for (int face = 0; face < 4; ++face)
-      if (c.neighbor_rank[face] < 0) {
-        require(c.boundary[face] == 50, "Free-space field requires tag 50 on every exterior face");
+      if (c.neighbor_rank[face] < 0 && c.boundary[face] == 50) {
         Triangle t{};
         int j = 0;
         for (int i = 0; i < 4; ++i)
@@ -230,6 +229,7 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
   PS_PETSC(MatSetType(coupling, MATAIJ));
   PS_PETSC(MatSetPreallocationCOO(coupling, row.size(), row.data(), col.data()));
   PS_PETSC(MatSetValuesCOO(coupling, data.data(), ADD_VALUES));
+  PS_PETSC(MatZeroRows(coupling, fixed.size(), fixed.data(), 0., nullptr, nullptr));
   PS_PETSC(VecCreateMPI(m.comm, count, total, &flux));
   PS_PETSC(VecDuplicate(flux, &zero));
   if (matrix_free) {
@@ -312,19 +312,29 @@ Exterior::~Exterior() {
   MatDestroy(&trace);
   MatDestroy(&single_layer);
 }
+void Exterior::setup_solver() {
+  PS_PETSC(KSPSetUp(solver));
+}
 void Exterior::solve(PetscInt &iterations, double &relative_residual) {
+  // Updating a VecNest child does not invalidate the parent's cached norm.
+  // Assemble the parent through the public API before KSP computes ||b||.
+  PS_PETSC(VecAssemblyBegin(right));
+  PS_PETSC(VecAssemblyEnd(right));
   PS_PETSC(KSPSolve(solver, right, solution));
   PS_PETSC(KSPGetIterationNumber(solver, &iterations));
   Vec residual;
   PS_PETSC(VecDuplicate(right, &residual));
   PS_PETSC(MatMult(block, solution, residual));
   PS_PETSC(VecAXPY(residual, -1, right));
+  PS_PETSC(VecAssemblyBegin(residual));
+  PS_PETSC(VecAssemblyEnd(residual));
   double nr, nb;
   PS_PETSC(VecNorm(residual, NORM_2, &nr));
   PS_PETSC(VecNorm(right, NORM_2, &nb));
   relative_residual = nr / std::max(nb, 1e-30);
   PS_PETSC(VecDestroy(&residual));
-  require(std::isfinite(nr), "Nonfinite exterior Poisson residual");
+  require(is_finite(nr) && is_finite(nb) && is_finite(relative_residual),
+          "Nonfinite exterior Poisson residual");
 }
 double Exterior::energy(Vec phi) const {
   Vec boundary;

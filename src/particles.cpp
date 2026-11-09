@@ -16,11 +16,19 @@ int trace_to_event(Particle &p, const Mesh &mesh) {
     const auto &c = mesh.cells.at(p.cell);
     require(c.material == 1, "Particle entered dielectric volume");
     const auto a = c.barycentric(p.x), b = c.barycentric(p.x + p.remaining * p.v);
-    require(*std::min_element(a.begin(), a.end()) >= -1e-8, "Particle lost during cell walk");
+    require(*std::min_element(a.begin(), a.end()) >= -c.barycentric_tolerance(p.x, 1e-8),
+            "Particle lost during cell walk");
+    const double exit_tolerance = c.barycentric_tolerance(p.x + p.remaining * p.v, 1e-12);
     int face = -1;
     double fraction = 2;
     for (int i = 0; i < 4; ++i)
-      if (b[i] < -1e-12 && a[i] - b[i] > 0) {
+      if (b[i] < -exit_tolerance && a[i] - b[i] > 0) {
+        // Projection roundoff must not turn a tangent hop/slide back into a
+        // collision with the very plane that constrains it.
+        if (p.wall_mode && c.boundary[i] > 0 && c.boundary[i] != 40 &&
+            dot(c.outward(i), p.wall_normal) > 1 - 1e-10 &&
+            std::abs(a[i]) <= c.barycentric_tolerance(p.x, 1e-10))
+          continue;
         const double t = std::max(0., a[i]) / (a[i] - b[i]);
         if (t < fraction) {
           fraction = t;
@@ -50,8 +58,8 @@ int trace_to_event(Particle &p, const Mesh &mesh) {
 void ParticleSet::initialize(int ppc, double density, double ion_mass, double ion_temperature,
                              std::uint64_t seed) {
   require(ppc > 0 && ppc <= 1000000, "ppc must be in [1,1000000]");
-  require(std::isfinite(density) && density > 0 && std::isfinite(ion_mass) && ion_mass > 0 &&
-              std::isfinite(ion_temperature) && ion_temperature >= 0,
+  require(is_finite(density) && density > 0 && is_finite(ion_mass) && ion_mass > 0 &&
+              is_finite(ion_temperature) && ion_temperature >= 0,
           "Invalid species parameters");
   require(particles.empty(), "Particle initialization requires an empty set");
   std::vector<std::size_t> offsets(mesh.cells.size() + 1);
@@ -114,7 +122,8 @@ void ParticleSet::deposit(Field &field) const {
     for (auto j = offsets[c]; j < offsets[c + 1]; ++j) {
       const auto &p = particles[indices[j]];
       const auto w = mesh.cells[c].barycentric(p.x);
-      require(*std::min_element(w.begin(), w.end()) >= -1e-9,
+      require(*std::min_element(w.begin(), w.end()) >=
+                  -mesh.cells[c].barycentric_tolerance(p.x, 1e-9),
               "Particle outside its owning cell during deposition");
       for (int i = 0; i < 4; ++i)
         load[c][i] += p.weight * p.charge * w[i];
@@ -131,12 +140,12 @@ void ParticleSet::kick(const Field &field, double dt) {
   parallel_for(particles.size(), [&](std::size_t i) {
     auto &p = particles[i];
     p.v = boris_velocity(p.v, field.electric.at(p.cell), physics.magnetic, p.charge / p.mass, dt);
-    require(std::isfinite(dot(p.v, p.v)), "Nonfinite particle velocity");
+    require(is_finite(dot(p.v, p.v)), "Nonfinite particle velocity");
   });
 }
 void ParticleSet::drift(double dt, bool prepared, const Field *field) {
   static_assert(std::is_trivially_copyable<Particle>::value, "Particle wire format must be POD");
-  require(std::isfinite(dt) && dt > 0, "dt must be positive and finite");
+  require(is_finite(dt) && dt > 0, "dt must be positive and finite");
   std::vector<Particle> active;
   active.swap(particles);
   particles.reserve(active.size());
@@ -145,6 +154,9 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field) {
       p.remaining = dt;
       p.crossings = 0;
       p.end_kick = 0;
+      p.wall_mode = p.hops = p.zero_elapsed_hits = 0;
+      p.hop_tail = 0;
+      p.last_hit_remaining = -1;
     }
   }
   int pending = 1;
@@ -157,7 +169,35 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field) {
       std::vector<Particle> retry;
       for (std::size_t i = 0; i < active.size(); ++i) {
         auto p = active[i];
-        const int face = terminal[i];
+        int face = terminal[i];
+        if (face < 0 && p.wall_mode == 1) {
+          // The cell walk has consumed this hop, including tangent cell/rank
+          // crossings. Recover the incident endpoint velocity on the local face.
+          p.remaining = p.hop_tail;
+          p.hop_tail = 0;
+          p.v = p.hop_velocity;
+          p.end_kick = p.remaining; // endpoint velocity needs no backward kick
+          p.wall_mode = 0;
+          const auto &cell = mesh.cells.at(p.cell);
+          const auto weights = cell.barycentric(p.x);
+          for (int f = 0; f < 4; ++f)
+            if (cell.boundary[f] > 0 && cell.boundary[f] != 40 &&
+                dot(cell.outward(f), p.wall_normal) > 1 - 1e-10 &&
+                std::abs(weights[f]) <= cell.barycentric_tolerance(p.x, 1e-9)) {
+              face = f;
+              break;
+            }
+          if (face < 0) {
+            // A finite face can end during a tangent hop. Resume free flight
+            // from its endpoint; no fictitious surface event beyond that edge.
+            p.segment_electric = field->electric.at(p.cell);
+            p.end_kick = .5 * p.remaining;
+            p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, p.charge / p.mass,
+                                 p.end_kick);
+            retry.push_back(p);
+            continue;
+          }
+        }
         if (face < 0) {
           particles.push_back(p);
           continue;
@@ -173,6 +213,19 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field) {
                                       ? boris_velocity(p.v, p.segment_electric, physics.magnetic,
                                                        p.charge / p.mass, p.end_kick - p.remaining)
                                       : p.v;
+        // A different wall may interrupt a hop. Its event uses the elapsed hop
+        // time, then restores the unspent part of the full timestep.
+        p.remaining += p.hop_tail;
+        p.hop_tail = 0;
+        p.wall_mode = 0;
+        if (p.last_hit_remaining >= 0 &&
+            p.last_hit_remaining - p.remaining <= 16 * std::numeric_limits<double>::epsilon() * dt)
+          ++p.zero_elapsed_hits;
+        else
+          p.zero_elapsed_hits = 0;
+        require(p.zero_elapsed_hits < 16,
+                "Zero-elapsed surface re-hit loop after reflection; hop/slide invariant failed");
+        p.last_hit_remaining = p.remaining;
         const double hit_energy = .5 * p.mass * dot(hit_velocity, hit_velocity);
         if (physics.reservoir(boundary)) {
           external_charge -= p.charge * p.weight;
@@ -202,10 +255,41 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field) {
           p.v = std::sqrt(1 - law.energy_loss) * p.v;
           ++reflected;
           if (field) {
+            const auto reflected_velocity = p.v;
             p.segment_electric = field->electric.at(p.cell);
             p.end_kick = .5 * p.remaining;
             p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, p.charge / p.mass,
                                  p.end_kick);
+            if (dot(p.v, normal) > 0 && p.remaining > 0) {
+              const double u = -dot(reflected_velocity, normal);
+              const double acceleration = p.charge / p.mass * dot(p.segment_electric, normal);
+              const double tau = acceleration > 0 ? 2 * u / acceleration : 0;
+              p.wall_normal = normal;
+              if (acceleration > 0 && u > 0 && tau >= 1e-6 * dt &&
+                  tau < p.remaining && p.hops < 1000) {
+                p.hop_tail = p.remaining - tau;
+                p.remaining = tau;
+                p.end_kick = .5 * tau;
+                p.v = boris_velocity(reflected_velocity, p.segment_electric, physics.magnetic,
+                                     p.charge / p.mass, p.end_kick);
+                p.v = p.v - dot(p.v, normal) * normal;
+                p.hop_velocity = boris_velocity(reflected_velocity, p.segment_electric,
+                                                physics.magnetic, p.charge / p.mass, tau);
+                // E sets the parabolic normal return. For B != 0 retain the
+                // Boris tangent update, with the prescribed normal return u.
+                if (dot(physics.magnetic, physics.magnetic) > 0)
+                  p.hop_velocity = p.hop_velocity + (u - dot(p.hop_velocity, normal)) * normal;
+                p.wall_mode = 1;
+                ++p.hops;
+                ++surface_hops;
+              } else {
+                const double vn = dot(p.v, normal);
+                p.v = p.v - vn * normal;
+                sliding_heat += .5 * p.mass * p.weight * vn * vn;
+                p.wall_mode = 2;
+                ++surface_slides;
+              }
+            }
           }
           p.random_state = rng.state();
           retry.push_back(p);

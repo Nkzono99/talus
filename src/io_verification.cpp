@@ -41,16 +41,20 @@ void equivalent(const ParticleSet &a, const Field &af, const ParticleSet &b, con
     const auto &q = *found->second;
     okay = okay && p.random_state == q.random_state && p.species == q.species &&
            p.weight == q.weight && p.charge == q.charge && p.mass == q.mass;
-    error = std::max(error, norm(p.x - q.x) + norm(p.v - q.v));
+    error = finite_max(error, norm(p.x - q.x) + norm(p.v - q.v));
   }
   for (std::size_t ci = 0; ci < a.surface.size(); ++ci)
     for (int face = 0; face < 4; ++face)
       for (int i = 0; i < 4; ++i)
-        error = std::max(error, std::abs(a.surface[ci][face][i] - b.surface[ci][face][i]));
+        error = finite_max(error, std::abs(a.surface[ci][face][i] - b.surface[ci][face][i]));
   for (std::size_t i = 0; i < af.potential.size(); ++i)
-    error = std::max(error, std::abs(af.potential[i] - bf.potential[i]));
+    error = finite_max(error, std::abs(af.potential[i] - bf.potential[i]));
   check(okay && global_max(error, a.mesh.comm) < (exact ? 1e-15 : 1e-9),
         "positions, velocities, fields, surface charge and RNG", a.mesh.comm);
+  check(std::abs(global_sum(a.sliding_heat - b.sliding_heat, a.mesh.comm)) < 1e-12 &&
+            global_sum(a.surface_hops, a.mesh.comm) == global_sum(b.surface_hops, a.mesh.comm) &&
+            global_sum(a.surface_slides, a.mesh.comm) == global_sum(b.surface_slides, a.mesh.comm),
+        "trapped-particle energy and event ledger survives restart", a.mesh.comm);
 }
 } // namespace
 void verify_state_io(MPI_Comm comm, const std::string &directory) {

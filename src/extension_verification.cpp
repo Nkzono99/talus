@@ -178,8 +178,8 @@ double orbit(MPI_Comm comm, double dt, bool electric) {
                           : V3{.5 + .02 * std::sin(4.), .5 + .02 * (std::cos(4.) - 1), .5};
   double error = 0, speed_error = 0;
   for (const auto &a : p.particles) {
-    error = std::max(error, norm(a.x - expected));
-    speed_error = std::max(speed_error, std::abs(norm(a.v) - .08));
+    error = finite_max(error, norm(a.x - expected));
+    speed_error = finite_max(speed_error, std::abs(norm(a.v) - .08));
   }
   check(p.count() == 1 && (electric || global_max(speed_error, comm) < 1e-13),
         "magnetic speed invariant", comm);
@@ -262,7 +262,7 @@ void surface_models(MPI_Comm comm) {
           "probabilistic surface reflection frequency", comm);
     double error = 0;
     for (const auto &a : p.particles)
-      error = std::max(error, std::abs(dot(a.v, a.v) - .8 * 1.13));
+      error = finite_max(error, std::abs(dot(a.v, a.v) - .8 * 1.13));
     check(global_max(error, comm) < 1e-12 &&
               std::abs(p.plasma_charge() + p.surface_charge() + 1) < 1e-11,
           "reflection energy loss and wall charge", comm);
@@ -324,6 +324,7 @@ void driven_pic(MPI_Comm comm, const std::string &directory) {
 }
 } // namespace
 void verify_extensions(MPI_Comm comm, const std::string &directory) {
+  verify_defects(comm);
   sampling(comm);
   species_initialization(comm);
   magnetized(comm);

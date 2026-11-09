@@ -69,9 +69,9 @@ void matrix_free(MPI_Comm comm) {
   streamed.solve();
   double error = 0;
   for (std::size_t i = 0; i < dense.potential.size(); ++i)
-    error = std::max(error, std::abs(dense.potential[i] - streamed.potential[i]));
+    error = finite_max(error, std::abs(dense.potential[i] - streamed.potential[i]));
   for (std::size_t i = 0; i < dense.electric.size(); ++i)
-    error = std::max(error, norm(dense.electric[i] - streamed.electric[i]));
+    error = finite_max(error, norm(dense.electric[i] - streamed.electric[i]));
   error = global_max(error, comm);
   const double energy_error = std::abs(dense.energy() - streamed.energy());
   check(error < 1e-8 && energy_error < 1e-9 && streamed.relative_residual < 1e-8,

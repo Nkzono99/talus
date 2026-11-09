@@ -8,7 +8,7 @@ namespace ps {
 namespace {
 double real(const std::string &key, double value) {
   PS_PETSC(PetscOptionsGetReal(nullptr, nullptr, key.c_str(), &value, nullptr));
-  require(std::isfinite(value), "Nonfinite option " + key);
+  require(is_finite(value), "Nonfinite option " + key);
   return value;
 }
 int integer(const std::string &key, int value) {
@@ -24,7 +24,7 @@ V3 vector(const std::string &key, V3 value) {
   PS_PETSC(PetscOptionsGetRealArray(nullptr, nullptr, key.c_str(), value.data(), &count, &set));
   require(!set || count == 3, key + " requires three comma-separated components");
   for (double x : value)
-    require(std::isfinite(x), "Nonfinite option " + key);
+    require(is_finite(x), "Nonfinite option " + key);
   return value;
 }
 std::vector<int> tags(const std::string &key, const std::vector<int> &defaults = {}) {
@@ -110,12 +110,12 @@ void Species::validate() const {
                   "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") ==
                   std::string::npos,
           "Species name must contain only letters, digits, '_' or '-'");
-  require(std::isfinite(charge) && charge != 0 && std::isfinite(mass) && mass > 0 &&
-              std::isfinite(density) && density >= 0 && std::isfinite(macro_weight) &&
+  require(is_finite(charge) && charge != 0 && is_finite(mass) && mass > 0 &&
+              is_finite(density) && density >= 0 && is_finite(macro_weight) &&
               macro_weight >= 0 && ppc >= 0 && ppc <= 1000000,
           "Invalid parameters for species " + name);
   for (int d = 0; d < 3; ++d)
-    require(std::isfinite(temperature[d]) && temperature[d] >= 0 && std::isfinite(drift[d]),
+    require(is_finite(temperature[d]) && temperature[d] >= 0 && is_finite(drift[d]),
             "Invalid temperature/drift for " + name);
   for (int tag : inflow_tags)
     require(tag != 30 && tag != 40 && tag > 0, "Inflow must use an exterior, nonperiodic tag");
@@ -124,7 +124,7 @@ void SurfaceLaw::validate(int species_count) const {
   for (double value :
        {specular, diffuse, backscatter, energy_loss, photo_flux, thermal_flux, photo_temperature,
         thermal_temperature, secondary_temperature, yield_max, yield_peak_energy, yield_threshold})
-    require(std::isfinite(value) && value >= 0, "Negative/nonfinite surface parameter");
+    require(is_finite(value) && value >= 0, "Negative/nonfinite surface parameter");
   require(specular + diffuse + backscatter <= 1 && energy_loss <= 1 && yield_peak_energy > 0,
           "Reflection probabilities must sum to <=1; energy_loss must be <=1; peak energy >0");
   require(emitted_species >= -1 && emitted_species < species_count,
@@ -132,7 +132,7 @@ void SurfaceLaw::validate(int species_count) const {
   require((photo_flux == 0 && thermal_flux == 0 && yield_max == 0) || emitted_species >= 0,
           "Emission requires an emitted_species");
   for (double x : light_direction)
-    require(std::isfinite(x), "Nonfinite light direction");
+    require(is_finite(x), "Nonfinite light direction");
 }
 double SurfaceLaw::secondary_yield(double energy) const {
   if (energy <= yield_threshold || yield_max == 0)
@@ -179,7 +179,7 @@ void Physics::validate() const {
     }
   }
   for (double x : magnetic)
-    require(std::isfinite(x), "Nonfinite magnetic field");
+    require(is_finite(x), "Nonfinite magnetic field");
 }
 Physics read_physics(int ppc, double density, double ion_mass, double ion_temperature,
                      std::uint64_t seed) {
@@ -328,7 +328,7 @@ V3 cosine_direction(const V3 &n, Random &rng) {
   return mu * n + (st * std::cos(angle)) * t + (st * std::sin(angle)) * b;
 }
 std::uint64_t stochastic_count(double expected, Random &rng) {
-  require(std::isfinite(expected) && expected >= 0 && expected < 1e8,
+  require(is_finite(expected) && expected >= 0 && expected < 1e8,
           "Invalid/excessive source count per face/event; increase macro weight or reduce dt");
   const auto count = static_cast<std::uint64_t>(expected);
   return count + (rng.uniform() < expected - count ? 1 : 0);

@@ -142,10 +142,12 @@ void write_output(const Mesh &m, const Field &f, const ParticleSet &p, const std
   std::ofstream particles(dir + "/particles_" + piece(step, m.rank) + ".csv");
   require(bool(particles), "Cannot write particle output");
   particles << std::setprecision(17) << "id,species,cell,x,y,z,vx,vy,vz,weight,charge,mass\n";
-  for (const auto &a : p.particles)
+  for (const auto &a : p.particles) {
     particles << a.id << ',' << a.species << ',' << m.cells[a.cell].id << ',' << a.x[0] << ','
               << a.x[1] << ',' << a.x[2] << ',' << a.v[0] << ',' << a.v[1] << ',' << a.v[2] << ','
               << a.weight << ',' << a.charge << ',' << a.mass << '\n';
+    particles.flush();
+  }
   particles.close();
   require(bool(particles), "Particle output failed");
   MPI_Barrier(m.comm);

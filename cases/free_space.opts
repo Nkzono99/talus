@@ -1,4 +1,4 @@
-# Exterior Laplace coupling; every exterior mesh face becomes open tag 50.
+# Exterior Laplace coupling; only the outer shell becomes open tag 50 (hole tags remain).
 # Prefer a contained dielectric object, e.g. scripts/make_sphere.py output.
 -mesh runs/sphere.msh
 -free_space true

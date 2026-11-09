@@ -11,9 +11,14 @@ struct Particle {
   double weight = 1, charge = -1, mass = 1, remaining = 0;
   double end_kick = 0;
   int cell = 0, species = 0, crossings = 0;
+  // Transient substep state, carried through migration, reset at complete steps.
+  V3 wall_normal{}, hop_velocity{};
+  double hop_tail = 0, last_hit_remaining = -1;
+  int wall_mode = 0, hops = 0, zero_elapsed_hits = 0; // 0 flight, 1 hop, 2 slide
 };
 using FaceLoad = std::array<double, 4>;
 using CellSurface = std::array<FaceLoad, 4>;
+void verify_defects(MPI_Comm);
 struct ParticleSet {
   const Mesh &mesh;
   std::vector<Particle> particles;
@@ -22,8 +27,10 @@ struct ParticleSet {
   Physics physics;
   double electrode_charge = 0, absorbed_energy = 0;
   double external_charge = 0, external_energy = 0, emitted_energy = 0, reflection_heat = 0;
+  double sliding_heat = 0;
   std::uint64_t dielectric_hits = 0, electrode_hits = 0, migrations = 0;
   std::uint64_t injected = 0, emitted = 0, escaped = 0, reflected = 0;
+  std::uint64_t surface_hops = 0, surface_slides = 0;
   explicit ParticleSet(const Mesh &m)
       : mesh(m), surface(m.cells.size()), birth_counter(m.cells.size()) {}
   void initialize(int ppc, double density, double ion_mass, double ion_temperature,

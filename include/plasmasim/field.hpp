@@ -40,6 +40,7 @@ public:
   void clear_load();
   void add(const Cell &c, const std::array<double, 4> &q);
   void assemble_load();
+  void setup_solver();
   void solve();
   // Rebind the local gather after repartition, retaining matrix, KSP and global phi.
   void refresh_mesh();

@@ -94,7 +94,7 @@ void periodic_particles(MPI_Comm comm) {
     x = x + 1.1 * v;
     for (double &coordinate : x)
       coordinate -= std::floor(coordinate);
-    error = std::max(error, norm(particle.x - x) + norm(particle.v - v));
+    error = finite_max(error, norm(particle.x - x) + norm(particle.v - v));
   }
   check(global_max(error, comm) < 1e-10, "periodic wrap after migration and rebalance", comm);
   p.deposit(f);
@@ -121,7 +121,7 @@ void periodic_particles(MPI_Comm comm) {
   f.solve();
   error = 0;
   for (const auto &e : f.electric)
-    error = std::max(error, norm(e));
+    error = finite_max(error, norm(e));
   check(global_max(error, comm) < 1e-9 && std::abs(f.neutralizing_charge + 1) < 1e-12,
         "uniform background uses consistent FEM volume load", comm);
 }
@@ -132,9 +132,9 @@ void mixed_periodic(MPI_Comm comm) {
   f.solve();
   double error = 0;
   for (std::size_t i = 0; i < mesh.nodes.size(); ++i)
-    error = std::max(error, std::abs(f.potential[i] - mesh.nodes[i].x[2]));
+    error = finite_max(error, std::abs(f.potential[i] - mesh.nodes[i].x[2]));
   for (const auto &e : f.electric)
-    error = std::max(error, norm(e - V3{0, 0, -1}));
+    error = finite_max(error, norm(e - V3{0, 0, -1}));
   check(global_max(error, comm) < 1e-9, "mixed periodic/Dirichlet linear solution", comm);
 }
 std::array<double, 2> isolated_charge(int n, MPI_Comm comm) {
@@ -184,7 +184,7 @@ std::array<double, 2> isolated_charge(int n, MPI_Comm comm) {
   for (std::size_t i = 0; i < mesh.nodes.size(); ++i) {
     const auto &x = mesh.nodes[i].x;
     if (x[0] == 0 || x[0] == 1 || x[1] == 0 || x[1] == 1 || x[2] == 0 || x[2] == 1)
-      boundary = std::max(boundary, std::abs(f.potential[i] / exact(x) - 1));
+      boundary = finite_max(boundary, std::abs(f.potential[i] / exact(x) - 1));
   }
   check(f.relative_residual < 1e-8 && f.energy() > 0, "isolated charge residual and energy", comm);
   return {std::sqrt(global_sum(error, comm) / global_sum(scale, comm)), global_max(boundary, comm)};

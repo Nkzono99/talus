@@ -91,10 +91,10 @@ struct CellPacket {
 
 void BalanceOptions::validate() const {
   require(every >= 0, "balance_every must be nonnegative");
-  require(std::isfinite(cell_weight) && cell_weight > 0 && std::isfinite(particle_weight) &&
+  require(is_finite(cell_weight) && cell_weight > 0 && is_finite(particle_weight) &&
               particle_weight >= 0,
           "Balance weights require cell > 0 and particle >= 0");
-  require(std::isfinite(threshold) && threshold >= 1 && std::isfinite(min_improvement) &&
+  require(is_finite(threshold) && threshold >= 1 && is_finite(min_improvement) &&
               min_improvement >= 0 && min_improvement < 1,
           "Balance threshold must be >= 1; min_improvement must be in [0,1)");
 }
@@ -107,7 +107,7 @@ LoadStats load_stats(const Mesh &mesh, const ParticleSet &particles,
   const double work = options.cell_weight * mesh.cells.size() + options.particle_weight * n;
   stats.total_work = global_sum(work, mesh.comm);
   stats.max_work = global_max(work, mesh.comm);
-  require(std::isfinite(stats.total_work) && stats.total_work > 0, "Nonfinite balance cost");
+  require(is_finite(stats.total_work) && stats.total_work > 0, "Nonfinite balance cost");
   stats.work_imbalance = stats.max_work * mesh.size / stats.total_work;
   if (stats.total_particles > 0)
     stats.particle_imbalance =

@@ -1,14 +1,40 @@
 #include "plasmasim/state_io.hpp"
 #include <algorithm>
+#include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <hdf5.h>
 #include <iomanip>
+#include <iostream>
 #include <numeric>
 #include <sstream>
+#include <type_traits>
 
 namespace ps {
 namespace {
+[[noreturn]] void io_abort(MPI_Comm comm, const std::string &message) {
+  int rank = 0;
+  MPI_Comm_rank(comm, &rank);
+  std::cerr << "plasmasim collective I/O rank " << rank << ": " << message << std::endl;
+  MPI_Abort(comm, 1);
+  std::abort();
+}
+// Use only around local work, at a point that every rank is guaranteed to reach.
+template <class F> void collective_local(MPI_Comm comm, F work) {
+  std::string message;
+  try {
+    work();
+  } catch (const std::exception &e) {
+    message = e.what();
+  } catch (...) {
+    message = "Unknown local I/O exception";
+  }
+  int failed = !message.empty(), any = 0;
+  MPI_Allreduce(&failed, &any, 1, MPI_INT, MPI_MAX, comm);
+  if (any)
+    io_abort(comm, message.empty() ? "Another rank failed in the collective I/O phase" : message);
+}
 void hcheck(herr_t result, const std::string &what) {
   require(result >= 0, "HDF5: " + what);
 }
@@ -75,6 +101,10 @@ struct File {
       }
   }
   ~File() {
+    // H5Fclose is collective. Unwinding into it can deadlock before the outer
+    // handler gets to print the original exception and abort the communicator.
+    if (std::uncaught_exceptions())
+      return;
     if (transfer >= 0)
       H5Pclose(transfer);
     if (file >= 0)
@@ -100,7 +130,15 @@ struct File {
   template <class T>
   void array(const std::string &name, std::vector<T> &data, hsize_t total, hsize_t offset,
              hsize_t rows, hsize_t width = 1) {
-    require(width > 0 && offset <= total && rows <= total - offset, "Invalid hyperslab " + name);
+    collective_local(comm, [&] {
+      require(width > 0 && offset <= total && rows <= total - offset, "Invalid hyperslab " + name);
+      if (writing) {
+        require(data.size() == rows * width, "Wrong dataset size " + name);
+        if constexpr (std::is_same_v<T, double>)
+          for (double value : data)
+            require(is_finite(value), "Nonfinite checkpoint dataset " + name);
+      }
+    });
     const int ndim = width == 1 ? 1 : 2;
     hsize_t dims[2] = {total, width};
     hid_t dataset, space;
@@ -137,6 +175,12 @@ struct File {
       hcheck(H5Dwrite(dataset, memory_type<T>(), memory, space, transfer, ptr), name);
     else if (total > 0)
       hcheck(H5Dread(dataset, memory_type<T>(), memory, space, transfer, ptr), name);
+    collective_local(comm, [&] {
+      if constexpr (std::is_same_v<T, double>)
+        if (!writing)
+          for (double value : data)
+            require(is_finite(value), "Nonfinite checkpoint dataset " + name);
+    });
     hcheck(H5Sclose(memory), name);
     hcheck(H5Sclose(space), name);
     hcheck(H5Dclose(dataset), name);
@@ -208,7 +252,7 @@ void run_metadata(File &file, RunState &state) {
   file.metadata("/run/parameters", real);
   require(real.size() == 6 && real[0] > 0 && real[1] > 0, "Invalid state parameters");
   for (double x : real)
-    require(std::isfinite(x), "Nonfinite checkpoint parameter");
+    require(is_finite(x), "Nonfinite checkpoint parameter");
   state.dt = real[0];
   state.epsilon = real[1];
   state.bottom = real[2];
@@ -380,7 +424,7 @@ std::string step_file(const std::string &directory, const std::string &prefix, i
   path << directory << '/' << prefix << '_' << std::setfill('0') << std::setw(8) << step << ".h5";
   return path.str();
 }
-RunState read_run_state(const std::string &path, MPI_Comm comm) {
+RunState read_run_state(const std::string &path, MPI_Comm comm) try {
   require(std::filesystem::path(path).extension() != ".tmp",
           "Incomplete .tmp checkpoint cannot be resumed");
   File file(path, comm, false);
@@ -389,20 +433,25 @@ RunState read_run_state(const std::string &path, MPI_Comm comm) {
   run_metadata(file, state);
   file.close();
   return state;
+} catch (const std::exception &e) {
+  io_abort(comm, std::string("read_run_state: ") + e.what());
+} catch (...) {
+  io_abort(comm, "read_run_state: unknown exception");
 }
 void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const RunState &run,
-                 const std::string &path) {
-  for (const auto &particle : p.particles)
-    require(particle.remaining == 0 && particle.end_kick == 0,
-            "Checkpoint requires a completed particle step");
-  if (m.rank == 0) {
-    const auto parent = std::filesystem::path(path).parent_path();
-    if (!parent.empty())
-      std::filesystem::create_directories(parent);
-    require(!std::filesystem::exists(path),
-            "Refusing to overwrite an existing HDF5 state: " + path);
-  }
-  MPI_Barrier(m.comm);
+                 const std::string &path) try {
+  collective_local(m.comm, [&] {
+    for (const auto &particle : p.particles)
+      require(particle.remaining == 0 && particle.end_kick == 0,
+              "Checkpoint requires a completed particle step");
+    if (m.rank == 0) {
+      const auto parent = std::filesystem::path(path).parent_path();
+      if (!parent.empty())
+        std::filesystem::create_directories(parent);
+      require(!std::filesystem::exists(path),
+              "Refusing to overwrite an existing HDF5 state: " + path);
+    }
+  });
   File f(path + ".tmp", m.comm, true);
   RunState state = run;
   state.physics = p.physics;
@@ -529,6 +578,11 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
                                     p.emitted,         p.escaped,        p.reflected};
   MPI_Allreduce(MPI_IN_PLACE, events.data(), events.size(), MPI_UINT64_T, MPI_SUM, m.comm);
   f.metadata("/run/events", events);
+  std::vector<double> trapped_ledger{global_sum(p.sliding_heat, m.comm)};
+  std::vector<std::uint64_t> trapped_events{p.surface_hops, p.surface_slides};
+  MPI_Allreduce(MPI_IN_PLACE, trapped_events.data(), 2, MPI_UINT64_T, MPI_SUM, m.comm);
+  f.metadata("/run/trapped_ledger", trapped_ledger);
+  f.metadata("/run/trapped_events", trapped_events);
   complete(f);
   f.close();
   MPI_Barrier(m.comm);
@@ -537,8 +591,12 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
     xdmf(path, nc, nf, np, state.step * state.dt);
   }
   MPI_Barrier(m.comm);
+} catch (const std::exception &e) {
+  io_abort(m.comm, std::string("write_state: ") + e.what());
+} catch (...) {
+  io_abort(m.comm, "write_state: unknown exception");
 }
-Mesh read_mesh_state(const std::string &path, MPI_Comm comm) {
+Mesh read_mesh_state(const std::string &path, MPI_Comm comm) try {
   File file(path, comm, false);
   complete(file);
   Mesh mesh;
@@ -590,7 +648,7 @@ Mesh read_mesh_state(const std::string &path, MPI_Comm comm) {
       for (int d = 0; d < 3; ++d) {
         c.x[j][d] = points[12 * i + 3 * j + d];
         c.neighbor_shift[j][d] = shift[12 * i + 3 * j + d];
-        require(std::isfinite(c.x[j][d]) && std::isfinite(c.neighbor_shift[j][d]),
+        require(is_finite(c.x[j][d]) && is_finite(c.neighbor_shift[j][d]),
                 "Nonfinite checkpoint geometry");
       }
     }
@@ -613,8 +671,12 @@ Mesh read_mesh_state(const std::string &path, MPI_Comm comm) {
   mesh.refresh_local_nodes();
   file.close();
   return mesh;
+} catch (const std::exception &e) {
+  io_abort(comm, std::string("read_mesh_state: ") + e.what());
+} catch (...) {
+  io_abort(comm, "read_mesh_state: unknown exception");
 }
-void restore_state(const std::string &path, ParticleSet &p, Field &field) {
+void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
   const auto &m = p.mesh;
   require(p.particles.empty(), "Restart requires an empty particle set");
   File f(path, m.comm, false);
@@ -632,7 +694,7 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) {
     for (int face = 0; face < 4; ++face)
       for (int node = 0; node < 4; ++node) {
         const double value = surface[16 * i + 4 * face + node];
-        require(std::isfinite(value), "Nonfinite surface charge");
+        require(is_finite(value), "Nonfinite surface charge");
         p.surface[i][face][node] = value;
       }
   }
@@ -672,13 +734,13 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) {
     particle.charge = charge[i];
     particle.mass = mass[i];
     const auto &model = p.physics.species[particle.species];
-    require(particle.weight > 0 && std::isfinite(particle.weight) &&
+    require(particle.weight > 0 && is_finite(particle.weight) &&
                 particle.charge == model.charge && particle.mass == model.mass,
             "Invalid checkpoint particle properties");
     for (int d = 0; d < 3; ++d) {
       particle.x[d] = x[3 * i + d];
       particle.v[d] = v[3 * i + d];
-      require(std::isfinite(particle.x[d]) && std::isfinite(particle.v[d]),
+      require(is_finite(particle.x[d]) && is_finite(particle.v[d]),
               "Nonfinite checkpoint particle");
     }
     outgoing[owner].push_back(particle);
@@ -705,7 +767,7 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) {
   for (const auto &particle : p.particles) {
     const auto &c = m.cells.at(particle.cell);
     const auto w = c.barycentric(particle.x);
-    require(c.material == 1 && *std::min_element(w.begin(), w.end()) >= -1e-8,
+    require(c.material == 1 && *std::min_element(w.begin(), w.end()) >= -c.barycentric_tolerance(particle.x, 1e-8),
             "Checkpoint particle is outside its cell");
   }
   std::vector<double> ledger;
@@ -730,7 +792,23 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) {
   p.emitted = events[4];
   p.escaped = events[5];
   p.reflected = events[6];
+  const htri_t has_trapped = H5Lexists(f.file, "/run/trapped_ledger", H5P_DEFAULT);
+  hcheck(has_trapped, "trapped ledger presence");
+  if (has_trapped) {
+    std::vector<double> heat;
+    std::vector<std::uint64_t> counts;
+    f.metadata("/run/trapped_ledger", heat);
+    f.metadata("/run/trapped_events", counts);
+    require(heat.size() == 1 && counts.size() == 2, "Invalid trapped-particle ledger");
+    p.sliding_heat = m.rank == 0 ? heat[0] : 0;
+    p.surface_hops = m.rank == 0 ? counts[0] : 0;
+    p.surface_slides = m.rank == 0 ? counts[1] : 0;
+  }
   f.close();
   field.gather();
+} catch (const std::exception &e) {
+  io_abort(p.mesh.comm, std::string("restore_state: ") + e.what());
+} catch (...) {
+  io_abort(p.mesh.comm, "restore_state: unknown exception");
 }
 } // namespace ps

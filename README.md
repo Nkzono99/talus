@@ -22,6 +22,7 @@ MPI 領域分割と rank 内 OpenMP に対応し、組込メッシュは初期�
 - [MPI/OpenMP・分散メッシュ・メモリ削減の設定](docs/hybrid_parallel.md)
 - [ハイブリッド並列の検証と測定](docs/hybrid_validation.md)
 - [PCG64・stream割当・checkpoint互換性](docs/random_numbers.md)
+- [数値条件の起動時報告・捕捉反射・入力検査・異常終了の診断](docs/defect_fixes.md)
 - [複数物体・基本形状・OBJ の入力と局所細分化](docs/geometry.md)
 - [次の開発段階と合格条件](docs/roadmap.md)
 
@@ -48,6 +49,7 @@ PETSc が見つからない場合は、インストール先の `lib/pkgconfig` 
 `PKG_CONFIG_PATH` に追加する。PETSc、HDF5、C/C++ の MPI 実装を合わせる。
 HDF5 が見つからない場合は `-DHDF5_ROOT=/path/to/parallel-hdf5` を指定する。
 PCGは本家ヘッダーをcommit固定で同梱しており、追加インストールやビルド時の通信は不要。
+IntelLLVMでは本体とコアライブラリに `-fp-model=precise` を指定し、NaN/Inf入力を拒否する。
 
 KUDPC ではログインノードからコンパイル・テスト・解析を直接実行しない。
 この checkout で確認した環境は SysC、PrgEnvIntel/2023、PETSc 3.22.4、parallel HDF5 1.12.2。
@@ -113,7 +115,8 @@ tssrun -p gr20001c -t 0:10:00 --rsc p=4:t=1:c=1 \
 | `-checkpoint_every` | 0 | 正なら追加の HDF5 保存間隔 |
 | `-restart` | 省略 | 完了した `.h5` から再開。`-steps` は絶対最終 step |
 | `-periodic` | `0,0,0` | x/y/z の対応面を周期化 |
-| `-free_space` | false | 全外部面で外部 Laplace 問題を結合 |
+| `-free_space` | false | 外側の閉境界で外部 Laplace 問題を結合。内部の穴の導体タグ・電位は維持 |
+| `-allow_unused_options` | false | trueなら未使用・モード不適合オプションを警告にして続行 |
 | `-bem_matrix_free` | false | 境界行列を保存せず、rank 間の巡回データから演算 |
 | `-balance_initial` | true | 初期粒子数に応じて担当要素を調整 |
 | `-balance_every` | 20 | 実行途中の負荷確認間隔。0 で無効 |
@@ -144,6 +147,14 @@ Gmsh の tetra 接続を入力し、物体形状や局所細分化を変更で�
 共有節点を持つ conforming な誘電体界面が必要。
 interface tag 30 は省略可能。詳細は [入力契約](docs/design.md#メッシュ材料の入力契約)。
 
+周期的な地面、pit/crater/trench/段差、地面や rim に載る boulder・OBJ には
+`scripts/make_terrain.py` を使う。OCC Boolean と周期面の節点・三角形一致を設定し、
+矩形形状には EMSES に合わせた構造格子の Kuhn mode も選べる。
+例は `cases/geometry/terrain_cavity.toml` と `terrain_crater_boulder.toml`。
+生成する `.json` に体積・品質・境界面積・probe と必要な solver オプションを記録する。
+実行時の `-periodic` と `-epsilon` はその値に合わせる。
+入力・制限・コマンドは [地面形状の設定](docs/geometry.md#地面掘削接地物体の-terrain-generator) を参照。
+
 球形誘電体の例は、計算ノード上で以下のように生成できる。
 
 ```bash
@@ -160,6 +171,7 @@ MPI solver は別の `tssrun ... --rsc p=4:t=1:c=1` で起動する。
 ## 出力を見る
 
 - `diagnostics.csv`: 粒子数、電荷収支、エネルギー、Poisson 残差、計算時間。
+  捕捉反射の累積 `surface_hops`, `surface_slides`, `sliding_heat` も記録し、各行をflushする。
 - `load_balance.csv`: 再分割前後の不均衡、移送数、所要時間。
 - `state_00000040.h5` / `.xdmf`: 並列保存した場・粒子・表面。ParaView では XDMF を開く。
   HDF5 は checkpoint としても使える。

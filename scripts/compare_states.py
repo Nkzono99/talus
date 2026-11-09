@@ -67,6 +67,18 @@ def compare(reference, candidate, atol, rtol):
         # Migration events depend on the partition; physical events do not.
         keep = [0, 1, 3, 4, 5, 6]
         assert np.array_equal(a["run/events"][()][keep], b["run/events"][()][keep])
+        # Older schema-v2 states predate the optional trapped-particle ledger.
+        for key, zero in (("run/trapped_events", np.zeros(2, dtype=np.uint64)),
+                          ("run/trapped_ledger", np.zeros(1))):
+            x = a[key][()] if key in a else zero
+            y = b[key][()] if key in b else zero
+            assert x.shape == y.shape == zero.shape, key
+            if zero.dtype.kind == "u":
+                assert np.array_equal(x, y), f"{key}: discrete state differs"
+            else:
+                assert np.all(np.isfinite(x)) and np.all(np.isfinite(y)), key
+                assert np.allclose(x, y, atol=atol, rtol=rtol), key
+                report["maximum_errors"][key] = float(np.max(np.abs(x - y), initial=0))
         report["particles"] = len(ai)
         report["charge_defect"] = []
         for f in (a, b):

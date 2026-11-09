@@ -34,6 +34,7 @@ struct Cell {
   double volume = 0;
   void geometry();
   std::array<double, 4> barycentric(const V3 &p) const;
+  double barycentric_tolerance(const V3 &p, double floor) const;
   V3 center() const;
   double area(int face) const { return 3 * volume * norm(grad[face]); }
   V3 outward(int face) const { return (-1.0 / norm(grad[face])) * grad[face]; }
@@ -62,6 +63,9 @@ V3 slab_point(int i, int j, int k, int n, double amplitude, double grading, bool
 }
 RawMesh read_gmsh(const std::string &path);
 void write_gmsh(const RawMesh &mesh, const std::string &path);
+// Retag only the outer, positively oriented boundary shell; retain hole walls.
+void mark_free_space_boundary(RawMesh &);
+void mark_free_space_boundary(Mesh &);
 // Root mesh is consumed and released; nonroot input must be empty.
 Mesh distribute(RawMesh mesh, MPI_Comm comm = MPI_COMM_WORLD, MeshOptions options = {});
 // Distributed generation, Morton sort and face/node directories; no root mesh.

@@ -7,7 +7,7 @@ namespace ps {
 Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)> &bc,
              FieldOptions opts)
     : mesh(m), eps_solid(eps), options(opts) {
-  require(std::isfinite(eps) && eps > 0, "Dielectric relative permittivity must be positive");
+  require(is_finite(eps) && eps > 0, "Dielectric relative permittivity must be positive");
   PS_PETSC(MatCreate(mesh.comm, &stiffness));
   PS_PETSC(MatSetSizes(stiffness, mesh.owned_nodes, mesh.owned_nodes, mesh.global_nodes,
                        mesh.global_nodes));
@@ -49,9 +49,9 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
       continue;
     for (double x : node.x)
       coordinates.push_back(x);
-    if (!options.free_space && (node.boundary == 10 || node.boundary == 11)) {
+    if (node.boundary == 10 || node.boundary == 11) {
       const double value = bc ? bc(node) : 0.;
-      require(std::isfinite(value), "Nonfinite Dirichlet potential");
+      require(is_finite(value), "Nonfinite Dirichlet potential");
       fixed.push_back(node.gid);
       PS_PETSC(VecSetValue(boundary_values, node.gid, value, INSERT_VALUES));
     }
@@ -64,8 +64,9 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
   if (options.free_space) {
     require(!options.neutralizing_background,
             "Free-space Poisson needs no neutralizing background");
-    exterior = std::make_unique<Exterior>(mesh, stiffness, phi, load, options.bem_max_faces,
-                                          options.bem_matrix_free);
+    PS_PETSC(MatZeroRowsColumns(stiffness, fixed.size(), fixed.data(), 1., nullptr, nullptr));
+    exterior = std::make_unique<Exterior>(mesh, stiffness, phi, rhs, options.bem_max_faces,
+                                          options.bem_matrix_free, fixed);
     refresh_mesh();
     clear_load();
     return;
@@ -151,12 +152,13 @@ void Field::assemble_load() {
   PS_PETSC(VecAssemblyBegin(load));
   PS_PETSC(VecAssemblyEnd(load));
 }
+void Field::setup_solver() {
+  if (exterior)
+    exterior->setup_solver();
+  else
+    PS_PETSC(KSPSetUp(ksp));
+}
 void Field::solve() {
-  if (exterior) {
-    exterior->solve(iterations, relative_residual);
-    gather();
-    return;
-  }
   PS_PETSC(VecWAXPY(rhs, -1., lift, load));
   if (!fixed.empty()) {
     std::vector<PetscScalar> vals(fixed.size());
@@ -167,6 +169,11 @@ void Field::solve() {
   }
   PS_PETSC(VecAssemblyBegin(rhs));
   PS_PETSC(VecAssemblyEnd(rhs));
+  if (exterior) {
+    exterior->solve(iterations, relative_residual);
+    gather();
+    return;
+  }
   neutralizing_charge = 0;
   if (singular) {
     PetscScalar q, volume;
@@ -196,7 +203,8 @@ void Field::solve() {
   PS_PETSC(VecNorm(rhs, NORM_2, &nb));
   relative_residual = nr / std::max(nb, 1e-30);
   PS_PETSC(VecDestroy(&residual));
-  require(std::isfinite(nr), "Nonfinite Poisson residual");
+  require(is_finite(nr) && is_finite(nb) && is_finite(relative_residual),
+          "Nonfinite Poisson residual");
   gather();
 }
 void Field::gather() {

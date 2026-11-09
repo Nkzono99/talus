@@ -1,4 +1,5 @@
 #pragma once
+#include "numeric.hpp"
 #include <array>
 #include <cmath>
 #include <cstdint>

@@ -253,7 +253,7 @@ void own_nodes(Mesh &m) {
 Mesh distribute_slab(int n, double amplitude, double grading, bool dielectric, MPI_Comm comm,
                      MeshOptions options, bool free_space) {
   require(n >= 2 && n % 2 == 0 && n <= 512, "-n must be even and in [2,512]");
-  require(std::isfinite(amplitude) && std::abs(amplitude) < .25 && std::isfinite(grading) &&
+  require(is_finite(amplitude) && std::abs(amplitude) < .25 && is_finite(grading) &&
               grading >= 1 && grading <= 4,
           "Invalid generated mesh shape");
   Mesh m;
