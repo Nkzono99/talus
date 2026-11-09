@@ -267,6 +267,31 @@ void translated_walk(MPI_Comm comm) {
   if (rank == 0)
     std::cout << "PASS translated_walk coordinate_over_altitude=" << offset / mesh.hmin << '\n';
 }
+void unresolved_walk(MPI_Comm comm) {
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  RawMesh raw;
+  if (rank == 0) {
+    raw = make_slab(2, 0, 1, false);
+    for (auto &x : raw.points) x = x + V3{1e13, 1e13, 1e13};
+  }
+  auto mesh = distribute(std::move(raw), comm);
+  ParticleSet p(mesh);
+  Physics model;
+  Species s; s.name = "probe"; s.ppc = 0; s.macro_weight = 1;
+  model.species = {s}; p.configure(model);
+  // Every rank has an interior, stationary particle. The inexpensive walk
+  // path must still reject unresolvable coordinates, even without a crossing.
+  p.particles.push_back(p.create_particle(0, 0, mesh.cells[0].center(), {}, 1));
+  bool rejected = false;
+  try {
+    p.drift(.01);
+  } catch (const std::runtime_error &error) {
+    rejected = std::string(error.what()).find("Cell coordinates cannot resolve") != std::string::npos;
+  }
+  check(rejected, "unresolvable interior walk rejected", comm);
+  if (rank == 0) std::cout << "PASS unresolvable_interior_walk\n";
+}
 void free_space_hole(MPI_Comm comm) {
   int rank;
   MPI_Comm_rank(comm, &rank);
@@ -370,6 +395,7 @@ void verify_defects(MPI_Comm comm) {
     if (rank == 0) std::cout << "PASS bounce_energy dt=" << dt << " max_error=" << error << '\n';
   }
   translated_walk(comm);
+  unresolved_walk(comm);
   free_space_hole(comm);
   if (rank == 0) std::cout << "DEFECT VERIFICATIONS PASSED\n";
 }

@@ -6,6 +6,9 @@
 
 namespace ps {
 namespace {
+double particle_work(const Particle &p, const BalanceOptions &options) {
+  return options.particle_weight * (1 + options.walk_weight * std::max(0, p.crossings - 1));
+}
 int owner(const std::vector<PetscInt> &cuts, PetscInt order) {
   require(order >= 0 && order < cuts.back(), "Invalid Morton cell index");
   return static_cast<int>(std::upper_bound(cuts.begin(), cuts.end(), order) - cuts.begin()) - 1;
@@ -72,6 +75,8 @@ void BalanceOptions::validate() const {
   require(is_finite(cell_weight) && cell_weight > 0 && is_finite(particle_weight) &&
               particle_weight >= 0,
           "Balance weights require cell > 0 and particle >= 0");
+  require(is_finite(walk_weight) && walk_weight >= 0,
+          "balance_walk_weight must be finite and nonnegative");
   require(is_finite(threshold) && threshold >= 1 && is_finite(min_improvement) &&
               min_improvement >= 0 && min_improvement < 1,
           "Balance threshold must be >= 1; min_improvement must be in [0,1)");
@@ -82,7 +87,8 @@ LoadStats load_stats(const Mesh &mesh, const ParticleSet &particles,
   const std::uint64_t n = particles.particles.size();
   stats.total_particles = sum_count(n, mesh.comm);
   MPI_Allreduce(&n, &stats.max_particles, 1, MPI_UINT64_T, MPI_MAX, mesh.comm);
-  const double work = options.cell_weight * mesh.cells.size() + options.particle_weight * n;
+  double work = options.cell_weight * mesh.cells.size();
+  for (const auto &p : particles.particles) work += particle_work(p, options);
   stats.total_work = global_sum(work, mesh.comm);
   stats.max_work = global_max(work, mesh.comm);
   require(is_finite(stats.total_work) && stats.total_work > 0, "Nonfinite balance cost");
@@ -112,7 +118,7 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   std::vector<double> weights(mesh.cells.size(), options.cell_weight);
   for (const auto &p : particles.particles) {
     require(p.remaining == 0, "Cannot rebalance during a particle drift");
-    weights.at(p.cell) += options.particle_weight;
+    weights.at(p.cell) += particle_work(p, options);
   }
   const auto cuts = weighted_cuts(mesh, weights, result.before.total_work);
   if (cuts == mesh.cell_offsets)

@@ -93,21 +93,21 @@ double flux_speed(double mean, double sigma, Random &rng) {
     }
     throw std::runtime_error("Flux sampler rejection budget exhausted");
   }
-  const auto tail = [&](double v) {
-    const double z = (v - mean) / sigma;
-    return sigma * std::exp(-.5 * z * z) / std::sqrt(2 * pi) +
-           .5 * mean * std::erfc(z / std::sqrt(2.));
-  };
-  const double target = rng.uniform() * tail(0);
-  double lo = 0, hi = mean + 16 * sigma;
-  for (int i = 0; i < 60; ++i) {
-    const double mid = .5 * (lo + hi);
-    if (tail(mid) > target)
-      lo = mid;
-    else
-      hi = mid;
+  if (mean == 0)
+    return sigma * std::sqrt(-2 * std::log(rng.uniform()));
+  // For a=mean/sigma>0, dominate x exp(-(x-a)^2/2), x>0,
+  // by a full Gaussian of mass a*sqrt(2*pi), plus a shifted Rayleigh
+  // of mass 1 on x>=a. Accept the Gaussian part with min(x/a,1)
+  // for x>0. The accepted density is exactly the flux distribution;
+  // acceptance is >=~0.77 and no erfc or inverse-CDF iterations are needed.
+  const double rayleigh_probability = 1 / (1 + std::sqrt(2 * pi) * (mean / sigma));
+  for (int attempt = 0; attempt < 100000; ++attempt) {
+    if (rng.uniform() < rayleigh_probability)
+      return mean + sigma * std::sqrt(-2 * std::log(rng.uniform()));
+    const double x = mean + sigma * rng.normal();
+    if (x > 0 && (x >= mean || rng.uniform() < x / mean)) return x;
   }
-  return .5 * (lo + hi);
+  throw std::runtime_error("Flux sampler rejection budget exhausted");
 }
 } // namespace
 

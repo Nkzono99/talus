@@ -14,15 +14,38 @@ namespace {
 int trace_to_event(Particle &p, const Mesh &mesh,
                    const std::vector<ParticleWallState> &walls) {
   const auto *wall = p.wall_state < 0 ? nullptr : &walls.at(p.wall_state);
+  if (p.remaining > 0)
+    require(p.cell >= 0 && static_cast<std::size_t>(p.cell) < mesh.cells.size(),
+            "Invalid particle walk cell");
   while (p.remaining > 0) {
     require(++p.crossings <= 100000,
             "Particle exceeded face-crossing budget; reduce dt or improve mesh quality");
-    const auto &c = mesh.cells.at(p.cell);
+    const auto &c = mesh.walk_cells[p.cell];
     require(c.material == 1, "Particle entered dielectric volume");
-    const auto a = c.barycentric(p.x), b = c.barycentric(p.x + p.remaining * p.v);
-    require(*std::min_element(a.begin(), a.end()) >= -c.barycentric_tolerance(p.x, 1e-8),
-            "Particle lost during cell walk");
-    const double exit_tolerance = c.barycentric_tolerance(p.x + p.remaining * p.v, 1e-12);
+    const auto endpoint = p.x + p.remaining * p.v;
+    const auto a = c.barycentric(p.x);
+    std::array<double, 4> b;
+    for (int i = 0; i < 4; ++i)
+      b[i] = a[i] + p.remaining * dot(c.grad[i], p.v);
+    // The full tolerance is bounded by 8 eps (1 + 2 ||grad||_1 M),
+    // M=max(|x|, |endpoint|, |origin|). The cached 64 eps bound also
+    // covers the different rounding in the affine endpoint expression.
+    double magnitude = 0;
+    for (int d = 0; d < 3; ++d)
+      magnitude = std::max({magnitude, std::abs(p.x[d]), std::abs(endpoint[d]), std::abs(c.x0[d])});
+    const double bound = c.walk_error_scale * (1 + magnitude);
+    const bool checked = c.walk_error_scale == 0 || !is_finite(bound) || bound >= .01;
+    const double minimum = *std::min_element(a.begin(), a.end());
+    if (checked || !(minimum >= -1e-8))
+      require(minimum >= -c.barycentric_tolerance(p.x, 1e-8), "Particle lost during cell walk");
+    const double band = std::max(1e-12, bound);
+    double exit_tolerance = 1e-12;
+    if (checked || std::any_of(b.begin(), b.end(), [&](double value) { return std::abs(value) <= band; })) {
+      // Near a face, retain the original coordinate expression and tolerance:
+      // tangent/sliding paths and periodic ties must not become extra events.
+      b = c.barycentric(endpoint);
+      exit_tolerance = c.barycentric_tolerance(endpoint, 1e-12);
+    }
     int face = -1;
     double fraction = 2;
     for (int i = 0; i < 4; ++i)
@@ -55,6 +78,8 @@ int trace_to_event(Particle &p, const Mesh &mesh,
     p.cell = c.neighbor_cell[face];
     if (rank != mesh.rank)
       return 4 + rank;
+    require(p.cell >= 0 && static_cast<std::size_t>(p.cell) < mesh.cells.size(),
+            "Invalid local particle neighbor");
   }
   return -1;
 }
@@ -133,6 +158,7 @@ void ParticleSet::sort_by_cell() {
   particles.swap(sorted);
 }
 void ParticleSet::drift(double dt, bool prepared, const Field *field) {
+  require(mesh.walk_cells.size() == mesh.cells.size(), "Refresh walk cells after changing mesh topology");
   static_assert(std::is_trivially_copyable<Particle>::value, "Particle wire format must be POD");
   require(is_finite(dt) && dt > 0, "dt must be positive and finite");
   std::vector<ParticleWallState> walls;

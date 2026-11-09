@@ -73,7 +73,8 @@ struct ParticleSet {
   void emit_electrons(int cell, int face, const V3 &x, double remaining, double temperature,
                       std::uint64_t number, Random &, const Field *, std::vector<Particle> &,
                       SurfaceEvent kind = secondary_event);
-  void inject_sources(const Field &, double dt, std::uint64_t step);
+  // Reverse traversal is useful for checking stream/commit-order independence.
+  void inject_sources(const Field &, double dt, std::uint64_t step, bool reverse_faces = false);
   void configure_reservoirs();
   void update_reservoirs(double dt);
   void configure_weights();

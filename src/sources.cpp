@@ -187,62 +187,96 @@ void ParticleSet::emit_electrons(int ci, int face, const V3 &x, double remaining
     created.push_back(p);
   }
 }
-void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t step) {
+void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t step, bool reverse_faces) {
+  struct Birth {
+    V3 x, v;
+    double remaining;
+    int species;
+    SurfaceEvent kind;
+  };
+  struct SourceFace {
+    int cell, face;
+    std::vector<Birth> births;
+  };
   std::vector<Species> inflow;
   for (const auto &s : physics.species) inflow.push_back(s.inflow());
+  std::vector<SourceFace> faces;
   for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) {
     const auto &c = mesh.cells[ci];
-    if (c.material != 1)
-      continue;
-    for (int face = 0; face < 4; ++face) {
-      const int tag = c.boundary[face];
-      if (tag <= 0 || tag == 40)
+    if (c.material != 1) continue;
+    for (int face = 0; face < 4; ++face)
+      if (c.boundary[face] > 0 && c.boundary[face] != 40)
+        faces.push_back({static_cast<int>(ci), face, {}});
+  }
+  // Only face-local samples are produced by workers. Streams are keyed by
+  // (seed, global cell ID, face, step), never by a worker or traversal ordinal.
+  parallel_for(faces.size(), [&](std::size_t index) {
+    auto &source = faces[reverse_faces ? faces.size() - 1 - index : index];
+    const auto &c = mesh.cells[source.cell];
+    const int face = source.face, tag = c.boundary[face];
+    const auto inward = -1. * c.outward(face);
+    auto rng = Random::source(physics.seed, c.id, face, step);
+    for (std::size_t si = 0; si < inflow.size(); ++si) {
+      const auto &s = inflow[si];
+      if (std::find(s.inflow_tags.begin(), s.inflow_tags.end(), tag) == s.inflow_tags.end())
         continue;
-      const auto inward = -1. * c.outward(face);
-      auto rng = Random::source(physics.seed, c.id, face, step);
-      for (std::size_t si = 0; si < physics.species.size(); ++si) {
-        const auto &s = inflow[si];
-        if (std::find(s.inflow_tags.begin(), s.inflow_tags.end(), tag) == s.inflow_tags.end())
-          continue;
-        const auto feedback = reservoir_feedback.find({tag, static_cast<int>(si)});
-        const double scale = feedback == reservoir_feedback.end() ? 1 : std::exp(feedback->second.log_scale);
-        const auto count =
-            stochastic_count(scale * incoming_flux(s, inward) * c.area(face) * dt / s.macro_weight, rng);
-        for (std::uint64_t j = 0; j < count; ++j) {
-          const auto x = face_position(c, face, rng), v = incoming_velocity(s, inward, rng);
-          auto p =
-              create_particle(static_cast<int>(ci), static_cast<int>(si), x, v, s.macro_weight);
-          external_charge += p.charge * p.weight;
-          external_energy += .5 * p.mass * p.weight * dot(p.v, p.v);
-          ++injected;
-          observables.record(c, face, static_cast<int>(si), injected_event, p.charge * p.weight);
-          prepare_birth(p, &field, physics.magnetic, dt * rng.uniform());
-          particles.push_back(p);
-        }
+      const auto feedback = reservoir_feedback.find({tag, static_cast<int>(si)});
+      const double scale = feedback == reservoir_feedback.end() ? 1 : std::exp(feedback->second.log_scale);
+      const auto count = stochastic_count(scale * incoming_flux(s, inward) * c.area(face) * dt / s.macro_weight, rng);
+      for (std::uint64_t j = 0; j < count; ++j) {
+        const auto x = face_position(c, face, rng), v = incoming_velocity(s, inward, rng);
+        source.births.push_back({x, v, dt * rng.uniform(), static_cast<int>(si), injected_event});
       }
-      const auto law = physics.surface(tag);
-      if (law.photo_flux == 0 && law.thermal_flux == 0)
-        continue;
-      const auto &s = physics.species.at(law.emitted_species);
-      const double magnitude = std::hypot(law.light_direction[0], law.light_direction[1], law.light_direction[2]);
-      V3 incident{};
-      if (magnitude > 0)
-        for (int k = 0; k < 3; ++k) incident[k] = law.light_direction[k] / magnitude;
-      const double light =
-          magnitude == 0
-              ? 1
-              : std::max(0., dot(c.outward(face), incident));
-      const double lit = observables.faces.at(surface_key(c, face)).lit_fraction;
-      const std::array<double, 2> flux{law.photo_flux * light * lit, law.thermal_flux};
-      const std::array<double, 2> temperature{law.photo_temperature, law.thermal_temperature};
-      for (int kind = 0; kind < 2; ++kind) {
-        const auto count = stochastic_count(flux[kind] * c.area(face) * dt / s.macro_weight, rng);
-        for (std::uint64_t j = 0; j < count; ++j) {
-          const auto x = face_position(c, face, rng);
-          emit_electrons(static_cast<int>(ci), face, x, dt * rng.uniform(), temperature[kind], 1,
-                         rng, &field, particles, kind == 0 ? photo_event : thermal_event);
-        }
+    }
+    const auto law = physics.surface(tag);
+    if (law.photo_flux == 0 && law.thermal_flux == 0) return;
+    auto s = physics.species.at(law.emitted_species);
+    s.drift = {};
+    const double magnitude = std::hypot(law.light_direction[0], law.light_direction[1], law.light_direction[2]);
+    V3 incident{};
+    if (magnitude > 0)
+      for (int k = 0; k < 3; ++k) incident[k] = law.light_direction[k] / magnitude;
+    const double light = magnitude == 0 ? 1 : std::max(0., dot(c.outward(face), incident));
+    const double lit = observables.faces.at(surface_key(c, face)).lit_fraction;
+    const std::array<double, 2> flux{law.photo_flux * light * lit, law.thermal_flux};
+    const std::array<double, 2> temperature{law.photo_temperature, law.thermal_temperature};
+    for (int kind = 0; kind < 2; ++kind) {
+      const auto count = stochastic_count(flux[kind] * c.area(face) * dt / s.macro_weight, rng);
+      s.temperature = {temperature[kind], temperature[kind], temperature[kind]};
+      for (std::uint64_t j = 0; j < count; ++j) {
+        const auto x = face_position(c, face, rng);
+        const double remaining = dt * rng.uniform();
+        const auto v = incoming_velocity(s, inward, rng);
+        source.births.push_back({x, v, remaining, law.emitted_species, kind == 0 ? photo_event : thermal_event});
       }
+    }
+  }, 16);
+  std::size_t total = particles.size();
+  for (const auto &source : faces) {
+    require(source.births.size() <= std::numeric_limits<std::size_t>::max() - total,
+            "Source particle count overflow");
+    total += source.births.size();
+  }
+  particles.reserve(total);
+  // Commit in canonical cell/face/species/birth order. ID counters, floating
+  // charge, observables and energy ledgers keep their original summation order.
+  for (const auto &source : faces) {
+    const auto &c = mesh.cells[source.cell];
+    for (const auto &birth : source.births) {
+      const auto &s = physics.species[birth.species];
+      auto p = create_particle(source.cell, birth.species, birth.x, birth.v, s.macro_weight);
+      if (birth.kind == injected_event) {
+        external_charge += p.charge * p.weight;
+        external_energy += .5 * p.mass * p.weight * dot(p.v, p.v);
+        ++injected;
+      } else {
+        surface_transfer(source.cell, source.face, birth.x, -p.charge * p.weight);
+        emitted_energy += .5 * p.mass * p.weight * dot(p.v, p.v);
+        ++emitted;
+      }
+      observables.record(c, source.face, birth.species, birth.kind, p.charge * p.weight);
+      prepare_birth(p, &field, physics.magnetic, birth.remaining);
+      particles.push_back(p);
     }
   }
 }
