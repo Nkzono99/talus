@@ -61,6 +61,10 @@ void write_output(const Mesh &m, const Field &f, const ParticleSet &p, const std
   for (const auto &n : m.nodes)
     out << n.gid << ' ';
   end_array(out);
+  begin_array(out, "global_vertex", "Int64");
+  for (const auto &n : m.nodes)
+    out << n.vertex << ' ';
+  end_array(out);
   out << "</PointData>\n<CellData>\n";
   begin_array(out, "E", "Float64", 3);
   for (const auto &e : f.electric)
@@ -156,6 +160,7 @@ void write_output(const Mesh &m, const Field &f, const ParticleSet &p, const std
     master << "</PPoints><PPointData>\n";
     p_array(master, "phi");
     p_array(master, "global_node", "Int64");
+    p_array(master, "global_vertex", "Int64");
     master << "</PPointData><PCellData>\n";
     p_array(master, "E", "Float64", 3);
     p_array(master, "epsilon_r");

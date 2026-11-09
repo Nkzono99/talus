@@ -1,8 +1,12 @@
 #include "plasmasim/balance.hpp"
 #include "plasmasim/output.hpp"
+#include "plasmasim/parallel.hpp"
+#include "plasmasim/state_io.hpp"
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <set>
+#include <sstream>
 
 namespace {
 int int_option(const char *name, int value) {
@@ -28,17 +32,57 @@ bool flag(const char *name, bool default_value = false) {
   PS_PETSC(PetscOptionsGetBool(nullptr, nullptr, name, &value, nullptr));
   return value;
 }
+void validate_restart_options() {
+  char *text = nullptr;
+  PS_PETSC(PetscOptionsGetAll(nullptr, &text));
+  std::istringstream input(text ? text : "");
+  PS_PETSC(PetscFree(text));
+  std::string token;
+  const std::set<std::string> frozen{"-n",
+                                     "-mesh",
+                                     "-mesh_state",
+                                     "-mesh_only",
+                                     "-write_mesh",
+                                     "-surface_amplitude",
+                                     "-grading",
+                                     "-ppc",
+                                     "-density",
+                                     "-seed",
+                                     "-nspecies",
+                                     "-ion_mass",
+                                     "-ion_temperature",
+                                     "-magnetic_field",
+                                     "-epsilon",
+                                     "-dt",
+                                     "-voltage_bottom",
+                                     "-voltage_top",
+                                     "-periodic",
+                                     "-dielectric",
+                                     "-free_space",
+                                     "-neutralizing_background"};
+  while (input >> token)
+    ps::require(!frozen.count(token) && token.rfind("-species_", 0) != 0 &&
+                    token.rfind("-surface_", 0) != 0,
+                "Restart restores mesh and physical parameters; remove override " + token);
+}
 } // namespace
 int main(int argc, char **argv) {
+  ps::MpiRuntime runtime(argc, argv);
   const char help[] =
       "plasmasim: 3D electrostatic tetrahedral PIC with dielectric charging.\n"
       "-verify : numerical/MPI verification suite\n"
       "-mesh FILE : Gmsh 2.2 ASCII; otherwise generate a slab\n"
+      "-distributed_mesh true -mesh_state FILE : reuse HDF5 mesh with fresh particles\n"
       "-n 8 -surface_amplitude 0.06 -grading 1.5 : generated slab mesh\n"
       "-write_mesh FILE -mesh_only : export generated/input mesh and exit\n"
       "-steps 20 -dt 0.005 -ppc 8 -density 1 -epsilon 4\n"
       "-ion_mass 1836 -ion_temperature 0.1 -seed 42\n"
+      "-nspecies 2 -species_0_temperature 1,1,1 -species_0_drift 0,0,0\n"
+      "-species_0_inflow_tags 11 -magnetic_field 0,0,0\n"
+      "-periodic 0,0,0 -dielectric true -neutralizing_background false\n"
+      "-free_space false -bem_max_faces 8192 -bem_matrix_free false\n"
       "-voltage_bottom 0 -voltage_top 0 -output runs/demo -output_every 0\n"
+      "-output_format hdf5|vtk|both -checkpoint_every 0 -restart FILE\n"
       "-balance_initial true -balance_every 20 -balance_threshold 1.15\n"
       "-balance_cell_weight 4 -balance_particle_weight 1 -balance_min_improvement 0.05\n"
       "-options_file cases/dielectric.opts : load a PETSc options file\n"
@@ -54,24 +98,86 @@ int main(int argc, char **argv) {
       PetscFinalize();
       return 0;
     }
+    if (flag("-verify_extensions")) {
+      ps::verify_extensions(PETSC_COMM_WORLD,
+                            string_option("-verify_directory", "runs/extensions"));
+      PetscFinalize();
+      return 0;
+    }
+    if (flag("-verify_hybrid")) {
+      ps::verify_hybrid(PETSC_COMM_WORLD);
+      PetscFinalize();
+      return 0;
+    }
+    if (flag("-verify_exterior_dielectric")) {
+      ps::verify_exterior_dielectric(PETSC_COMM_WORLD, string_option("-coarse_mesh", ""),
+                                     string_option("-fine_mesh", ""));
+      PetscFinalize();
+      return 0;
+    }
+    if (flag("-verify_io")) {
+      ps::verify_state_io(PETSC_COMM_WORLD, string_option("-verify_directory", "runs/io"));
+      PetscFinalize();
+      return 0;
+    }
     if (flag("-verify")) {
       ps::verify(PETSC_COMM_WORLD);
       PetscFinalize();
       return 0;
     }
-    const int n = int_option("-n", 8), steps = int_option("-steps", 20),
+    const std::string restart = string_option("-restart", "");
+    ps::RunState run;
+    if (!restart.empty()) {
+      validate_restart_options();
+      run = ps::read_run_state(restart, PETSC_COMM_WORLD);
+    }
+    const int initial_step = run.step;
+    const int n = int_option("-n", 8), steps = int_option("-steps", initial_step + 20),
               ppc = int_option("-ppc", 8), every = int_option("-output_every", 0),
-              seed = int_option("-seed", 42);
-    const double dt = real_option("-dt", .005), eps = real_option("-epsilon", 4),
+              seed = int_option("-seed", 42), checkpoint_every = int_option("-checkpoint_every", 0);
+    const double dt = real_option("-dt", run.dt), eps = real_option("-epsilon", run.epsilon),
                  amplitude = real_option("-surface_amplitude", .06),
                  grading = real_option("-grading", 1.5);
     const double density = real_option("-density", 1), mi = real_option("-ion_mass", 1836),
                  ti = real_option("-ion_temperature", .1);
-    const double bottom = real_option("-voltage_bottom", 0), top = real_option("-voltage_top", 0);
+    const double bottom = real_option("-voltage_bottom", run.bottom),
+                 top = real_option("-voltage_top", run.top);
+    ps::MeshOptions mesh_options;
+    PetscInt periodic[3] = {0, 0, 0}, np = 3;
+    PetscBool periodic_set = PETSC_FALSE;
+    PS_PETSC(PetscOptionsGetIntArray(nullptr, nullptr, "-periodic", periodic, &np, &periodic_set));
+    ps::require(!periodic_set || np == 3, "-periodic needs three flags");
+    for (int d = 0; d < 3; ++d) {
+      ps::require(periodic[d] == 0 || periodic[d] == 1, "Periodic flags must be 0 or 1");
+      mesh_options.periodic[d] = static_cast<int>(periodic[d]);
+    }
+    ps::FieldOptions field_options = run.field;
+    field_options.neutralizing_background =
+        flag("-neutralizing_background", field_options.neutralizing_background);
+    field_options.free_space = flag("-free_space", field_options.free_space);
+    field_options.bem_max_faces = int_option("-bem_max_faces", field_options.bem_max_faces);
+    field_options.bem_matrix_free = flag("-bem_matrix_free", field_options.bem_matrix_free);
+    ps::require(!field_options.free_space || (bottom == 0 && top == 0),
+                "Free space cannot impose electrode voltages");
+    const bool dielectric = flag("-dielectric", true);
     const std::string input = string_option("-mesh", ""),
+                      mesh_state = string_option("-mesh_state", ""),
                       output = string_option("-output", "runs/demo"),
-                      meshout = string_option("-write_mesh", "");
-    ps::require(steps >= 0 && every >= 0 && seed >= 0 && dt > 0 && !output.empty(),
+                      meshout = string_option("-write_mesh", ""),
+                      format = string_option("-output_format", "hdf5");
+    ps::require(input.empty() || mesh_state.empty(), "Choose -mesh or -mesh_state");
+    ps::require(mesh_state.empty() || (meshout.empty() && !flag("-mesh_only")),
+                "HDF5 mesh reuse cannot be combined with Gmsh export");
+    const bool distributed_mesh = restart.empty() && flag("-distributed_mesh", true) &&
+                                  input.empty() && mesh_state.empty() && meshout.empty() &&
+                                  !flag("-mesh_only");
+    ps::require(format == "hdf5" || format == "vtk" || format == "both",
+                "-output_format must be hdf5, vtk or both");
+    if (rank == 0)
+      ps::require(!std::filesystem::exists(output + "/diagnostics.csv"),
+                  "Output already contains a run; choose a new -output directory");
+    ps::require(steps >= initial_step && checkpoint_every >= 0 && every >= 0 && seed >= 0 &&
+                    dt > 0 && !output.empty(),
                 "Invalid run options");
     ps::BalanceOptions balance;
     balance.initial = flag("-balance_initial", true);
@@ -81,10 +187,27 @@ int main(int argc, char **argv) {
     balance.threshold = real_option("-balance_threshold", balance.threshold);
     balance.min_improvement = real_option("-balance_min_improvement", balance.min_improvement);
     balance.validate();
+    const auto physics =
+        restart.empty() ? ps::read_physics(ppc, density, mi, ti, static_cast<std::uint64_t>(seed))
+                        : run.physics;
+    run.dt = dt;
+    run.epsilon = eps;
+    run.bottom = bottom;
+    run.top = top;
+    run.field = field_options;
+    double charge_density_scale = 0, plasma_frequency_squared = 0;
+    for (const auto &species : physics.species) {
+      charge_density_scale += std::abs(species.charge) * species.density;
+      plasma_frequency_squared += species.charge * species.charge * species.density / species.mass;
+    }
     double start = MPI_Wtime();
     ps::RawMesh raw;
-    if (rank == 0) {
-      raw = input.empty() ? ps::make_slab(n, amplitude, grading) : ps::read_gmsh(input);
+    if (rank == 0 && restart.empty() && mesh_state.empty() && !distributed_mesh) {
+      raw = input.empty() ? ps::make_slab(n, amplitude, grading, dielectric) : ps::read_gmsh(input);
+      if (field_options.free_space)
+        for (auto &face : raw.faces)
+          if (face.second != 30)
+            face.second = 50;
       if (!meshout.empty())
         ps::write_gmsh(raw, meshout);
     }
@@ -94,17 +217,52 @@ int main(int argc, char **argv) {
       return 0;
     }
     {
-      auto mesh = ps::distribute(std::move(raw), PETSC_COMM_WORLD);
+      auto mesh = !restart.empty()      ? ps::read_mesh_state(restart, PETSC_COMM_WORLD)
+                  : !mesh_state.empty() ? ps::read_mesh_state(mesh_state, PETSC_COMM_WORLD)
+                  : distributed_mesh
+                      ? ps::distribute_slab(n, amplitude, grading, dielectric, PETSC_COMM_WORLD,
+                                            mesh_options, field_options.free_space)
+                      : ps::distribute(std::move(raw), PETSC_COMM_WORLD, mesh_options);
+      if (!mesh_state.empty()) {
+        if (periodic_set)
+          ps::require(mesh.options.periodic == mesh_options.periodic,
+                      "-mesh_state keeps the saved periodic topology");
+        if (field_options.free_space) {
+          for (auto &cell : mesh.cells) {
+            for (int face = 0; face < 4; ++face)
+              if (cell.neighbor_rank[face] < 0)
+                cell.boundary[face] = 50;
+            cell.node_boundary.fill(0);
+          }
+          for (auto &node : mesh.field_nodes)
+            node.boundary = 0;
+          mesh.refresh_local_nodes();
+        }
+      }
+      double local_plasma_volume = 0;
+      for (const auto &cell : mesh.cells)
+        if (cell.material == 1)
+          local_plasma_volume += cell.volume;
+      const double initial_charge_scale =
+          1 + charge_density_scale * ps::global_sum(local_plasma_volume, mesh.comm);
       const double mesh_seconds = ps::global_max(MPI_Wtime() - start, mesh.comm);
       start = MPI_Wtime();
-      ps::Field field(mesh, eps, [bottom, top](const ps::Node &node) {
-        return node.boundary == 10 ? bottom : top;
-      });
+      ps::Field field(
+          mesh, eps,
+          [bottom, top](const ps::Node &node) { return node.boundary == 10 ? bottom : top; },
+          field_options);
       ps::ParticleSet particles(mesh);
-      particles.initialize(ppc, density, mi, ti, static_cast<std::uint64_t>(seed));
-      const double q0 = particles.plasma_charge();
+      if (restart.empty())
+        particles.initialize(physics);
+      else {
+        particles.configure(physics);
+        ps::restore_state(restart, particles, field);
+      }
+      const double q0 = restart.empty() ? particles.plasma_charge() : run.initial_charge;
+      run.initial_charge = q0;
+      run.physics = particles.physics;
       ps::BalanceResult initial_balance;
-      if (balance.initial)
+      if (balance.initial && restart.empty())
         initial_balance = ps::rebalance(mesh, particles, field, balance, true);
       else
         initial_balance.before = initial_balance.after = ps::load_stats(mesh, particles, balance);
@@ -129,25 +287,41 @@ int main(int argc, char **argv) {
       if (rank == 0) {
         std::ofstream config(output + "/run_config.txt");
         ps::require(bool(config), "Cannot write run configuration");
-        config << std::setprecision(17) << "input_mesh=" << input << "\nn=" << n
-               << "\namplitude=" << amplitude << "\ngrading=" << grading << "\nsteps=" << steps
-               << "\ndt=" << dt << "\nppc=" << ppc << "\ndensity=" << density << "\nepsilon=" << eps
-               << "\nion_mass=" << mi << "\nion_temperature=" << ti << "\nseed=" << seed
+        config << std::setprecision(17);
+        if (restart.empty())
+          config << "input_mesh=" << input << "\nn=" << n << "\namplitude=" << amplitude
+                 << "\ngrading=" << grading << "\ndielectric_generator=" << dielectric << '\n';
+        config << "distributed_mesh=" << distributed_mesh << "\nmesh_state=" << mesh_state << '\n';
+        config << "steps=" << steps << "\ndt=" << dt << "\nepsilon=" << eps
+               << "\nseed=" << particles.physics.seed
+               << "\nrandom_algorithm=" << ps::random_algorithm << "\nphysics_options=physics.opts"
                << "\nvoltage_bottom=" << bottom << "\nvoltage_top=" << top
-               << "\nranks=" << mesh.size << "\nbalance_initial=" << balance.initial
-               << "\nbalance_every=" << balance.every
+               << "\nperiodic=" << mesh.options.periodic[0] << ',' << mesh.options.periodic[1]
+               << ',' << mesh.options.periodic[2] << "\nrestart=" << restart
+               << "\ninitial_step=" << initial_step << "\noutput_format=" << format
+               << "\ncheckpoint_every=" << checkpoint_every
+               << "\nneutralizing_background=" << field_options.neutralizing_background
+               << "\nfree_space=" << field_options.free_space
+               << "\nbem_matrix_free=" << field_options.bem_matrix_free << "\nranks=" << mesh.size
+               << "\nthreads=" << ps::thread_count() << "\nmpi_thread_level=" << runtime.provided
+               << "\nbalance_initial=" << balance.initial << "\nbalance_every=" << balance.every
                << "\nbalance_cell_weight=" << balance.cell_weight
                << "\nbalance_particle_weight=" << balance.particle_weight
                << "\nbalance_threshold=" << balance.threshold
                << "\nbalance_min_improvement=" << balance.min_improvement << '\n';
         config.close();
         ps::require(bool(config), "Run configuration write failed");
+        std::ofstream physics_config(output + "/physics.opts");
+        physics_config << particles.physics.options();
+        physics_config.close();
+        ps::require(bool(physics_config), "Physics configuration write failed");
         diagnostic.open(output + "/diagnostics.csv");
         ps::require(bool(diagnostic), "Cannot write diagnostics");
         diagnostic << std::setprecision(17);
         diagnostic << "step,time,particles,q_plasma,q_surface,q_electrode,charge_defect,kinetic_"
                       "energy,field_energy,absorbed_kinetic_energy,ksp_iterations,poisson_relative_"
-                      "residual,solve_seconds,drift_seconds\n";
+                      "residual,solve_seconds,drift_seconds,q_external,external_energy,emitted_"
+                      "energy,reflection_heat,q_background\n";
         balance_log.open(output + "/load_balance.csv");
         ps::require(bool(balance_log), "Cannot write load balance log");
         balance_log << std::setprecision(17)
@@ -156,25 +330,24 @@ int main(int argc, char **argv) {
         std::cout << "mesh: " << mesh.global_cells << " cells, " << mesh.global_nodes << " nodes, "
                   << mesh.size << " ranks; h_min=" << mesh.hmin << '\n';
         std::cout << "mesh_seconds=" << mesh_seconds << " setup_seconds=" << setup_seconds << '\n';
-        if (dt * std::sqrt(density) > .2)
-          std::cout << "Numerical resolution note: dt * omega_pe > 0.2; run a timestep convergence "
+        if (dt * std::sqrt(plasma_frequency_squared) > .2)
+          std::cout << "Numerical resolution note: dt * omega_p > 0.2; run a timestep convergence "
                        "study.\n";
       }
-      log_balance(0, initial_balance);
+      log_balance(initial_step, initial_balance);
       double total_solve = 0, total_drift = 0, total_balance = 0, total_advance = 0;
-      for (int step = 0; step <= steps; ++step) {
+      for (int step = initial_step; step <= steps; ++step) {
         double solve_time = 0, drift_time = 0;
-        if (step > 0) {
+        if (step > initial_step) {
           const double advance_start = MPI_Wtime();
-          particles.kick(field, .5 * dt);
           start = MPI_Wtime();
-          particles.drift(dt);
+          particles.advance(field, dt, static_cast<std::uint64_t>(step));
           drift_time = ps::global_max(MPI_Wtime() - start, mesh.comm);
           start = MPI_Wtime();
           particles.deposit(field);
           field.solve();
           solve_time = ps::global_max(MPI_Wtime() - start, mesh.comm);
-          particles.kick(field, .5 * dt);
+          particles.finish_step(field);
           total_solve += solve_time;
           total_drift += drift_time;
           if (balance.every > 0 && step % balance.every == 0 && step < steps) {
@@ -188,44 +361,65 @@ int main(int argc, char **argv) {
           total_advance += ps::global_max(MPI_Wtime() - advance_start, mesh.comm);
         }
         const double qp = particles.plasma_charge(), qs = particles.surface_charge(),
-                     qe = ps::global_sum(particles.electrode_charge, mesh.comm);
-        const double defect = qp + qs + qe - q0, kinetic = particles.kinetic_energy(),
+                     qe = ps::global_sum(particles.electrode_charge, mesh.comm),
+                     q_external = ps::global_sum(particles.external_charge, mesh.comm);
+        const double defect = qp + qs + qe - q_external - q0, kinetic = particles.kinetic_energy(),
                      energy = field.energy(),
                      absorbed = ps::global_sum(particles.absorbed_energy, mesh.comm);
         const auto count = particles.count();
-        ps::require(std::abs(defect) < 1e-10 * std::max(1., density),
+        const double external_energy = ps::global_sum(particles.external_energy, mesh.comm),
+                     emitted_energy = ps::global_sum(particles.emitted_energy, mesh.comm),
+                     reflection_heat = ps::global_sum(particles.reflection_heat, mesh.comm);
+        const double charge_scale = initial_charge_scale + std::abs(qp) + std::abs(qs) +
+                                    std::abs(qe) + std::abs(q_external) + std::abs(q0);
+        ps::require(std::abs(defect) < 1e-10 * charge_scale,
                     "Particle/surface/electrode charge balance failed");
-        ps::require(std::abs(field.load_sum() - qp - qs) < 1e-10 * std::max(1., density),
+        ps::require(std::abs(field.load_sum() - qp - qs) < 1e-10 * charge_scale,
                     "Deposited charge mismatch");
         if (rank == 0) {
           diagnostic << step << ',' << step * dt << ',' << count << ',' << qp << ',' << qs << ','
                      << qe << ',' << defect << ',' << kinetic << ',' << energy << ',' << absorbed
                      << ',' << field.iterations << ',' << field.relative_residual << ','
-                     << solve_time << ',' << drift_time << '\n';
+                     << solve_time << ',' << drift_time << ',' << q_external << ','
+                     << external_energy << ',' << emitted_energy << ',' << reflection_heat << ','
+                     << field.neutralizing_charge << '\n';
           ps::require(bool(diagnostic), "Diagnostics write failed");
         }
-        if (step == steps || (every > 0 && step % every == 0))
+        const bool snapshot = step == steps || (every > 0 && step % every == 0);
+        const bool checkpoint =
+            checkpoint_every > 0 && step > initial_step && step % checkpoint_every == 0;
+        if (snapshot && (format == "vtk" || format == "both"))
           ps::write_output(mesh, field, particles, output, step);
+        if ((snapshot && (format == "hdf5" || format == "both")) || checkpoint) {
+          run.step = step;
+          ps::write_state(mesh, field, particles, run, ps::step_file(output, "state", step));
+        }
       }
       const double max_cells = ps::global_max(static_cast<double>(mesh.cells.size()), mesh.comm);
       const double max_nodes = ps::global_max(static_cast<double>(mesh.nodes.size()), mesh.comm);
       const double max_particles =
           ps::global_max(static_cast<double>(particles.particles.size()), mesh.comm);
       const auto final_load = ps::load_stats(mesh, particles, balance);
-      std::uint64_t local[3] = {particles.dielectric_hits, particles.electrode_hits,
-                                particles.migrations},
-                    all[3]{};
-      MPI_Allreduce(local, all, 3, MPI_UINT64_T, MPI_SUM, mesh.comm);
+      const double peak = ps::peak_rss_bytes(), max_peak = ps::global_max(peak, mesh.comm),
+                   sum_peak = ps::global_sum(peak, mesh.comm);
+      std::uint64_t local[7] = {particles.dielectric_hits, particles.electrode_hits,
+                                particles.migrations,      particles.injected,
+                                particles.emitted,         particles.escaped,
+                                particles.reflected},
+                    all[7]{};
+      MPI_Allreduce(local, all, 7, MPI_UINT64_T, MPI_SUM, mesh.comm);
       if (rank == 0) {
         std::ofstream summary(output + "/summary.txt");
         ps::require(bool(summary), "Cannot write summary");
         summary << std::setprecision(17);
         summary << "ranks=" << mesh.size << "\ncells=" << mesh.global_cells
-                << "\nnodes=" << mesh.global_nodes << "\nmax_local_cells=" << max_cells
-                << "\nmax_local_nodes=" << max_nodes << "\nmax_local_particles=" << max_particles
-                << "\nmesh_seconds=" << mesh_seconds << "\nsetup_seconds=" << setup_seconds
-                << "\nsolve_seconds=" << total_solve << "\ndrift_seconds=" << total_drift
-                << "\nadvance_seconds=" << total_advance
+                << "\nthreads=" << ps::thread_count() << "\nmpi_thread_level=" << runtime.provided
+                << "\nmax_rank_peak_rss_bytes=" << max_peak
+                << "\nsum_rank_peak_rss_bytes=" << sum_peak << "\nnodes=" << mesh.global_nodes
+                << "\nmax_local_cells=" << max_cells << "\nmax_local_nodes=" << max_nodes
+                << "\nmax_local_particles=" << max_particles << "\nmesh_seconds=" << mesh_seconds
+                << "\nsetup_seconds=" << setup_seconds << "\nsolve_seconds=" << total_solve
+                << "\ndrift_seconds=" << total_drift << "\nadvance_seconds=" << total_advance
                 << "\ninitial_balance_seconds=" << initial_balance.seconds
                 << "\nbalance_seconds=" << total_balance << "\nrebalances=" << rebalances
                 << "\nbalance_moved_cells=" << moved_cells
@@ -238,7 +432,8 @@ int main(int argc, char **argv) {
                 << "\nfinal_work_imbalance=" << final_load.work_imbalance
                 << "\nfinal_particle_imbalance=" << final_load.particle_imbalance
                 << "\ndielectric_hits=" << all[0] << "\nelectrode_hits=" << all[1]
-                << "\nmigrations=" << all[2] << '\n';
+                << "\nmigrations=" << all[2] << "\ninjected=" << all[3] << "\nemitted=" << all[4]
+                << "\nescaped=" << all[5] << "\nreflected=" << all[6] << '\n';
         summary.close();
         ps::require(bool(summary), "Summary write failed");
         std::cout << "completed " << steps << " steps; dielectric_hits=" << all[0]

@@ -1,0 +1,188 @@
+#include "plasmasim/balance.hpp"
+#include "plasmasim/state_io.hpp"
+#include <algorithm>
+#include <iostream>
+#include <map>
+
+namespace ps {
+namespace {
+void check(bool ok, const std::string &message, MPI_Comm comm) {
+  int good = ok, all;
+  MPI_Allreduce(&good, &all, 1, MPI_INT, MPI_MIN, comm);
+  require(all, "State I/O verification failed: " + message);
+}
+void advance(ParticleSet &p, Field &f, const RunState &state, int from, int to) {
+  for (int step = from + 1; step <= to; ++step) {
+    p.advance(f, state.dt, step);
+    p.deposit(f);
+    f.solve();
+    p.finish_step(f);
+    check(std::abs(p.plasma_charge() + p.surface_charge() +
+                   global_sum(p.electrode_charge - p.external_charge, p.mesh.comm) -
+                   state.initial_charge) < 1e-10,
+          "restart charge conservation", p.mesh.comm);
+  }
+}
+void equivalent(const ParticleSet &a, const Field &af, const ParticleSet &b, const Field &bf,
+                bool exact) {
+  check(a.particles.size() == b.particles.size() && a.birth_counter == b.birth_counter,
+        "particle count and persistent birth counter", a.mesh.comm);
+  std::map<std::uint64_t, const Particle *> lookup;
+  for (const auto &p : a.particles)
+    lookup.emplace(p.id, &p);
+  bool okay = true;
+  double error = 0;
+  for (const auto &p : b.particles) {
+    const auto found = lookup.find(p.id);
+    if (found == lookup.end()) {
+      okay = false;
+      continue;
+    }
+    const auto &q = *found->second;
+    okay = okay && p.random_state == q.random_state && p.species == q.species &&
+           p.weight == q.weight && p.charge == q.charge && p.mass == q.mass;
+    error = std::max(error, norm(p.x - q.x) + norm(p.v - q.v));
+  }
+  for (std::size_t ci = 0; ci < a.surface.size(); ++ci)
+    for (int face = 0; face < 4; ++face)
+      for (int i = 0; i < 4; ++i)
+        error = std::max(error, std::abs(a.surface[ci][face][i] - b.surface[ci][face][i]));
+  for (std::size_t i = 0; i < af.potential.size(); ++i)
+    error = std::max(error, std::abs(af.potential[i] - bf.potential[i]));
+  check(okay && global_max(error, a.mesh.comm) < (exact ? 1e-15 : 1e-9),
+        "positions, velocities, fields, surface charge and RNG", a.mesh.comm);
+}
+} // namespace
+void verify_state_io(MPI_Comm comm, const std::string &directory) {
+  int rank, size;
+  MPI_Comm_rank(comm, &rank);
+  MPI_Comm_size(comm, &size);
+  auto mesh = distribute(rank == 0 ? make_slab(4, 0, 1, true) : RawMesh{}, comm);
+  Field field(mesh);
+  ParticleSet particles(mesh);
+  RunState state;
+  state.dt = .004;
+  Physics model;
+  Species e;
+  e.name = "electron";
+  e.ppc = 4;
+  e.temperature = {.2, .3, .4};
+  e.drift = {.1, .05, -.6};
+  e.macro_weight = .0005;
+  e.inflow_tags = {11};
+  Species ion = e;
+  ion.name = "ion";
+  ion.charge = 1;
+  ion.mass = 4;
+  model.species = {e, ion};
+  model.magnetic = {.3, .2, .5};
+  auto &law = model.surfaces[30];
+  law.emitted_species = 0;
+  law.photo_flux = .08;
+  law.thermal_flux = .02;
+  law.photo_temperature = .1;
+  law.thermal_temperature = .2;
+  law.secondary_temperature = .2;
+  law.yield_max = .4;
+  law.yield_peak_energy = .5;
+  law.diffuse = .2;
+  law.energy_loss = .2;
+  // Zero-length global particle datasets and zero particles on individual ranks.
+  particles.configure(model);
+  particles.deposit(field);
+  field.solve();
+  write_state(mesh, field, particles, state, directory + "/empty.h5");
+  {
+    const auto saved = read_run_state(directory + "/empty.h5", comm);
+    auto copy = read_mesh_state(directory + "/empty.h5", comm);
+    Field f(copy);
+    ParticleSet p(copy);
+    p.configure(saved.physics);
+    restore_state(directory + "/empty.h5", p, f);
+    check(p.count() == 0, "empty particle dataset", comm);
+  }
+  {
+    ParticleSet sparse(mesh);
+    sparse.configure(model);
+    int cell = -1;
+    for (std::size_t i = 0; i < mesh.cells.size(); ++i)
+      if (mesh.cells[i].material == 1) {
+        cell = static_cast<int>(i);
+        break;
+      }
+    int candidate = cell >= 0 ? rank : size, owner = size;
+    MPI_Allreduce(&candidate, &owner, 1, MPI_INT, MPI_MIN, comm);
+    if (rank == owner)
+      sparse.particles.push_back(
+          sparse.create_particle(cell, 0, mesh.cells[cell].center(), {}, .001));
+    sparse.deposit(field);
+    field.solve();
+    RunState sparse_state = state;
+    sparse_state.initial_charge = sparse.plasma_charge();
+    write_state(mesh, field, sparse, sparse_state, directory + "/sparse.h5");
+    const auto saved = read_run_state(directory + "/sparse.h5", comm);
+    auto copy = read_mesh_state(directory + "/sparse.h5", comm);
+    Field f(copy);
+    ParticleSet p(copy);
+    p.configure(saved.physics);
+    restore_state(directory + "/sparse.h5", p, f);
+    check(p.count() == 1, "empty local hyperslabs with nonempty global particles", comm);
+    equivalent(sparse, field, p, f, true);
+  }
+  particles.initialize(model);
+  state.physics = particles.physics;
+  state.initial_charge = particles.plasma_charge();
+  particles.deposit(field);
+  field.solve();
+  advance(particles, field, state, 0, 6);
+  BalanceOptions balance;
+  balance.threshold = 1;
+  balance.min_improvement = 0;
+  rebalance(mesh, particles, field, balance, true);
+  state.step = 6;
+  write_state(mesh, field, particles, state, directory + "/checkpoint.h5");
+  {
+    const auto restored = read_run_state(directory + "/checkpoint.h5", comm);
+    auto copy = read_mesh_state(directory + "/checkpoint.h5", comm);
+    Field f(copy, restored.epsilon);
+    ParticleSet p(copy);
+    p.configure(restored.physics);
+    restore_state(directory + "/checkpoint.h5", p, f);
+    equivalent(particles, field, p, f, true);
+    p.deposit(f);
+    f.solve();
+    advance(particles, field, state, 6, 12);
+    advance(p, f, restored, 6, 12);
+    equivalent(particles, field, p, f, false);
+    RunState end = restored;
+    end.step = 12;
+    write_state(copy, f, p, end, directory + "/same_ranks.h5");
+  }
+  state.step = 12;
+  write_state(mesh, field, particles, state, directory + "/continuous.h5");
+  MPI_Comm fewer;
+  const int new_size = std::max(1, size / 2);
+  MPI_Comm_split(comm, rank < new_size ? 0 : MPI_UNDEFINED, rank, &fewer);
+  if (fewer != MPI_COMM_NULL) {
+    {
+      const auto restored = read_run_state(directory + "/checkpoint.h5", fewer);
+      auto copy = read_mesh_state(directory + "/checkpoint.h5", fewer);
+      Field f(copy, restored.epsilon);
+      ParticleSet p(copy);
+      p.configure(restored.physics);
+      restore_state(directory + "/checkpoint.h5", p, f);
+      p.deposit(f);
+      f.solve();
+      advance(p, f, restored, 6, 12);
+      RunState end = restored;
+      end.step = 12;
+      write_state(copy, f, p, end, directory + "/changed_ranks.h5");
+    }
+    MPI_Comm_free(&fewer);
+  }
+  MPI_Barrier(comm);
+  if (rank == 0)
+    std::cout << "PASS parallel_HDF5_empty_roundtrip_restart ranks=" << size << "->" << new_size
+              << '\n';
+}
+} // namespace ps

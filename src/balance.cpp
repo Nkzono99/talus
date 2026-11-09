@@ -85,6 +85,7 @@ std::vector<PetscInt> weighted_cuts(const Mesh &mesh, const std::vector<double> 
 struct CellPacket {
   Cell cell;
   CellSurface surface;
+  std::uint64_t birth_counter;
 };
 } // namespace
 
@@ -151,7 +152,7 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   std::vector<CellPacket> retained_cells;
   for (std::size_t i = 0; i < mesh.cells.size(); ++i) {
     const int destination = owner(cuts, mesh.cells[i].order);
-    CellPacket packet{mesh.cells[i], particles.surface.at(i)};
+    CellPacket packet{mesh.cells[i], particles.surface.at(i), particles.birth_counter.at(i)};
     if (destination == mesh.rank)
       retained_cells.push_back(packet);
     else {
@@ -183,6 +184,7 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
           "Lost or duplicated cells in rebalance");
   mesh.cells.resize(retained_cells.size());
   particles.surface.resize(retained_cells.size());
+  particles.birth_counter.resize(retained_cells.size());
   for (std::size_t i = 0; i < retained_cells.size(); ++i) {
     auto &packet = retained_cells[i];
     require(packet.cell.order == cuts[mesh.rank] + static_cast<PetscInt>(i),
@@ -197,6 +199,7 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
     }
     mesh.cells[i] = packet.cell;
     particles.surface[i] = packet.surface;
+    particles.birth_counter[i] = packet.birth_counter;
   }
   mesh.cell_offsets = cuts;
   particles.particles = std::move(retained_particles);

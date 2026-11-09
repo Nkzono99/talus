@@ -1,0 +1,227 @@
+#include "plasmasim/parallel.hpp"
+#include "plasmasim/particles.hpp"
+#include <algorithm>
+
+namespace ps {
+namespace {
+V3 face_position(const Cell &cell, int face, Random &rng) {
+  const double a = std::sqrt(rng.uniform()), b = rng.uniform();
+  const std::array<double, 3> weights{1 - a, a * (1 - b), a * b};
+  V3 x{};
+  int j = 0;
+  for (int i = 0; i < 4; ++i)
+    if (i != face)
+      x = x + weights[j++] * cell.x[i];
+  return x;
+}
+void prepare_birth(Particle &p, const Field *field, const V3 &magnetic, double remaining) {
+  p.remaining = remaining;
+  if (field) {
+    p.segment_electric = field->electric.at(p.cell);
+    p.end_kick = .5 * remaining;
+    p.v = boris_velocity(p.v, p.segment_electric, magnetic, p.charge / p.mass, p.end_kick);
+  }
+}
+} // namespace
+void ParticleSet::configure(Physics model) {
+  model.validate();
+  double volume = 0, count = 0;
+  std::vector<double> areas(51, 0);
+  for (const auto &c : mesh.cells)
+    if (c.material == 1) {
+      volume += c.volume;
+      count += 1;
+      for (int face = 0; face < 4; ++face) {
+        const int tag = c.boundary[face];
+        if (tag > 0 && tag < static_cast<int>(areas.size()))
+          areas[tag] += c.area(face);
+      }
+    }
+  volume = global_sum(volume, mesh.comm);
+  count = global_sum(count, mesh.comm);
+  require(volume > 0 && count > 0, "Particle model requires a plasma volume");
+  std::vector<double> all_areas(areas.size());
+  MPI_Allreduce(areas.data(), all_areas.data(), mpi_count(areas.size()), MPI_DOUBLE, MPI_SUM,
+                mesh.comm);
+  for (auto &s : model.species) {
+    if (s.macro_weight == 0)
+      s.macro_weight = (s.density > 0 ? s.density : 1.) * volume / (count * std::max(1, s.ppc));
+    for (int tag : s.inflow_tags)
+      require(tag < static_cast<int>(all_areas.size()) && all_areas[tag] > 0,
+              "Inflow tag is absent from plasma boundary");
+  }
+  for (const auto &entry : model.surfaces) {
+    const auto &law = entry.second;
+    if (law.photo_flux > 0 || law.thermal_flux > 0 || law.yield_max > 0)
+      require(entry.first < static_cast<int>(all_areas.size()) && all_areas[entry.first] > 0,
+              "Emission tag is absent from plasma boundary");
+  }
+  physics = std::move(model);
+}
+Particle ParticleSet::create_particle(int ci, int si, const V3 &x, const V3 &v, double weight) {
+  const auto &s = physics.species.at(si);
+  auto &counter = birth_counter.at(ci);
+  require(counter < (std::uint64_t{1} << 32), "Cell exhausted its 32-bit particle birth counter");
+  Particle p;
+  p.id = (static_cast<std::uint64_t>(mesh.cells.at(ci).id) << 32) | counter++;
+  p.random_state = Random::particle(physics.seed, p.id).state();
+  p.cell = ci;
+  p.species = si;
+  p.x = x;
+  p.v = v;
+  p.weight = weight;
+  p.charge = s.charge;
+  p.mass = s.mass;
+  return p;
+}
+void ParticleSet::initialize(Physics model) {
+  require(particles.empty(), "Particle initialization requires an empty set");
+  configure(std::move(model));
+  int maximum = 0;
+  std::size_t per_cell = 0;
+  for (const auto &s : physics.species) {
+    maximum = std::max(maximum, s.ppc);
+    if (s.density > 0)
+      per_cell += s.ppc;
+  }
+  std::vector<std::size_t> offsets(mesh.cells.size() + 1);
+  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci)
+    offsets[ci + 1] = offsets[ci] + (mesh.cells[ci].material == 1 ? per_cell : 0);
+  particles.resize(offsets.back());
+  parallel_for(mesh.cells.size(), [&](std::size_t ci) {
+    const auto &c = mesh.cells[ci];
+    if (c.material != 1)
+      return;
+    auto next = offsets[ci];
+    for (int j = 0; j < maximum; ++j) {
+      auto rng = Random::initial(physics.seed, c.id, j);
+      std::array<double, 4> weights{};
+      double sum = 0;
+      for (auto &w : weights) {
+        w = -std::log(rng.uniform());
+        sum += w;
+      }
+      V3 x{};
+      for (int i = 0; i < 4; ++i)
+        x = x + (weights[i] / sum) * c.x[i];
+      for (std::size_t si = 0; si < physics.species.size(); ++si) {
+        const auto &s = physics.species[si];
+        if (j >= s.ppc || s.density == 0)
+          continue;
+        particles[next++] = create_particle(static_cast<int>(ci), static_cast<int>(si), x,
+                                            maxwell_velocity(s, rng), s.density * c.volume / s.ppc);
+      }
+    }
+  });
+}
+void ParticleSet::surface_transfer(int ci, int face, const V3 &x, double charge) {
+  const auto &c = mesh.cells.at(ci);
+  if (c.boundary[face] == 10 || c.boundary[face] == 11) {
+    electrode_charge += charge;
+    return;
+  }
+  auto weights = c.barycentric(x);
+  double sum = 0;
+  for (int i = 0; i < 4; ++i) {
+    weights[i] = i == face ? 0 : std::max(0., weights[i]);
+    sum += weights[i];
+  }
+  require(sum > 0, "Invalid surface barycentric weights");
+  for (int i = 0; i < 4; ++i)
+    surface[ci][face][i] += charge * weights[i] / sum;
+}
+void ParticleSet::emit_electrons(int ci, int face, const V3 &x, double remaining,
+                                 double temperature, std::uint64_t number, Random &rng,
+                                 const Field *field, std::vector<Particle> &created) {
+  if (number == 0)
+    return;
+  const auto &c = mesh.cells.at(ci);
+  const auto law = physics.surface(c.boundary[face]);
+  auto s = physics.species.at(law.emitted_species);
+  s.temperature = {temperature, temperature, temperature};
+  s.drift = {};
+  const auto inward = -1. * c.outward(face);
+  for (std::uint64_t i = 0; i < number; ++i) {
+    auto p = create_particle(ci, law.emitted_species, x, incoming_velocity(s, inward, rng),
+                             s.macro_weight);
+    surface_transfer(ci, face, x, -p.charge * p.weight);
+    emitted_energy += .5 * p.mass * p.weight * dot(p.v, p.v);
+    ++emitted;
+    prepare_birth(p, field, physics.magnetic, remaining);
+    created.push_back(p);
+  }
+}
+void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t step) {
+  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) {
+    const auto &c = mesh.cells[ci];
+    if (c.material != 1)
+      continue;
+    for (int face = 0; face < 4; ++face) {
+      const int tag = c.boundary[face];
+      if (tag <= 0 || tag == 40)
+        continue;
+      const auto inward = -1. * c.outward(face);
+      auto rng = Random::source(physics.seed, c.id, face, step);
+      for (std::size_t si = 0; si < physics.species.size(); ++si) {
+        const auto &s = physics.species[si];
+        if (std::find(s.inflow_tags.begin(), s.inflow_tags.end(), tag) == s.inflow_tags.end())
+          continue;
+        const auto count =
+            stochastic_count(incoming_flux(s, inward) * c.area(face) * dt / s.macro_weight, rng);
+        for (std::uint64_t j = 0; j < count; ++j) {
+          const auto x = face_position(c, face, rng), v = incoming_velocity(s, inward, rng);
+          auto p =
+              create_particle(static_cast<int>(ci), static_cast<int>(si), x, v, s.macro_weight);
+          external_charge += p.charge * p.weight;
+          external_energy += .5 * p.mass * p.weight * dot(p.v, p.v);
+          ++injected;
+          prepare_birth(p, &field, physics.magnetic, dt * rng.uniform());
+          particles.push_back(p);
+        }
+      }
+      const auto law = physics.surface(tag);
+      if (law.photo_flux == 0 && law.thermal_flux == 0)
+        continue;
+      const auto &s = physics.species.at(law.emitted_species);
+      const double light =
+          norm(law.light_direction) == 0
+              ? 1
+              : std::max(0., dot(c.outward(face), law.light_direction) / norm(law.light_direction));
+      const std::array<double, 2> flux{law.photo_flux * light, law.thermal_flux};
+      const std::array<double, 2> temperature{law.photo_temperature, law.thermal_temperature};
+      for (int kind = 0; kind < 2; ++kind) {
+        const auto count = stochastic_count(flux[kind] * c.area(face) * dt / s.macro_weight, rng);
+        for (std::uint64_t j = 0; j < count; ++j) {
+          const auto x = face_position(c, face, rng);
+          emit_electrons(static_cast<int>(ci), face, x, dt * rng.uniform(), temperature[kind], 1,
+                         rng, &field, particles);
+        }
+      }
+    }
+  }
+}
+void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) {
+  require(std::isfinite(dt) && dt > 0, "Invalid timestep");
+  parallel_for(particles.size(), [&](std::size_t i) {
+    auto &p = particles[i];
+    p.segment_electric = field.electric.at(p.cell);
+    p.end_kick = .5 * dt;
+    p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, p.charge / p.mass, .5 * dt);
+    p.remaining = dt;
+    p.crossings = 0;
+  });
+  inject_sources(field, dt, step);
+  drift(dt, true, &field);
+}
+void ParticleSet::finish_step(const Field &field) {
+  parallel_for(particles.size(), [&](std::size_t i) {
+    auto &p = particles[i];
+    require(p.remaining == 0, "Cannot finish a particle still in flight");
+    p.v = boris_velocity(p.v, field.electric.at(p.cell), physics.magnetic, p.charge / p.mass,
+                         p.end_kick);
+    p.end_kick = 0;
+    p.segment_electric = {};
+    require(std::isfinite(dot(p.v, p.v)), "Nonfinite particle velocity");
+  });
+}
+} // namespace ps

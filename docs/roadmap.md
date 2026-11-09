@@ -2,6 +2,8 @@
 
 MVP は誘電体への吸収自由電荷と 3D 静電場の連成、非構造格子、分散 MPI の検証基盤。
 次の段階を「既に実装された機能」と取り違えないように分ける。
+継続流入、任意の粒子種、一様固定 B、表面則、周期/自由空間境界、parallel HDF5、
+restart は [静電拡張](es_extensions.md)で実装した。以下はその後の残課題。
 
 ## 1. 表面電場の定量的な改善を立証する
 
@@ -17,12 +19,16 @@ P2 電位または適合する高次場補間、境界での片側 field recover
 
 ## 2. 大規模分散実行
 
-root mesh 読込を分散読込・partition ファイルに置換。DMPlex または PUMIPic を評価する。
+組込 mesh の分散生成・接続、HDF5 mesh の新規計算への再利用、MPI/OpenMP は
+[実装済み](hybrid_parallel.md)。Gmsh 初回読込の root 集中は残る。
+DMPlex または PUMIPic を評価する。
 粒子移送の O(P) metadata を neighbor collective に変え、cell/particle/solver の
 実測コストを使って負荷分散を改善する。要素数・粒子数の重み付き Morton 再分割は
 [実装済み](load_balancing.md)。場の行分割の調整、一要素内の粒子分担、通信量と
-peak memory の制約を次に評価する。並列 binary I/O、checkpoint/restart と
-異なる rank 数での restart を同時に設計する。
+peak memory の制約を次に評価する。並列 HDF5 と異なる rank 数での checkpoint/restart は
+実装済み。大規模 I/O の帯域・ファイルサイズ・故障時復旧の測定を追加する。
+自由空間境界の密行列には FMM/H-matrix と block preconditioner を導入する。
+matrix-free ring によるメモリ削減は実装済みだが、二乗計算量の高速化は別の課題である。
 
 合格条件は複数ノードの strong/weak scaling、rank 当たりの peak memory、
 粒子負荷の不均衡、AMG setup/solve の内訳、通信量を測り、全体 mesh 複製がないことを
@@ -30,10 +36,11 @@ peak memory の制約を次に評価する。並列 binary I/O、checkpoint/rest
 
 ## 3. 物理を追加する
 
-供給境界を追加して定常 sheath を検証。反射・吸収・光電子・二次電子を差し替え可能な
-surface law に切り出す。二次電子を入れる前に衝突エネルギーと角度の時間収束を確認する。
+実装した供給境界・表面則を用いて、定常 sheath の電流・電位を独立に検証する。
+光の自己遮蔽、仕事関数からの熱電子流束、入射種/角度に依存する材料収量を追加し、
+表面衝突・放出の実験との比較と刻み幅収束を確認する。
 浮遊導体は単一電位 DOF と全電荷拘束を追加し、誘電体局所電荷と区別する。
-複数 species/material、外部磁場を段階的に追加する。
+粒子種は任意数だが、誘電材料は一種類。一様 B から空間依存の外部場へ拡張する。
 
 ## 4. 動的 AMR
 

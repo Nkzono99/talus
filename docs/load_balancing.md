@@ -4,6 +4,8 @@
 (space-filling curve) 分割を実装した。外部の分割ライブラリは追加しない。
 初期化時だけでなく、PIC の実行途中でも要素・粒子・蓄積した表面電荷を移せる。
 OhHelp を組み込む方式ではなく、各要素を一つの rank が所有する方式である。
+以下の性能測定は静電拡張前の `5f5094b` の記録。流入・放出・磁場・自由空間境界を
+含む現在の検証は [es_validation.md](es_validation.md)に分ける。
 
 ## コストと実行条件
 
@@ -46,6 +48,7 @@ mpiexec -n 16 ./build/plasmasim -n 24 -steps 40 \
 3. 候補に対する rank ごとの予測コストを reduction し、最大値の改善を確認する。
 4. 移動する要素と、その全 face の三節点への charge load を一緒に `Alltoallv` で渡す。
    粒子の位置・速度・ID・weight・species を保持して、新しい owner へ渡す。
+   静電拡張ではセル別出生カウンタ、粒子乱数状態、周期面の座標 shift も保持する。
 5. 保存してある隣接要素の Morton index と新しい区間境界から、隣接 rank/local ID を
    再構築する。局所節点参照と場の `VecScatter` を更新し、既存の φ を gather する。
 

@@ -1,11 +1,15 @@
 #pragma once
 #include "field.hpp"
+#include "models.hpp"
 
 namespace ps {
 struct Particle {
   std::uint64_t id = 0;
+  RandomState random_state{};
   V3 x{}, v{};
+  V3 segment_electric{};
   double weight = 1, charge = -1, mass = 1, remaining = 0;
+  double end_kick = 0;
   int cell = 0, species = 0, crossings = 0;
 };
 using FaceLoad = std::array<double, 4>;
@@ -14,15 +18,29 @@ struct ParticleSet {
   const Mesh &mesh;
   std::vector<Particle> particles;
   std::vector<CellSurface> surface;
+  std::vector<std::uint64_t> birth_counter;
+  Physics physics;
   double electrode_charge = 0, absorbed_energy = 0;
+  double external_charge = 0, external_energy = 0, emitted_energy = 0, reflection_heat = 0;
   std::uint64_t dielectric_hits = 0, electrode_hits = 0, migrations = 0;
-  explicit ParticleSet(const Mesh &m) : mesh(m), surface(m.cells.size()) {}
+  std::uint64_t injected = 0, emitted = 0, escaped = 0, reflected = 0;
+  explicit ParticleSet(const Mesh &m)
+      : mesh(m), surface(m.cells.size()), birth_counter(m.cells.size()) {}
   void initialize(int ppc, double density, double ion_mass, double ion_temperature,
                   std::uint64_t seed);
+  void initialize(Physics model);
+  void configure(Physics model);
+  Particle create_particle(int cell, int species, const V3 &x, const V3 &v, double weight);
+  void surface_transfer(int cell, int face, const V3 &x, double charge);
+  void emit_electrons(int cell, int face, const V3 &x, double remaining, double temperature,
+                      std::uint64_t number, Random &, const Field *, std::vector<Particle> &);
+  void inject_sources(const Field &, double dt, std::uint64_t step);
+  void advance(const Field &, double dt, std::uint64_t step);
+  void finish_step(const Field &);
   void deposit(Field &field) const;
   // Velocity Verlet: kick half step, trace drift and migrate, solve, kick half.
   void kick(const Field &field, double dt);
-  void drift(double dt);
+  void drift(double dt, bool prepared = false, const Field *field = nullptr);
   double plasma_charge() const;
   double surface_charge() const;
   double kinetic_energy() const;

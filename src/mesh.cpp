@@ -66,11 +66,7 @@ RawMesh make_slab(int n, double amplitude, double grading, bool dielectric) {
   for (int k = 0; k <= n; ++k)
     for (int j = 0; j <= n; ++j)
       for (int i = 0; i <= n; ++i) {
-        const double x = double(i) / n, y = double(j) / n, s = 2. * k / n - 1;
-        const double h = .35 + amplitude * std::sin(pi * x) * std::sin(pi * y);
-        const double z =
-            dielectric ? h + (s < 0 ? -h : 1 - h) * std::pow(std::abs(s), grading) : double(k) / n;
-        m.points.push_back({x, y, z});
+        m.points.push_back(detail::slab_point(i, j, k, n, amplitude, grading, dielectric));
       }
   for (int k = 0; k < n; ++k)
     for (int j = 0; j < n; ++j)
@@ -192,7 +188,8 @@ RawMesh read_gmsh(const std::string &path) {
                   "Volume physical tags must be 1 (plasma) or 2 (dielectric)");
           m.cells.push_back({v, physical});
         } else if (type == 2) {
-          require(physical == 10 || physical == 11 || physical == 20 || physical == 30,
+          require(physical == 10 || physical == 11 || physical == 20 || physical == 30 ||
+                      physical == 50,
                   "Unknown surface physical tag");
           Face key = {v[0], v[1], v[2]};
           std::sort(key.begin(), key.end());
@@ -239,10 +236,13 @@ void write_gmsh(const RawMesh &m, const std::string &path) {
   require(bool(out), "Failed to write mesh");
 }
 
-Mesh distribute(RawMesh raw, MPI_Comm comm) {
+Mesh distribute(RawMesh raw, MPI_Comm comm, MeshOptions options) {
   static_assert(std::is_trivially_copyable<Cell>::value, "Cell wire format must be POD");
   Mesh m;
   m.comm = comm;
+  m.options = options;
+  for (int value : options.periodic)
+    require(value == 0 || value == 1, "Periodic flags must be 0 or 1");
   MPI_Comm_rank(comm, &m.rank);
   MPI_Comm_size(comm, &m.size);
   std::vector<Cell> packed;
@@ -258,6 +258,7 @@ Mesh distribute(RawMesh raw, MPI_Comm comm) {
     const int nc = static_cast<int>(raw.cells.size());
     const std::size_t nv = raw.points.size();
     m.global_nodes = static_cast<PetscInt>(nv);
+    m.global_vertices = static_cast<PetscInt>(nv);
     m.global_cells = nc;
     std::map<Face, std::vector<std::pair<int, int>>> adjacent;
     std::set<std::array<PetscInt, 4>> unique_cells;
@@ -271,6 +272,8 @@ Mesh distribute(RawMesh raw, MPI_Comm comm) {
       }
     for (int d = 0; d < 3; ++d)
       require(hi[d] > lo[d], "Mesh must be three dimensional");
+    m.lower = lo;
+    m.upper = hi;
     std::vector<std::pair<std::uint64_t, int>> order;
     for (int c = 0; c < nc; ++c) {
       auto &cell = cells[c];
@@ -292,6 +295,95 @@ Mesh distribute(RawMesh raw, MPI_Comm comm) {
     }
     for (const auto &f : raw.faces)
       require(adjacent.count(f.first) > 0, "Orphan surface triangle");
+    std::vector<PetscInt> parent(nv);
+    std::iota(parent.begin(), parent.end(), 0);
+    const auto root = [&](PetscInt v) {
+      while (parent[v] != v) {
+        parent[v] = parent[parent[v]];
+        v = parent[v];
+      }
+      return v;
+    };
+    struct PeriodicLink {
+      int cell, face;
+      V3 shift;
+    };
+    std::map<Face, PeriodicLink> periodic_links;
+    const double tolerance = 1e-10 * norm(hi - lo);
+    for (int axis = 0; axis < 3; ++axis) {
+      if (!options.periodic[axis])
+        continue;
+      const int a = (axis + 1) % 3, b = (axis + 2) % 3;
+      using Key = std::array<long long, 2>;
+      const auto key = [&](const V3 &x) -> Key {
+        return {std::llround((x[a] - lo[a]) / tolerance), std::llround((x[b] - lo[b]) / tolerance)};
+      };
+      std::map<Key, std::vector<PetscInt>> low;
+      for (std::size_t v = 0; v < nv; ++v)
+        if (std::abs(raw.points[v][axis] - lo[axis]) < tolerance)
+          low[key(raw.points[v])].push_back(v);
+      std::map<PetscInt, PetscInt> high_to_low;
+      std::set<PetscInt> used;
+      for (std::size_t v = 0; v < nv; ++v) {
+        const auto &x = raw.points[v];
+        if (std::abs(x[axis] - hi[axis]) >= tolerance)
+          continue;
+        const auto k = key(x);
+        PetscInt match = -1;
+        for (int da = -1; da <= 1; ++da)
+          for (int db = -1; db <= 1; ++db) {
+            const auto it = low.find({k[0] + da, k[1] + db});
+            if (it == low.end())
+              continue;
+            for (auto candidate : it->second) {
+              const auto &y = raw.points[candidate];
+              if (std::abs(x[a] - y[a]) < tolerance && std::abs(x[b] - y[b]) < tolerance) {
+                require(match < 0, "Ambiguous periodic node pairing");
+                match = candidate;
+              }
+            }
+          }
+        require(match >= 0 && used.insert(match).second,
+                "Periodic planes need matching geometric nodes");
+        high_to_low[v] = match;
+        const auto rv = root(v), rm = root(match);
+        parent[std::max(rv, rm)] = std::min(rv, rm);
+      }
+      std::size_t low_count = 0;
+      for (const auto &entry : low)
+        low_count += entry.second.size();
+      require(used.size() == low_count && low_count > 0,
+              "Periodic planes have different node sets");
+      for (const auto &entry : adjacent) {
+        if (entry.second.size() != 1)
+          continue;
+        bool high = true;
+        Face mapped{};
+        for (int i = 0; i < 3; ++i) {
+          const auto it = high_to_low.find(entry.first[i]);
+          if (it == high_to_low.end()) {
+            high = false;
+            break;
+          }
+          mapped[i] = it->second;
+        }
+        if (!high)
+          continue;
+        std::sort(mapped.begin(), mapped.end());
+        const auto it = adjacent.find(mapped);
+        require(it != adjacent.end() && it->second.size() == 1,
+                "Periodic planes need matching triangle connectivity");
+        const auto [hc, hf] = entry.second.front();
+        const auto [lc, lf] = it->second.front();
+        require(cells[hc].material == cells[lc].material,
+                "Periodic faces have different materials");
+        V3 shift{};
+        shift[axis] = hi[axis] - lo[axis];
+        require(periodic_links.emplace(entry.first, PeriodicLink{lc, lf, -1. * shift}).second &&
+                    periodic_links.emplace(mapped, PeriodicLink{hc, hf, shift}).second,
+                "Duplicate periodic face");
+      }
+    }
     std::sort(order.begin(), order.end());
     std::vector<int> cell_rank(nc), cell_local(nc), num(m.size), node_owner(nv, m.size),
         node_bc(nv, 0);
@@ -305,7 +397,6 @@ Mesh distribute(RawMesh raw, MPI_Comm comm) {
         node_owner[v] = std::min(node_owner[v], r);
     }
     std::vector<std::vector<int>> graph(nc);
-    int dirichlet = 0;
     for (const auto &entry : adjacent) {
       const auto &refs = entry.second;
       require(refs.size() <= 2, "Non-manifold face");
@@ -326,15 +417,26 @@ Mesh distribute(RawMesh raw, MPI_Comm comm) {
           graph[c].push_back(other);
         }
       } else {
-        require(tag == 10 || tag == 11 || tag == 20,
-                "Every exterior face needs physical tag 10, 11 or 20");
+        const auto link = periodic_links.find(entry.first);
+        if (link != periodic_links.end()) {
+          const auto [c, f] = refs[0];
+          const int other = link->second.cell;
+          cells[c].neighbor_rank[f] = cell_rank[other];
+          cells[c].neighbor_cell[f] = cell_local[other];
+          cells[c].neighbor_order[f] = cells[other].order;
+          cells[c].neighbor_shift[f] = link->second.shift;
+          cells[c].boundary[f] = 40;
+          graph[c].push_back(other);
+          continue;
+        }
+        require(tag == 10 || tag == 11 || tag == 20 || tag == 50,
+                "Every exterior face needs physical tag 10, 11, 20 or 50");
         const auto [c, f] = refs[0];
         cells[c].neighbor_rank[f] = -1;
         cells[c].neighbor_cell[f] = -1;
         cells[c].neighbor_order[f] = -1;
         cells[c].boundary[f] = tag;
         if (tag == 10 || tag == 11) {
-          ++dirichlet;
           for (auto v : entry.first) {
             require(node_bc[v] == 0 || node_bc[v] == tag, "Conflicting electrode tags on a vertex");
             node_bc[v] = tag;
@@ -342,7 +444,6 @@ Mesh distribute(RawMesh raw, MPI_Comm comm) {
         }
       }
     }
-    require(dirichlet > 0, "A Dirichlet electrode is required (pure Neumann is outside MVP)");
     std::vector<int> queue = {0};
     std::vector<bool> visited(nc, false);
     visited[0] = true;
@@ -353,16 +454,31 @@ Mesh distribute(RawMesh raw, MPI_Comm comm) {
           queue.push_back(c);
         }
     require(queue.size() == cells.size(), "Mesh must be face-connected");
-    for (auto r : node_owner) {
-      require(r < m.size, "Unused mesh vertex");
-      ++owners[r];
+    for (std::size_t v = 0; v < nv; ++v) {
+      require(node_owner[v] < m.size, "Unused mesh vertex");
+      const auto canonical = root(v);
+      node_owner[canonical] = std::min(node_owner[canonical], node_owner[v]);
+      if (node_bc[v] != 0) {
+        require(node_bc[canonical] == 0 || node_bc[canonical] == node_bc[v],
+                "Conflicting Dirichlet tags at periodic node");
+        node_bc[canonical] = node_bc[v];
+      }
     }
+    m.global_nodes = 0;
+    for (std::size_t v = 0; v < nv; ++v)
+      if (root(v) == static_cast<PetscInt>(v)) {
+        ++owners[node_owner[v]];
+        ++m.global_nodes;
+      }
     std::vector<PetscInt> starts(m.size), next(m.size), renumber(nv);
     for (int r = 1; r < m.size; ++r)
       starts[r] = starts[r - 1] + owners[r - 1];
     next = starts;
     for (std::size_t v = 0; v < nv; ++v)
-      renumber[v] = next[node_owner[v]]++;
+      if (root(v) == static_cast<PetscInt>(v))
+        renumber[v] = next[node_owner[v]]++;
+    for (std::size_t v = 0; v < nv; ++v)
+      renumber[v] = renumber[root(v)];
     std::vector<int> begin(m.size);
     for (int r = 1; r < m.size; ++r)
       begin[r] = begin[r - 1] + num[r - 1];
@@ -371,7 +487,8 @@ Mesh distribute(RawMesh raw, MPI_Comm comm) {
       for (int i = 0; i < 4; ++i) {
         auto v = raw.cells[c].v[i];
         cells[c].gid[i] = renumber[v];
-        cells[c].node_boundary[i] = node_bc[v];
+        cells[c].vertex[i] = v;
+        cells[c].node_boundary[i] = node_bc[root(v)];
       }
       packed[begin[cell_rank[c]] + cell_local[c]] = cells[c];
     }
@@ -382,6 +499,9 @@ Mesh distribute(RawMesh raw, MPI_Comm comm) {
     mpi_count(packed.size() * sizeof(Cell));
   }
   MPI_Bcast(&m.global_nodes, 1, MPIU_INT, 0, comm);
+  MPI_Bcast(&m.global_vertices, 1, MPIU_INT, 0, comm);
+  MPI_Bcast(m.lower.data(), 3, MPI_DOUBLE, 0, comm);
+  MPI_Bcast(m.upper.data(), 3, MPI_DOUBLE, 0, comm);
   MPI_Bcast(&m.global_cells, 1, MPIU_INT, 0, comm);
   MPI_Scatter(owners.data(), 1, MPIU_INT, &m.owned_nodes, 1, MPIU_INT, 0, comm);
   int bytes = 0;
@@ -397,9 +517,14 @@ Mesh distribute(RawMesh raw, MPI_Comm comm) {
   MPI_Exscan(&m.owned_nodes, &first, 1, MPIU_INT, MPI_SUM, comm);
   if (m.rank == 0)
     first = 0;
+  std::map<PetscInt, Node> field_nodes;
   for (const auto &node : m.nodes)
     if (node.gid >= first && node.gid < first + m.owned_nodes)
-      m.field_nodes.push_back(node);
+      field_nodes.emplace(node.gid, node);
+  for (const auto &entry : field_nodes)
+    m.field_nodes.push_back(entry.second);
+  require(m.field_nodes.size() == static_cast<std::size_t>(m.owned_nodes),
+          "Missing owned field node");
   double h = std::numeric_limits<double>::max();
   for (const auto &c : m.cells)
     for (const auto &gradient : c.grad)
@@ -411,10 +536,10 @@ Mesh distribute(RawMesh raw, MPI_Comm comm) {
 void Mesh::refresh_local_nodes() {
   std::map<PetscInt, Node> nodes;
   for (const auto &node : field_nodes)
-    nodes.emplace(node.gid, node);
+    nodes.emplace(node.vertex, node);
   for (const auto &c : cells)
     for (int i = 0; i < 4; ++i) {
-      nodes.emplace(c.gid[i], Node{c.gid[i], c.x[i], c.node_boundary[i]});
+      nodes.emplace(c.vertex[i], Node{c.gid[i], c.x[i], c.node_boundary[i], c.vertex[i]});
     }
   std::unordered_map<PetscInt, int> index;
   this->nodes.clear();
@@ -424,6 +549,6 @@ void Mesh::refresh_local_nodes() {
   }
   for (auto &c : cells)
     for (int i = 0; i < 4; ++i)
-      c.node[i] = index.at(c.gid[i]);
+      c.node[i] = index.at(c.vertex[i]);
 }
 } // namespace ps

@@ -2,6 +2,7 @@
 
 この記録と `results/validation.json`・既存の図は、負荷分散追加前の MVP 測定を保持する。
 負荷分散追加後の回帰検証・同一条件での比較は [load_balancing.md](load_balancing.md) に記録する。
+流入・放出・磁場・周期/自由空間境界・restart の追加後は [es_validation.md](es_validation.md)を参照。
 
 実行日: 2026-11-07。制御ホスト gardenia13、計算環境 SysC / gr20001c、
 数値試験ノード xc0001、性能サンプルは xc0001 または xc0002 の単一ノード。

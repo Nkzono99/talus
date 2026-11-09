@@ -1,0 +1,26 @@
+[
+  {
+    "reference": "runs/es_cli_driven4/state_00000012.h5",
+    "candidate": "runs/es_cli_driven_resume2/state_00000012.h5",
+    "maximum_errors": {
+      "cells/shift": 0.0,
+      "cells/points": 0.0,
+      "cells/potential": 2.7854238013325094e-15,
+      "cells/electric": 1.132774429812855e-14,
+      "cells/surface_load": 2.168404344971009e-19,
+      "run/parameters": 0.0,
+      "run/ledger": 1.3877787807814457e-17,
+      "particles/charge": 0.0,
+      "particles/mass": 0.0,
+      "particles/position": 2.220446049250313e-16,
+      "particles/velocity": 3.552713678800501e-15,
+      "particles/weight": 0.0
+    },
+    "particles": 4922,
+    "charge_defect": [
+      8.066464163292153e-17,
+      3.148523108897905e-16
+    ],
+    "passed": true
+  }
+]

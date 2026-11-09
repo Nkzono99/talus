@@ -1,0 +1,122 @@
+[
+  {
+    "reference": "runs/pcg_states_driven_2x1/state_00000012.h5",
+    "candidate": "runs/pcg_states_driven_2x4/state_00000012.h5",
+    "maximum_errors": {
+      "cells/shift": 0.0,
+      "cells/points": 0.0,
+      "cells/potential": 0.0,
+      "cells/electric": 0.0,
+      "cells/surface_load": 0.0,
+      "run/parameters": 0.0,
+      "run/ledger": 0.0,
+      "particles/charge": 0.0,
+      "particles/mass": 0.0,
+      "particles/position": 0.0,
+      "particles/velocity": 0.0,
+      "particles/weight": 0.0
+    },
+    "particles": 11155,
+    "charge_defect": [
+      0.0,
+      0.0
+    ],
+    "passed": true
+  },
+  {
+    "reference": "runs/pcg_states_driven_2x1/state_00000012.h5",
+    "candidate": "runs/pcg_states_driven_4x2/state_00000012.h5",
+    "maximum_errors": {
+      "cells/shift": 0.0,
+      "cells/points": 0.0,
+      "cells/potential": 1.3606330688878399e-14,
+      "cells/electric": 1.0705672459643267e-13,
+      "cells/surface_load": 1.0164395367051604e-19,
+      "run/parameters": 0.0,
+      "run/ledger": 1.0408340855860843e-17,
+      "particles/charge": 0.0,
+      "particles/mass": 0.0,
+      "particles/position": 3.3306690738754696e-16,
+      "particles/velocity": 3.552713678800501e-15,
+      "particles/weight": 0.0
+    },
+    "particles": 11155,
+    "charge_defect": [
+      0.0,
+      1.734723475976807e-18
+    ],
+    "passed": true
+  },
+  {
+    "reference": "runs/pcg_states_driven_2x1/state_00000012.h5",
+    "candidate": "runs/pcg_states_root_mesh/state_00000012.h5",
+    "maximum_errors": {
+      "cells/shift": 0.0,
+      "cells/points": 0.0,
+      "cells/potential": 0.0,
+      "cells/electric": 0.0,
+      "cells/surface_load": 0.0,
+      "run/parameters": 0.0,
+      "run/ledger": 0.0,
+      "particles/charge": 0.0,
+      "particles/mass": 0.0,
+      "particles/position": 0.0,
+      "particles/velocity": 0.0,
+      "particles/weight": 0.0
+    },
+    "particles": 11155,
+    "charge_defect": [
+      0.0,
+      0.0
+    ],
+    "passed": true
+  },
+  {
+    "reference": "runs/pcg_states_driven_2x1/state_00000012.h5",
+    "candidate": "runs/pcg_states_driven_restart/state_00000012.h5",
+    "maximum_errors": {
+      "cells/shift": 0.0,
+      "cells/points": 0.0,
+      "cells/potential": 3.5403429320124413e-14,
+      "cells/electric": 1.4182578722543582e-13,
+      "cells/surface_load": 2.879912020664621e-20,
+      "run/parameters": 0.0,
+      "run/ledger": 1.5612511283791264e-17,
+      "particles/charge": 0.0,
+      "particles/mass": 0.0,
+      "particles/position": 2.220446049250313e-16,
+      "particles/velocity": 2.6645352591003757e-15,
+      "particles/weight": 0.0
+    },
+    "particles": 11155,
+    "charge_defect": [
+      0.0,
+      8.673617379884035e-19
+    ],
+    "passed": true
+  },
+  {
+    "reference": "runs/pcg_states_driven_2x1/state_00000012.h5",
+    "candidate": "runs/pcg_states_reused_mesh/state_00000012.h5",
+    "maximum_errors": {
+      "cells/shift": 0.0,
+      "cells/points": 0.0,
+      "cells/potential": 5.421010862427522e-19,
+      "cells/electric": 4.336808689942018e-18,
+      "cells/surface_load": 0.0,
+      "run/parameters": 0.0,
+      "run/ledger": 0.0,
+      "particles/charge": 0.0,
+      "particles/mass": 0.0,
+      "particles/position": 0.0,
+      "particles/velocity": 8.673617379884035e-19,
+      "particles/weight": 0.0
+    },
+    "particles": 11155,
+    "charge_defect": [
+      0.0,
+      0.0
+    ],
+    "passed": true
+  }
+]

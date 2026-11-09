@@ -1,0 +1,336 @@
+#include "plasmasim/models.hpp"
+#include <algorithm>
+#include <iomanip>
+#include <set>
+#include <sstream>
+
+namespace ps {
+namespace {
+double real(const std::string &key, double value) {
+  PS_PETSC(PetscOptionsGetReal(nullptr, nullptr, key.c_str(), &value, nullptr));
+  require(std::isfinite(value), "Nonfinite option " + key);
+  return value;
+}
+int integer(const std::string &key, int value) {
+  PetscInt result = value;
+  PS_PETSC(PetscOptionsGetInt(nullptr, nullptr, key.c_str(), &result, nullptr));
+  require(result >= std::numeric_limits<int>::min() && result <= std::numeric_limits<int>::max(),
+          "Integer option out of range " + key);
+  return static_cast<int>(result);
+}
+V3 vector(const std::string &key, V3 value) {
+  PetscInt count = 3;
+  PetscBool set = PETSC_FALSE;
+  PS_PETSC(PetscOptionsGetRealArray(nullptr, nullptr, key.c_str(), value.data(), &count, &set));
+  require(!set || count == 3, key + " requires three comma-separated components");
+  for (double x : value)
+    require(std::isfinite(x), "Nonfinite option " + key);
+  return value;
+}
+std::vector<int> tags(const std::string &key, const std::vector<int> &defaults = {}) {
+  PetscInt values[1024], count = 1024;
+  PetscBool set = PETSC_FALSE;
+  PS_PETSC(PetscOptionsGetIntArray(nullptr, nullptr, key.c_str(), values, &count, &set));
+  if (!set)
+    return defaults;
+  require(count < 1024, "Too many tags in " + key);
+  std::vector<int> result;
+  for (PetscInt i = 0; i < count; ++i) {
+    require(values[i] > 0 && values[i] <= std::numeric_limits<int>::max(), "Invalid surface tag");
+    result.push_back(static_cast<int>(values[i]));
+  }
+  std::sort(result.begin(), result.end());
+  require(std::adjacent_find(result.begin(), result.end()) == result.end(), "Repeated surface tag");
+  return result;
+}
+double normal_variance(const Species &s, const V3 &n) {
+  double value = 0;
+  for (int d = 0; d < 3; ++d)
+    value += n[d] * n[d] * s.temperature[d] / s.mass;
+  return value;
+}
+double positive_normal_mean(double mean, double sigma) {
+  if (sigma == 0)
+    return std::max(0., mean);
+  const double a = mean / sigma;
+  if (a >= -8)
+    return sigma *
+           (std::exp(-.5 * a * a) / std::sqrt(2 * pi) + .5 * a * std::erfc(-a / std::sqrt(2.)));
+  // Stable asymptotic expansion of 1 - b*sqrt(pi/2)*erfcx(b/sqrt(2)), b=-a.
+  const double inv = 1 / (a * a);
+  double term = inv, sum = term;
+  for (int k = 1; k < 200; ++k) {
+    const double next = -(2 * k + 1) * inv * term;
+    if (std::abs(next) >= std::abs(term))
+      break;
+    sum += next;
+    if (std::abs(next) <= 1e-16 * sum)
+      break;
+    term = next;
+  }
+  return sigma * std::exp(-.5 * a * a) * sum / std::sqrt(2 * pi);
+}
+double flux_speed(double mean, double sigma, Random &rng) {
+  if (sigma == 0) {
+    require(mean > 0, "Cold reservoir has no incoming flux");
+    return mean;
+  }
+  if (mean < 0) {
+    // Gamma(2,b) envelope of x exp(-(x-a)^2/2), x>0. Efficient even for a<<0.
+    const double a = mean / sigma, b = .5 * (std::hypot(a, std::sqrt(8.)) - a);
+    const double peak = 2 / b;
+    for (int attempt = 0; attempt < 100000; ++attempt) {
+      const double x = -(std::log(rng.uniform()) + std::log(rng.uniform())) / b;
+      if (std::log(rng.uniform()) <= -.5 * (x - peak) * (x - peak))
+        return sigma * x;
+    }
+    throw std::runtime_error("Flux sampler rejection budget exhausted");
+  }
+  const auto tail = [&](double v) {
+    const double z = (v - mean) / sigma;
+    return sigma * std::exp(-.5 * z * z) / std::sqrt(2 * pi) +
+           .5 * mean * std::erfc(z / std::sqrt(2.));
+  };
+  const double target = rng.uniform() * tail(0);
+  double lo = 0, hi = mean + 16 * sigma;
+  for (int i = 0; i < 60; ++i) {
+    const double mid = .5 * (lo + hi);
+    if (tail(mid) > target)
+      lo = mid;
+    else
+      hi = mid;
+  }
+  return .5 * (lo + hi);
+}
+} // namespace
+
+void Species::validate() const {
+  require(!name.empty() &&
+              name.find_first_not_of(
+                  "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") ==
+                  std::string::npos,
+          "Species name must contain only letters, digits, '_' or '-'");
+  require(std::isfinite(charge) && charge != 0 && std::isfinite(mass) && mass > 0 &&
+              std::isfinite(density) && density >= 0 && std::isfinite(macro_weight) &&
+              macro_weight >= 0 && ppc >= 0 && ppc <= 1000000,
+          "Invalid parameters for species " + name);
+  for (int d = 0; d < 3; ++d)
+    require(std::isfinite(temperature[d]) && temperature[d] >= 0 && std::isfinite(drift[d]),
+            "Invalid temperature/drift for " + name);
+  for (int tag : inflow_tags)
+    require(tag != 30 && tag != 40 && tag > 0, "Inflow must use an exterior, nonperiodic tag");
+}
+void SurfaceLaw::validate(int species_count) const {
+  for (double value :
+       {specular, diffuse, backscatter, energy_loss, photo_flux, thermal_flux, photo_temperature,
+        thermal_temperature, secondary_temperature, yield_max, yield_peak_energy, yield_threshold})
+    require(std::isfinite(value) && value >= 0, "Negative/nonfinite surface parameter");
+  require(specular + diffuse + backscatter <= 1 && energy_loss <= 1 && yield_peak_energy > 0,
+          "Reflection probabilities must sum to <=1; energy_loss must be <=1; peak energy >0");
+  require(emitted_species >= -1 && emitted_species < species_count,
+          "Invalid emitted species index");
+  require((photo_flux == 0 && thermal_flux == 0 && yield_max == 0) || emitted_species >= 0,
+          "Emission requires an emitted_species");
+  for (double x : light_direction)
+    require(std::isfinite(x), "Nonfinite light direction");
+}
+double SurfaceLaw::secondary_yield(double energy) const {
+  if (energy <= yield_threshold || yield_max == 0)
+    return 0;
+  const double x = (energy - yield_threshold) / yield_peak_energy;
+  return yield_max * x * std::exp(1 - x);
+}
+SurfaceLaw Physics::surface(int tag) const {
+  const auto it = surfaces.find(tag);
+  if (it != surfaces.end())
+    return it->second;
+  SurfaceLaw law;
+  if (tag == 20)
+    law.specular = 1;
+  return law;
+}
+bool Physics::reservoir(int tag) const {
+  if (tag == 50)
+    return true;
+  for (const auto &s : species)
+    if (std::find(s.inflow_tags.begin(), s.inflow_tags.end(), tag) != s.inflow_tags.end())
+      return true;
+  return false;
+}
+void Physics::validate() const {
+  require(!species.empty() && species.size() <= 1024, "nspecies must be in [1,1024]");
+  std::set<std::string> names;
+  for (const auto &s : species) {
+    s.validate();
+    require(names.insert(s.name).second, "Duplicate species name");
+  }
+  for (const auto &entry : surfaces) {
+    require(entry.first > 0 && entry.first != 40, "Invalid surface-law tag");
+    entry.second.validate(static_cast<int>(species.size()));
+    const auto &law = entry.second;
+    if (law.photo_flux > 0 || law.thermal_flux > 0 || law.yield_max > 0) {
+      require(!reservoir(entry.first), "Surface emission cannot use an open reservoir boundary");
+      require(species[law.emitted_species].charge < 0,
+              "Electron emission requires a negative-charge species");
+      require((law.photo_flux == 0 || law.photo_temperature > 0) &&
+                  (law.thermal_flux == 0 || law.thermal_temperature > 0) &&
+                  (law.yield_max == 0 || law.secondary_temperature > 0),
+              "Emission requires positive temperature");
+    }
+  }
+  for (double x : magnetic)
+    require(std::isfinite(x), "Nonfinite magnetic field");
+}
+Physics read_physics(int ppc, double density, double ion_mass, double ion_temperature,
+                     std::uint64_t seed) {
+  Physics result;
+  result.seed = seed;
+  result.magnetic = vector("-magnetic_field", {});
+  const int count = integer("-nspecies", 2);
+  require(count > 0 && count <= 1024, "nspecies must be in [1,1024]");
+  for (int i = 0; i < count; ++i) {
+    const std::string prefix = "-species_" + std::to_string(i) + "_";
+    Species s;
+    s.name = i == 0 ? "electron" : i == 1 ? "ion" : "species" + std::to_string(i);
+    char name[256];
+    PetscBool set = PETSC_FALSE;
+    PS_PETSC(PetscOptionsGetString(nullptr, nullptr, (prefix + "name").c_str(), name, sizeof(name),
+                                   &set));
+    if (set)
+      s.name = name;
+    s.charge = real(prefix + "charge", i == 0 ? -1 : 1);
+    s.mass = real(prefix + "mass", i == 0 ? 1 : ion_mass);
+    s.density = real(prefix + "density", i < 2 ? density : 0);
+    s.ppc = integer(prefix + "ppc", ppc);
+    const double temperature = i == 0 ? 1 : ion_temperature;
+    s.temperature = vector(prefix + "temperature", {temperature, temperature, temperature});
+    s.drift = vector(prefix + "drift", {});
+    s.macro_weight = real(prefix + "weight", 0);
+    s.inflow_tags = tags(prefix + "inflow_tags");
+    result.species.push_back(s);
+  }
+  for (int tag : tags("-surface_tags", {10, 11, 20, 30, 50})) {
+    auto law = result.surface(tag);
+    const std::string prefix = "-surface_" + std::to_string(tag) + "_";
+    law.specular = real(prefix + "specular", law.specular);
+    law.diffuse = real(prefix + "diffuse", 0);
+    law.backscatter = real(prefix + "backscatter", 0);
+    law.energy_loss = real(prefix + "energy_loss", 0);
+    law.emitted_species = integer(prefix + "emitted_species", -1);
+    law.photo_flux = real(prefix + "photo_flux", 0);
+    law.thermal_flux = real(prefix + "thermal_flux", 0);
+    law.photo_temperature = real(prefix + "photo_temperature", 1);
+    law.thermal_temperature = real(prefix + "thermal_temperature", 1);
+    law.secondary_temperature = real(prefix + "secondary_temperature", 1);
+    law.yield_max = real(prefix + "yield_max", 0);
+    law.yield_peak_energy = real(prefix + "yield_peak_energy", 1);
+    law.yield_threshold = real(prefix + "yield_threshold", 0);
+    law.light_direction = vector(prefix + "light_direction", {});
+    result.surfaces[tag] = law;
+  }
+  result.validate();
+  return result;
+}
+std::string Physics::options() const {
+  auto laws = surfaces;
+  if (laws.empty())
+    for (int tag : {10, 11, 20, 30, 50})
+      laws.emplace(tag, surface(tag));
+  std::ostringstream out;
+  out << std::setprecision(17);
+  const auto vector_out = [&](const V3 &v) { out << v[0] << ',' << v[1] << ',' << v[2] << '\n'; };
+  out << "-seed " << seed << "\n-nspecies " << species.size() << "\n-magnetic_field ";
+  vector_out(magnetic);
+  for (std::size_t i = 0; i < species.size(); ++i) {
+    const auto &s = species[i];
+    const auto p = "-species_" + std::to_string(i) + "_";
+    out << p << "name " << s.name << '\n'
+        << p << "charge " << s.charge << '\n'
+        << p << "mass " << s.mass << '\n'
+        << p << "density " << s.density << '\n'
+        << p << "ppc " << s.ppc << '\n'
+        << p << "weight " << s.macro_weight << '\n'
+        << p << "temperature ";
+    vector_out(s.temperature);
+    out << p << "drift ";
+    vector_out(s.drift);
+    if (!s.inflow_tags.empty()) {
+      out << p << "inflow_tags ";
+      for (std::size_t j = 0; j < s.inflow_tags.size(); ++j)
+        out << (j ? "," : "") << s.inflow_tags[j];
+      out << '\n';
+    }
+  }
+  if (!laws.empty()) {
+    out << "-surface_tags ";
+    bool first = true;
+    for (const auto &e : laws) {
+      out << (first ? "" : ",") << e.first;
+      first = false;
+    }
+    out << '\n';
+  }
+  for (const auto &e : laws) {
+    const auto &s = e.second;
+    const auto p = "-surface_" + std::to_string(e.first) + "_";
+    out << p << "specular " << s.specular << '\n'
+        << p << "diffuse " << s.diffuse << '\n'
+        << p << "backscatter " << s.backscatter << '\n'
+        << p << "energy_loss " << s.energy_loss << '\n'
+        << p << "emitted_species " << s.emitted_species << '\n'
+        << p << "photo_flux " << s.photo_flux << '\n'
+        << p << "thermal_flux " << s.thermal_flux << '\n'
+        << p << "photo_temperature " << s.photo_temperature << '\n'
+        << p << "thermal_temperature " << s.thermal_temperature << '\n'
+        << p << "secondary_temperature " << s.secondary_temperature << '\n'
+        << p << "yield_max " << s.yield_max << '\n'
+        << p << "yield_peak_energy " << s.yield_peak_energy << '\n'
+        << p << "yield_threshold " << s.yield_threshold << '\n'
+        << p << "light_direction ";
+    vector_out(s.light_direction);
+  }
+  return out.str();
+}
+V3 boris_velocity(const V3 &v, const V3 &e, const V3 &b, double qm, double dt) {
+  if (dot(b, b) == 0)
+    return v + (qm * dt) * e;
+  const auto minus = v + (.5 * qm * dt) * e;
+  const auto t = (.5 * qm * dt) * b, s = (2 / (1 + dot(t, t))) * t;
+  return minus + cross(minus + cross(minus, t), s) + (.5 * qm * dt) * e;
+}
+V3 maxwell_velocity(const Species &s, Random &rng) {
+  auto v = s.drift;
+  for (int d = 0; d < 3; ++d)
+    v[d] += std::sqrt(s.temperature[d] / s.mass) * rng.normal();
+  return v;
+}
+double incoming_flux(const Species &s, const V3 &n) {
+  require(std::abs(dot(n, n) - 1) < 1e-10, "Flux requires a unit normal");
+  return s.density * positive_normal_mean(dot(s.drift, n), std::sqrt(normal_variance(s, n)));
+}
+V3 incoming_velocity(const Species &s, const V3 &n, Random &rng) {
+  const double variance = normal_variance(s, n), mean = dot(s.drift, n);
+  const double vn = flux_speed(mean, std::sqrt(variance), rng);
+  auto v = maxwell_velocity(s, rng);
+  if (variance > 0) {
+    const double delta = (vn - dot(v, n)) / variance;
+    for (int d = 0; d < 3; ++d)
+      v[d] += delta * s.temperature[d] * n[d] / s.mass;
+  }
+  require(dot(v, n) > 0, "Flux sampler produced an outgoing velocity");
+  return v;
+}
+V3 cosine_direction(const V3 &n, Random &rng) {
+  const auto a = std::abs(n[0]) < .8 ? V3{1, 0, 0} : V3{0, 1, 0};
+  const auto t = (1 / norm(cross(n, a))) * cross(n, a), b = cross(n, t);
+  const double mu = std::sqrt(rng.uniform()), angle = 2 * pi * rng.uniform(),
+               st = std::sqrt(1 - mu * mu);
+  return mu * n + (st * std::cos(angle)) * t + (st * std::sin(angle)) * b;
+}
+std::uint64_t stochastic_count(double expected, Random &rng) {
+  require(std::isfinite(expected) && expected >= 0 && expected < 1e8,
+          "Invalid/excessive source count per face/event; increase macro weight or reduce dt");
+  const auto count = static_cast<std::uint64_t>(expected);
+  return count + (rng.uniform() < expected - count ? 1 : 0);
+}
+} // namespace ps

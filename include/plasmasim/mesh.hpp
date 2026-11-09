@@ -19,13 +19,16 @@ struct Node {
   PetscInt gid;
   V3 x;
   int boundary;
+  PetscInt vertex; // Geometric identity; multiple vertices can share a periodic field DOF.
 };
 struct Cell {
   PetscInt id = 0;
   PetscInt order = 0; // Stable global position in the initial Morton ordering.
   std::array<PetscInt, 4> gid{};
+  std::array<PetscInt, 4> vertex{};
   std::array<PetscInt, 4> neighbor_order{};
   std::array<V3, 4> x{}, grad{};
+  std::array<V3, 4> neighbor_shift{};
   std::array<int, 4> node{}, node_boundary{}, neighbor_rank{}, neighbor_cell{}, boundary{};
   int material = 1;
   double volume = 0;
@@ -35,10 +38,16 @@ struct Cell {
   double area(int face) const { return 3 * volume * norm(grad[face]); }
   V3 outward(int face) const { return (-1.0 / norm(grad[face])) * grad[face]; }
 };
+struct MeshOptions {
+  std::array<int, 3> periodic{};
+};
 struct Mesh {
   MPI_Comm comm = MPI_COMM_WORLD;
   int rank = 0, size = 1;
   PetscInt global_nodes = 0, global_cells = 0, owned_nodes = 0;
+  PetscInt global_vertices = 0;
+  MeshOptions options;
+  V3 lower{}, upper{};
   std::vector<Cell> cells;
   std::vector<Node> nodes;
   // Algebraic ownership stays fixed when cells/particles are rebalanced.
@@ -48,8 +57,14 @@ struct Mesh {
   void refresh_local_nodes();
 };
 RawMesh make_slab(int n, double amplitude = 0, double grading = 1, bool dielectric = true);
+namespace detail {
+V3 slab_point(int i, int j, int k, int n, double amplitude, double grading, bool dielectric);
+}
 RawMesh read_gmsh(const std::string &path);
 void write_gmsh(const RawMesh &mesh, const std::string &path);
 // Root mesh is consumed and released; nonroot input must be empty.
-Mesh distribute(RawMesh mesh, MPI_Comm comm = MPI_COMM_WORLD);
+Mesh distribute(RawMesh mesh, MPI_Comm comm = MPI_COMM_WORLD, MeshOptions options = {});
+// Distributed generation, Morton sort and face/node directories; no root mesh.
+Mesh distribute_slab(int n, double amplitude, double grading, bool dielectric, MPI_Comm comm,
+                     MeshOptions options = {}, bool free_space = false);
 } // namespace ps

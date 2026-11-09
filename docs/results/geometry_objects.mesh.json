@@ -1,0 +1,343 @@
+{
+  "schema": 1,
+  "gmsh_version": "4.15.2",
+  "config": "/LARGE0/gr20001/b36291/Github/plasmasim/cases/geometry/objects.toml",
+  "config_sha256": "cc756a010bbf7970de06d0561ed9273ac002582e92eed75ec420d4d2678a4f18",
+  "scene": {
+    "domain": {
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "boundary": "electrodes"
+    },
+    "mesh": {
+      "surface_size": 0.03,
+      "bulk_size": 0.14,
+      "distance_max": 0.18,
+      "distance_min": 0.025
+    },
+    "objects": [
+      {
+        "name": "sphere",
+        "shape": "sphere",
+        "position": [
+          0.25,
+          0.25,
+          0.3
+        ],
+        "rotation_deg": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "surface_size": 0.03,
+        "radius": 0.12
+      },
+      {
+        "name": "ellipsoid",
+        "shape": "ellipsoid",
+        "position": [
+          0.75,
+          0.25,
+          0.35
+        ],
+        "rotation_deg": [
+          20.0,
+          35.0,
+          10.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "surface_size": 0.03,
+        "radii": [
+          0.13,
+          0.08,
+          0.11
+        ]
+      },
+      {
+        "name": "cylinder",
+        "shape": "cylinder",
+        "position": [
+          0.25,
+          0.75,
+          0.35
+        ],
+        "rotation_deg": [
+          20.0,
+          30.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "surface_size": 0.02,
+        "radius": 0.07,
+        "height": 0.25
+      },
+      {
+        "name": "box",
+        "shape": "box",
+        "position": [
+          0.75,
+          0.75,
+          0.35
+        ],
+        "rotation_deg": [
+          15.0,
+          0.0,
+          30.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "surface_size": 0.03,
+        "size": [
+          0.18,
+          0.16,
+          0.2
+        ]
+      },
+      {
+        "name": "imported_pyramid",
+        "shape": "obj",
+        "position": [
+          0.5,
+          0.5,
+          0.75
+        ],
+        "rotation_deg": [
+          0.0,
+          0.0,
+          20.0
+        ],
+        "scale": [
+          0.22,
+          0.18,
+          0.22
+        ],
+        "surface_size": 0.035,
+        "path": "/LARGE0/gr20001/b36291/Github/plasmasim/cases/geometry/pyramid.obj"
+      }
+    ]
+  },
+  "objects": [
+    {
+      "name": "sphere",
+      "shape": "sphere",
+      "position": [
+        0.25,
+        0.25,
+        0.3
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "surface_size": 0.03,
+      "radius": 0.12,
+      "reference_volume": 0.007238229473870882,
+      "cad_volume": 0.007238229473870882,
+      "volume_entities": [
+        2
+      ],
+      "surface_entities": [
+        7
+      ],
+      "mesh_volume": 0.007077946674015481,
+      "relative_volume_error": -0.022143923515274277
+    },
+    {
+      "name": "ellipsoid",
+      "shape": "ellipsoid",
+      "position": [
+        0.75,
+        0.25,
+        0.35
+      ],
+      "rotation_deg": [
+        20.0,
+        35.0,
+        10.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "surface_size": 0.03,
+      "radii": [
+        0.13,
+        0.08,
+        0.11
+      ],
+      "reference_volume": 0.004791975994275632,
+      "cad_volume": 0.0047898802400514985,
+      "volume_entities": [
+        3
+      ],
+      "surface_entities": [
+        8
+      ],
+      "mesh_volume": 0.004645851584184653,
+      "relative_volume_error": -0.0304935605406903
+    },
+    {
+      "name": "cylinder",
+      "shape": "cylinder",
+      "position": [
+        0.25,
+        0.75,
+        0.35
+      ],
+      "rotation_deg": [
+        20.0,
+        30.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "surface_size": 0.02,
+      "radius": 0.07,
+      "height": 0.25,
+      "reference_volume": 0.003848451000647497,
+      "cad_volume": 0.0038484510006474974,
+      "volume_entities": [
+        4
+      ],
+      "surface_entities": [
+        9,
+        10,
+        11
+      ],
+      "mesh_volume": 0.0038090157416936746,
+      "relative_volume_error": -0.010247047174873014
+    },
+    {
+      "name": "box",
+      "shape": "box",
+      "position": [
+        0.75,
+        0.75,
+        0.35
+      ],
+      "rotation_deg": [
+        15.0,
+        0.0,
+        30.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "surface_size": 0.03,
+      "size": [
+        0.18,
+        0.16,
+        0.2
+      ],
+      "reference_volume": 0.00576,
+      "cad_volume": 0.005760000000000004,
+      "volume_entities": [
+        5
+      ],
+      "surface_entities": [
+        12,
+        13,
+        14,
+        15,
+        16,
+        17
+      ],
+      "mesh_volume": 0.005760000000000005,
+      "relative_volume_error": 6.661338147750939e-16
+    },
+    {
+      "name": "imported_pyramid",
+      "shape": "obj",
+      "position": [
+        0.5,
+        0.5,
+        0.75
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        20.0
+      ],
+      "scale": [
+        0.22,
+        0.18,
+        0.22
+      ],
+      "surface_size": 0.035,
+      "path": "/LARGE0/gr20001/b36291/Github/plasmasim/cases/geometry/pyramid.obj",
+      "vertices": 5,
+      "polygons": 5,
+      "shells": 1,
+      "reference_volume": 0.0029039999999999995,
+      "sha256": "a4b9febdfc3611998ebd1e9cac7f194676c4059c6c348abaf21a3b462abbd114",
+      "cad_volume": 0.0029039999999999995,
+      "volume_entities": [
+        6
+      ],
+      "surface_entities": [
+        18,
+        19,
+        20,
+        21,
+        22
+      ],
+      "mesh_volume": 0.0029039999999999986,
+      "relative_volume_error": -3.3306690738754696e-16
+    }
+  ],
+  "mesh": {
+    "nodes": 3946,
+    "tetrahedra": {
+      "1": 17022,
+      "2": 5336
+    },
+    "volume": {
+      "1": 0.9758031860001063,
+      "2": 0.02419681399989381
+    },
+    "boundary_triangles": {
+      "10": 144,
+      "11": 144,
+      "20": 588,
+      "30": 2642
+    },
+    "min_sicn": 0.07953523450347663
+  },
+  "mesh_sha256": "902c9408362a371f7d8a3f3b1d1be90bf50cfd607307a4b725b996b9c3e9bc33"
+}

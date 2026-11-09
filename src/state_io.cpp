@@ -1,0 +1,736 @@
+#include "plasmasim/state_io.hpp"
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <hdf5.h>
+#include <iomanip>
+#include <numeric>
+#include <sstream>
+
+namespace ps {
+namespace {
+void hcheck(herr_t result, const std::string &what) {
+  require(result >= 0, "HDF5: " + what);
+}
+hid_t hid(hid_t id, const std::string &what) {
+  require(id >= 0, "HDF5: " + what);
+  return id;
+}
+template <class T> hid_t memory_type();
+template <class T> hid_t file_type();
+template <> hid_t memory_type<double>() {
+  return H5T_NATIVE_DOUBLE;
+}
+template <> hid_t file_type<double>() {
+  return H5T_IEEE_F64LE;
+}
+template <> hid_t memory_type<std::int64_t>() {
+  return H5T_NATIVE_INT64;
+}
+template <> hid_t file_type<std::int64_t>() {
+  return H5T_STD_I64LE;
+}
+template <> hid_t memory_type<std::uint64_t>() {
+  return H5T_NATIVE_UINT64;
+}
+template <> hid_t file_type<std::uint64_t>() {
+  return H5T_STD_U64LE;
+}
+template <> hid_t memory_type<int>() {
+  return H5T_NATIVE_INT;
+}
+template <> hid_t file_type<int>() {
+  return H5T_STD_I32LE;
+}
+template <> hid_t memory_type<unsigned char>() {
+  return H5T_NATIVE_UCHAR;
+}
+template <> hid_t file_type<unsigned char>() {
+  return H5T_STD_U8LE;
+}
+struct File {
+  hid_t file = -1, transfer = -1;
+  MPI_Comm comm;
+  int rank = 0, size = 1;
+  bool writing;
+  File(const std::string &path, MPI_Comm communicator, bool write)
+      : comm(communicator), writing(write) {
+    MPI_Comm_rank(comm, &rank);
+    MPI_Comm_size(comm, &size);
+    hid_t access = hid(H5Pcreate(H5P_FILE_ACCESS), "file access");
+    hcheck(H5Pset_fapl_mpio(access, comm, MPI_INFO_NULL), "MPI file access");
+    hcheck(H5Pset_all_coll_metadata_ops(access, 1), "collective metadata reads");
+    hcheck(H5Pset_coll_metadata_write(access, 1), "collective metadata writes");
+    file = hid(write ? H5Fcreate(path.c_str(), H5F_ACC_EXCL, H5P_DEFAULT, access)
+                     : H5Fopen(path.c_str(), H5F_ACC_RDONLY, access),
+               path);
+    hcheck(H5Pclose(access), "close access property");
+    transfer = hid(H5Pcreate(H5P_DATASET_XFER), "transfer");
+    hcheck(H5Pset_dxpl_mpio(transfer, H5FD_MPIO_COLLECTIVE), "collective data transfer");
+    if (write)
+      for (const auto *name :
+           {"configuration", "run", "partition", "cells", "nodes", "particles", "surface"}) {
+        const auto group = hid(H5Gcreate2(file, name, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT), name);
+        hcheck(H5Gclose(group), "close group");
+      }
+  }
+  ~File() {
+    if (transfer >= 0)
+      H5Pclose(transfer);
+    if (file >= 0)
+      H5Fclose(file);
+  }
+  void close() {
+    hcheck(H5Pclose(transfer), "close transfer");
+    transfer = -1;
+    hcheck(H5Fclose(file), "close file");
+    file = -1;
+  }
+  std::vector<hsize_t> shape(const std::string &name) {
+    auto d = hid(H5Dopen2(file, name.c_str(), H5P_DEFAULT), name);
+    auto s = hid(H5Dget_space(d), name);
+    int n = H5Sget_simple_extent_ndims(s);
+    require(n > 0 && n <= 2, "Unsupported dataset dimensions: " + name);
+    std::vector<hsize_t> dims(n);
+    hcheck(H5Sget_simple_extent_dims(s, dims.data(), nullptr), name);
+    hcheck(H5Sclose(s), name);
+    hcheck(H5Dclose(d), name);
+    return dims;
+  }
+  template <class T>
+  void array(const std::string &name, std::vector<T> &data, hsize_t total, hsize_t offset,
+             hsize_t rows, hsize_t width = 1) {
+    require(width > 0 && offset <= total && rows <= total - offset, "Invalid hyperslab " + name);
+    const int ndim = width == 1 ? 1 : 2;
+    hsize_t dims[2] = {total, width};
+    hid_t dataset, space;
+    if (writing) {
+      require(data.size() == rows * width, "Wrong dataset size " + name);
+      space = hid(H5Screate_simple(ndim, dims, nullptr), name);
+      dataset = hid(H5Dcreate2(file, name.c_str(), file_type<T>(), space, H5P_DEFAULT, H5P_DEFAULT,
+                               H5P_DEFAULT),
+                    name);
+    } else {
+      const auto actual = shape(name);
+      require(actual.size() == static_cast<std::size_t>(ndim) && actual[0] == total &&
+                  (ndim == 1 || actual[1] == width),
+              "Dataset dimensions do not match schema: " + name);
+      dataset = hid(H5Dopen2(file, name.c_str(), H5P_DEFAULT), name);
+      space = hid(H5Dget_space(dataset), name);
+      data.resize(rows * width);
+    }
+    const hsize_t start[2] = {offset, 0}, count[2] = {rows, width},
+                  memory_dims[2] = {std::max<hsize_t>(rows, 1), width};
+    auto memory = hid(H5Screate_simple(ndim, memory_dims, nullptr), name);
+    if (rows)
+      hcheck(H5Sselect_hyperslab(space, H5S_SELECT_SET, start, nullptr, count, nullptr), name);
+    else {
+      hcheck(H5Sselect_none(space), name);
+      hcheck(H5Sselect_none(memory), name);
+    }
+    T dummy{};
+    void *ptr = data.empty() ? static_cast<void *>(&dummy) : static_cast<void *>(data.data());
+    // HDF5 1.12 can attempt an undefined file address for a globally empty
+    // contiguous dataset. All ranks still create/select/close it collectively;
+    // there is no payload transfer when its global extent is zero.
+    if (writing && total > 0)
+      hcheck(H5Dwrite(dataset, memory_type<T>(), memory, space, transfer, ptr), name);
+    else if (total > 0)
+      hcheck(H5Dread(dataset, memory_type<T>(), memory, space, transfer, ptr), name);
+    hcheck(H5Sclose(memory), name);
+    hcheck(H5Sclose(space), name);
+    hcheck(H5Dclose(dataset), name);
+  }
+  template <class T> void metadata(const std::string &name, std::vector<T> &data) {
+    hsize_t count = writing ? data.size() : shape(name).at(0);
+    if (writing) {
+      auto local = rank == 0 ? data : std::vector<T>{};
+      array(name, local, count, 0, rank == 0 ? count : 0);
+    } else
+      array(name, data, count, 0, count);
+  }
+  void string(const std::string &name, std::string &value) {
+    std::vector<unsigned char> data(value.begin(), value.end());
+    metadata(name, data);
+    if (!writing)
+      value.assign(data.begin(), data.end());
+  }
+};
+std::vector<std::uint64_t> offsets(std::uint64_t count, const Mesh &m) {
+  std::vector<std::uint64_t> sizes(m.size), result(m.size + 1);
+  MPI_Allgather(&count, 1, MPI_UINT64_T, sizes.data(), 1, MPI_UINT64_T, m.comm);
+  for (int r = 0; r < m.size; ++r)
+    result[r + 1] = result[r] + sizes[r];
+  return result;
+}
+std::vector<std::uint64_t> partition(File &file, const std::string &name, std::uint64_t total) {
+  std::vector<std::uint64_t> saved;
+  file.metadata(name, saved);
+  require(!saved.empty() && saved.front() == 0 && saved.back() == total &&
+              std::is_sorted(saved.begin(), saved.end()),
+          "Invalid saved partition");
+  if (saved.size() == static_cast<std::size_t>(file.size + 1))
+    return saved;
+  saved.resize(file.size + 1);
+  for (int r = 0; r <= file.size; ++r)
+    saved[r] = total * r / file.size;
+  return saved;
+}
+void require_pcg_schema(const std::vector<int> &flags) {
+  require(flags.size() == 6 && flags[0] == 2 && flags[1] >= 0,
+          "Restart requires PCG64 checkpoint schema v2. SplitMix64 v1 states cannot preserve "
+          "their random sequence under PCG64; use the previous binary to continue, or "
+          "-mesh_state to reuse only the mesh for a new run.");
+}
+void random_metadata(File &file) {
+  std::string algorithm = random_algorithm;
+  file.string("/configuration/random_algorithm", algorithm);
+  require(algorithm == random_algorithm,
+          "Unsupported checkpoint random algorithm or stream mapping");
+}
+void run_metadata(File &file, RunState &state) {
+  std::vector<int> integer{2,
+                           state.step,
+                           state.field.neutralizing_background,
+                           state.field.free_space,
+                           state.field.bem_max_faces,
+                           state.field.bem_matrix_free};
+  file.metadata("/run/schema_step_flags", integer);
+  require_pcg_schema(integer);
+  random_metadata(file);
+  state.step = integer[1];
+  state.field.neutralizing_background = integer[2];
+  state.field.free_space = integer[3];
+  state.field.bem_max_faces = integer[4];
+  state.field.bem_matrix_free = integer[5];
+  std::vector<double> real{state.dt,  state.epsilon,        state.bottom,
+                           state.top, state.initial_charge, state.step * state.dt};
+  file.metadata("/run/parameters", real);
+  require(real.size() == 6 && real[0] > 0 && real[1] > 0, "Invalid state parameters");
+  for (double x : real)
+    require(std::isfinite(x), "Nonfinite checkpoint parameter");
+  state.dt = real[0];
+  state.epsilon = real[1];
+  state.bottom = real[2];
+  state.top = real[3];
+  state.initial_charge = real[4];
+  require(real[5] == state.step * state.dt, "Checkpoint time mismatch");
+  std::vector<std::uint64_t> seed{state.physics.seed};
+  file.metadata("/configuration/seed", seed);
+  require(seed.size() == 1, "Invalid seed dataset");
+  std::string config = file.writing ? state.physics.options() : "";
+  file.string("/configuration/physics_options", config);
+  if (!file.writing) {
+    PetscOptions options;
+    PS_PETSC(PetscOptionsCreate(&options));
+    // PETSc's string tokenizer separates on spaces, unlike its options-file reader.
+    std::string tokens = config;
+    std::replace(tokens.begin(), tokens.end(), '\n', ' ');
+    PS_PETSC(PetscOptionsInsertString(options, tokens.c_str()));
+    PS_PETSC(PetscOptionsPush(options));
+    try {
+      state.physics = read_physics(8, 1, 1836, .1, seed[0]);
+    } catch (...) {
+      PetscOptionsPop();
+      PetscOptionsDestroy(&options);
+      throw;
+    }
+    PS_PETSC(PetscOptionsPop());
+    PS_PETSC(PetscOptionsDestroy(&options));
+    require(state.physics.options() == config, "Physics checkpoint options did not round-trip");
+  }
+}
+void complete(File &file) {
+  std::vector<int> flag{1};
+  file.metadata("/run/complete", flag);
+  require(flag.size() == 1 && flag[0] == 1, "Incomplete checkpoint");
+}
+PetscInt index(std::int64_t value) {
+  require(value >= std::numeric_limits<PetscInt>::min() &&
+              value <= std::numeric_limits<PetscInt>::max(),
+          "State index exceeds PETSc integer width");
+  return static_cast<PetscInt>(value);
+}
+template <class T, class Getter>
+void write_values(File &f, const std::string &name, hsize_t total, hsize_t start, hsize_t count,
+                  hsize_t width, Getter getter) {
+  std::vector<T> values;
+  values.reserve(count * width);
+  for (hsize_t i = 0; i < count; ++i)
+    for (hsize_t j = 0; j < width; ++j)
+      values.push_back(getter(i, j));
+  f.array(name, values, total, start, count, width);
+}
+template <class T>
+std::vector<T> read_values(File &f, const std::string &name, hsize_t total, hsize_t start,
+                           hsize_t count, hsize_t width = 1) {
+  std::vector<T> result;
+  f.array(name, result, total, start, count, width);
+  return result;
+}
+void mesh_metadata(File &f, Mesh &mesh) {
+  std::vector<std::int64_t> dimensions{mesh.global_vertices,     mesh.global_nodes,
+                                       mesh.global_cells,        mesh.options.periodic[0],
+                                       mesh.options.periodic[1], mesh.options.periodic[2]};
+  f.metadata("/configuration/mesh", dimensions);
+  require(dimensions.size() == 6 && dimensions[0] > 0 && dimensions[1] > 0 &&
+              dimensions[2] >= mesh.size,
+          "Invalid mesh dimensions or too many restart ranks");
+  mesh.global_vertices = index(dimensions[0]);
+  mesh.global_nodes = index(dimensions[1]);
+  mesh.global_cells = index(dimensions[2]);
+  for (int d = 0; d < 3; ++d) {
+    require(dimensions[3 + d] == 0 || dimensions[3 + d] == 1, "Invalid periodic flag");
+    mesh.options.periodic[d] = dimensions[3 + d];
+  }
+  std::vector<double> geometry{mesh.lower[0], mesh.lower[1], mesh.lower[2], mesh.upper[0],
+                               mesh.upper[1], mesh.upper[2], mesh.hmin};
+  f.metadata("/configuration/bounds_hmin", geometry);
+  require(geometry.size() == 7 && geometry[6] > 0, "Invalid geometry metadata");
+  for (int d = 0; d < 3; ++d) {
+    mesh.lower[d] = geometry[d];
+    mesh.upper[d] = geometry[d + 3];
+    require(mesh.upper[d] > mesh.lower[d], "Invalid mesh extent");
+  }
+  mesh.hmin = geometry[6];
+}
+std::string xml(const std::string &s) {
+  std::string out;
+  for (char c : s) {
+    if (c == '&')
+      out += "&amp;";
+    else if (c == '<')
+      out += "&lt;";
+    else if (c == '\"')
+      out += "&quot;";
+    else
+      out += c;
+  }
+  return out;
+}
+void xdmf(const std::string &path, hsize_t cells, hsize_t faces, hsize_t particles, double time) {
+  const auto filename = std::filesystem::path(path).filename().string();
+  auto target = std::filesystem::path(path);
+  target.replace_extension(".xdmf");
+  std::ofstream out(target);
+  require(bool(out), "Cannot write XDMF manifest");
+  out << std::setprecision(17)
+      << "<?xml version=\"1.0\"?>\n<Xdmf Version=\"3.0\"><Domain>\n<Grid Name=\"PIC\" "
+         "GridType=\"Collection\" CollectionType=\"Spatial\"><Time Value=\""
+      << time << "\"/>\n";
+  const auto data = [&](const std::string &dataset, hsize_t rows, int width,
+                        const char *type = "Float", int precision = 8) {
+    out << "<DataItem Dimensions=\"" << rows;
+    if (width > 1)
+      out << ' ' << width;
+    out << "\" NumberType=\"" << type << "\" Precision=\"" << precision << "\" Format=\"HDF\">"
+        << xml(filename) << ':' << dataset << "</DataItem>\n";
+  };
+  const auto attribute = [&](const char *name, const std::string &dataset, hsize_t rows, int width,
+                             const char *center, const char *type = "Float", int precision = 8) {
+    out << "<Attribute Name=\"" << name << "\" Center=\"" << center << "\" AttributeType=\""
+        << (width == 3 ? "Vector" : "Scalar") << "\">\n";
+    data(dataset, rows, width, type, precision);
+    out << "</Attribute>\n";
+  };
+  out << "<Grid Name=\"volume\" GridType=\"Uniform\"><Topology TopologyType=\"Tetrahedron\" "
+         "NumberOfElements=\""
+      << cells << "\">\n";
+  data("/cells/connectivity", cells, 4, "Int");
+  out << "</Topology><Geometry GeometryType=\"XYZ\">\n";
+  data("/cells/points", 4 * cells, 3);
+  out << "</Geometry>\n";
+  attribute("phi", "/cells/potential", 4 * cells, 1, "Node");
+  attribute("E", "/cells/electric", cells, 3, "Cell");
+  attribute("material", "/cells/material", cells, 1, "Cell", "Int", 4);
+  attribute("global_cell", "/cells/id", cells, 1, "Cell", "Int");
+  out << "</Grid>\n";
+  if (faces) {
+    out << "<Grid Name=\"surface\" GridType=\"Uniform\"><Topology TopologyType=\"Triangle\" "
+           "NumberOfElements=\""
+        << faces << "\">\n";
+    data("/surface/connectivity", faces, 3, "Int");
+    out << "</Topology><Geometry GeometryType=\"XYZ\">\n";
+    data("/surface/points", 3 * faces, 3);
+    out << "</Geometry>\n";
+    for (const auto *name : {"charge", "sigma", "normal_electric"})
+      attribute(name, std::string("/surface/") + name, faces, 1, "Cell");
+    attribute("tag", "/surface/tag", faces, 1, "Cell", "Int", 4);
+    out << "</Grid>\n";
+  }
+  if (particles) {
+    out << "<Grid Name=\"particles\" GridType=\"Uniform\"><Topology TopologyType=\"Polyvertex\" "
+           "NumberOfElements=\""
+        << particles << "\"/><Geometry GeometryType=\"XYZ\">\n";
+    data("/particles/position", particles, 3);
+    out << "</Geometry>\n";
+    attribute("velocity", "/particles/velocity", particles, 3, "Node");
+    attribute("id", "/particles/id", particles, 1, "Node", "UInt");
+    attribute("species", "/particles/species", particles, 1, "Node", "Int", 4);
+    attribute("weight", "/particles/weight", particles, 1, "Node");
+    out << "</Grid>\n";
+  }
+  out << "</Grid></Domain></Xdmf>\n";
+  out.close();
+  require(bool(out), "XDMF write failed");
+}
+} // namespace
+std::string step_file(const std::string &directory, const std::string &prefix, int step) {
+  std::ostringstream path;
+  path << directory << '/' << prefix << '_' << std::setfill('0') << std::setw(8) << step << ".h5";
+  return path.str();
+}
+RunState read_run_state(const std::string &path, MPI_Comm comm) {
+  require(std::filesystem::path(path).extension() != ".tmp",
+          "Incomplete .tmp checkpoint cannot be resumed");
+  File file(path, comm, false);
+  complete(file);
+  RunState state;
+  run_metadata(file, state);
+  file.close();
+  return state;
+}
+void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const RunState &run,
+                 const std::string &path) {
+  for (const auto &particle : p.particles)
+    require(particle.remaining == 0 && particle.end_kick == 0,
+            "Checkpoint requires a completed particle step");
+  if (m.rank == 0) {
+    const auto parent = std::filesystem::path(path).parent_path();
+    if (!parent.empty())
+      std::filesystem::create_directories(parent);
+    require(!std::filesystem::exists(path),
+            "Refusing to overwrite an existing HDF5 state: " + path);
+  }
+  MPI_Barrier(m.comm);
+  File f(path + ".tmp", m.comm, true);
+  RunState state = run;
+  state.physics = p.physics;
+  run_metadata(f, state);
+  // Only tiny scalar metadata is copied here; cell/field/particle datasets stay distributed.
+  Mesh metadata;
+  metadata.size = m.size;
+  metadata.global_vertices = m.global_vertices;
+  metadata.global_nodes = m.global_nodes;
+  metadata.global_cells = m.global_cells;
+  metadata.options = m.options;
+  metadata.lower = m.lower;
+  metadata.upper = m.upper;
+  metadata.hmin = m.hmin;
+  mesh_metadata(f, metadata);
+  auto cells = offsets(m.cells.size(), m), nodes = offsets(m.owned_nodes, m),
+       particles = offsets(p.particles.size(), m);
+  f.metadata("/partition/cells", cells);
+  f.metadata("/partition/nodes", nodes);
+  f.metadata("/partition/particles", particles);
+  for (std::size_t i = 0; i < m.cells.size(); ++i)
+    require(m.cells[i].order == static_cast<PetscInt>(cells[m.rank] + i),
+            "Checkpoint requires contiguous Morton cells");
+  const auto nc = cells.back(), first = cells[m.rank], count = m.cells.size();
+  write_values<std::int64_t>(f, "/cells/id", nc, first, count, 1,
+                             [&](auto i, auto) { return m.cells[i].id; });
+  write_values<std::int64_t>(f, "/cells/vertex", nc, first, count, 4,
+                             [&](auto i, auto j) { return m.cells[i].vertex[j]; });
+  write_values<std::int64_t>(f, "/cells/field_dof", nc, first, count, 4,
+                             [&](auto i, auto j) { return m.cells[i].gid[j]; });
+  write_values<std::int64_t>(f, "/cells/neighbor", nc, first, count, 4,
+                             [&](auto i, auto j) { return m.cells[i].neighbor_order[j]; });
+  write_values<std::int64_t>(f, "/cells/connectivity", nc, first, count, 4,
+                             [&](auto i, auto j) { return 4 * (first + i) + j; });
+  write_values<int>(f, "/cells/boundary", nc, first, count, 4,
+                    [&](auto i, auto j) { return m.cells[i].boundary[j]; });
+  write_values<int>(f, "/cells/node_boundary", nc, first, count, 4,
+                    [&](auto i, auto j) { return m.cells[i].node_boundary[j]; });
+  write_values<int>(f, "/cells/material", nc, first, count, 1,
+                    [&](auto i, auto) { return m.cells[i].material; });
+  write_values<double>(f, "/cells/shift", nc, first, count, 12,
+                       [&](auto i, auto j) { return m.cells[i].neighbor_shift[j / 3][j % 3]; });
+  write_values<double>(f, "/cells/points", 4 * nc, 4 * first, 4 * count, 3,
+                       [&](auto i, auto j) { return m.cells[i / 4].x[i % 4][j]; });
+  write_values<double>(f, "/cells/potential", 4 * nc, 4 * first, 4 * count, 1,
+                       [&](auto i, auto) { return field.potential[m.cells[i / 4].node[i % 4]]; });
+  write_values<double>(f, "/cells/electric", nc, first, count, 3,
+                       [&](auto i, auto j) { return field.electric[i][j]; });
+  write_values<double>(f, "/cells/surface_load", nc, first, count, 16,
+                       [&](auto i, auto j) { return p.surface[i][j / 4][j % 4]; });
+  write_values<std::uint64_t>(f, "/cells/birth_counter", nc, first, count, 1,
+                              [&](auto i, auto) { return p.birth_counter[i]; });
+  const auto nn = nodes.back(), node_first = nodes[m.rank], node_count = m.field_nodes.size();
+  write_values<std::int64_t>(f, "/nodes/vertex", nn, node_first, node_count, 1,
+                             [&](auto i, auto) { return m.field_nodes[i].vertex; });
+  write_values<int>(f, "/nodes/boundary", nn, node_first, node_count, 1,
+                    [&](auto i, auto) { return m.field_nodes[i].boundary; });
+  write_values<double>(f, "/nodes/position", nn, node_first, node_count, 3,
+                       [&](auto i, auto j) { return m.field_nodes[i].x[j]; });
+  const double *phi;
+  PS_PETSC(VecGetArrayRead(field.phi, &phi));
+  write_values<double>(f, "/nodes/potential", nn, node_first, node_count, 1,
+                       [&](auto i, auto) { return phi[i]; });
+  PS_PETSC(VecRestoreArrayRead(field.phi, &phi));
+  const auto np = particles.back(), particle_first = particles[m.rank],
+             particle_count = p.particles.size();
+  write_values<std::uint64_t>(f, "/particles/id", np, particle_first, particle_count, 1,
+                              [&](auto i, auto) { return p.particles[i].id; });
+  write_values<std::uint64_t>(f, "/particles/random_state", np, particle_first, particle_count, 2,
+                              [&](auto i, auto j) { return p.particles[i].random_state[j]; });
+  write_values<std::int64_t>(f, "/particles/cell", np, particle_first, particle_count, 1,
+                             [&](auto i, auto) { return m.cells[p.particles[i].cell].order; });
+  write_values<int>(f, "/particles/species", np, particle_first, particle_count, 1,
+                    [&](auto i, auto) { return p.particles[i].species; });
+  write_values<double>(f, "/particles/position", np, particle_first, particle_count, 3,
+                       [&](auto i, auto j) { return p.particles[i].x[j]; });
+  write_values<double>(f, "/particles/velocity", np, particle_first, particle_count, 3,
+                       [&](auto i, auto j) { return p.particles[i].v[j]; });
+  write_values<double>(f, "/particles/weight", np, particle_first, particle_count, 1,
+                       [&](auto i, auto) { return p.particles[i].weight; });
+  write_values<double>(f, "/particles/charge", np, particle_first, particle_count, 1,
+                       [&](auto i, auto) { return p.particles[i].charge; });
+  write_values<double>(f, "/particles/mass", np, particle_first, particle_count, 1,
+                       [&](auto i, auto) { return p.particles[i].mass; });
+  std::vector<std::pair<int, int>> faces;
+  for (std::size_t i = 0; i < m.cells.size(); ++i)
+    if (m.cells[i].material == 1)
+      for (int j = 0; j < 4; ++j)
+        if (m.cells[i].boundary[j] > 0 && m.cells[i].boundary[j] != 40)
+          faces.emplace_back(i, j);
+  const auto face_offsets = offsets(faces.size(), m);
+  const auto nf = face_offsets.back(), face_first = face_offsets[m.rank], face_count = faces.size();
+  write_values<double>(
+      f, "/surface/points", 3 * nf, 3 * face_first, 3 * face_count, 3, [&](auto i, auto j) {
+        const auto [ci, face] = faces[i / 3];
+        const int vertex = i % 3 + (i % 3 >= static_cast<std::size_t>(face) ? 1 : 0);
+        return m.cells[ci].x[vertex][j];
+      });
+  write_values<std::int64_t>(f, "/surface/connectivity", nf, face_first, face_count, 3,
+                             [&](auto i, auto j) { return 3 * (face_first + i) + j; });
+  write_values<int>(f, "/surface/tag", nf, face_first, face_count, 1, [&](auto i, auto) {
+    auto [ci, face] = faces[i];
+    return m.cells[ci].boundary[face];
+  });
+  write_values<double>(f, "/surface/charge", nf, face_first, face_count, 1, [&](auto i, auto) {
+    auto [ci, face] = faces[i];
+    return std::accumulate(p.surface[ci][face].begin(), p.surface[ci][face].end(), 0.);
+  });
+  write_values<double>(f, "/surface/sigma", nf, face_first, face_count, 1, [&](auto i, auto) {
+    auto [ci, face] = faces[i];
+    return std::accumulate(p.surface[ci][face].begin(), p.surface[ci][face].end(), 0.) /
+           m.cells[ci].area(face);
+  });
+  write_values<double>(f, "/surface/normal_electric", nf, face_first, face_count, 1,
+                       [&](auto i, auto) {
+                         auto [ci, face] = faces[i];
+                         return -dot(field.electric[ci], m.cells[ci].outward(face));
+                       });
+  std::vector<double> ledger{p.electrode_charge, p.absorbed_energy, p.external_charge,
+                             p.external_energy,  p.emitted_energy,  p.reflection_heat};
+  MPI_Allreduce(MPI_IN_PLACE, ledger.data(), ledger.size(), MPI_DOUBLE, MPI_SUM, m.comm);
+  f.metadata("/run/ledger", ledger);
+  std::vector<std::uint64_t> events{p.dielectric_hits, p.electrode_hits, p.migrations, p.injected,
+                                    p.emitted,         p.escaped,        p.reflected};
+  MPI_Allreduce(MPI_IN_PLACE, events.data(), events.size(), MPI_UINT64_T, MPI_SUM, m.comm);
+  f.metadata("/run/events", events);
+  complete(f);
+  f.close();
+  MPI_Barrier(m.comm);
+  if (m.rank == 0) {
+    std::filesystem::rename(path + ".tmp", path);
+    xdmf(path, nc, nf, np, state.step * state.dt);
+  }
+  MPI_Barrier(m.comm);
+}
+Mesh read_mesh_state(const std::string &path, MPI_Comm comm) {
+  File file(path, comm, false);
+  complete(file);
+  Mesh mesh;
+  mesh.comm = comm;
+  MPI_Comm_rank(comm, &mesh.rank);
+  MPI_Comm_size(comm, &mesh.size);
+  mesh_metadata(file, mesh);
+  const auto cells = partition(file, "/partition/cells", mesh.global_cells),
+             nodes = partition(file, "/partition/nodes", mesh.global_nodes);
+  mesh.cell_offsets.assign(cells.begin(), cells.end());
+  const auto first = cells[mesh.rank], count = cells[mesh.rank + 1] - first, total = cells.back();
+  mesh.cells.resize(count);
+  auto id = read_values<std::int64_t>(file, "/cells/id", total, first, count);
+  auto vertex = read_values<std::int64_t>(file, "/cells/vertex", total, first, count, 4);
+  auto dof = read_values<std::int64_t>(file, "/cells/field_dof", total, first, count, 4);
+  auto neighbor = read_values<std::int64_t>(file, "/cells/neighbor", total, first, count, 4);
+  auto boundary = read_values<int>(file, "/cells/boundary", total, first, count, 4);
+  auto node_bc = read_values<int>(file, "/cells/node_boundary", total, first, count, 4);
+  auto material = read_values<int>(file, "/cells/material", total, first, count);
+  auto shift = read_values<double>(file, "/cells/shift", total, first, count, 12);
+  auto points = read_values<double>(file, "/cells/points", 4 * total, 4 * first, 4 * count, 3);
+  for (std::size_t i = 0; i < count; ++i) {
+    auto &c = mesh.cells[i];
+    c.order = index(first + i);
+    c.id = index(id[i]);
+    c.material = material[i];
+    require(c.id >= 0 && c.id < mesh.global_cells && (c.material == 1 || c.material == 2),
+            "Invalid checkpoint cell");
+    for (int j = 0; j < 4; ++j) {
+      c.vertex[j] = index(vertex[4 * i + j]);
+      c.gid[j] = index(dof[4 * i + j]);
+      c.boundary[j] = boundary[4 * i + j];
+      c.node_boundary[j] = node_bc[4 * i + j];
+      require(c.vertex[j] >= 0 && c.vertex[j] < mesh.global_vertices && c.gid[j] >= 0 &&
+                  c.gid[j] < mesh.global_nodes,
+              "Invalid checkpoint node");
+      c.neighbor_order[j] = index(neighbor[4 * i + j]);
+      require(c.neighbor_order[j] >= -1 && c.neighbor_order[j] < mesh.global_cells,
+              "Invalid checkpoint neighbor");
+      if (c.neighbor_order[j] < 0) {
+        c.neighbor_rank[j] = -1;
+        c.neighbor_cell[j] = -1;
+      } else {
+        const int owner =
+            std::upper_bound(cells.begin(), cells.end(), c.neighbor_order[j]) - cells.begin() - 1;
+        c.neighbor_rank[j] = owner;
+        c.neighbor_cell[j] = mpi_count(c.neighbor_order[j] - cells[owner]);
+      }
+      for (int d = 0; d < 3; ++d) {
+        c.x[j][d] = points[12 * i + 3 * j + d];
+        c.neighbor_shift[j][d] = shift[12 * i + 3 * j + d];
+        require(std::isfinite(c.x[j][d]) && std::isfinite(c.neighbor_shift[j][d]),
+                "Nonfinite checkpoint geometry");
+      }
+    }
+    c.geometry();
+  }
+  const auto node_first = nodes[mesh.rank], node_count = nodes[mesh.rank + 1] - node_first;
+  mesh.owned_nodes = index(node_count);
+  mesh.field_nodes.resize(node_count);
+  auto node_vertex =
+      read_values<std::int64_t>(file, "/nodes/vertex", mesh.global_nodes, node_first, node_count);
+  auto node_boundary =
+      read_values<int>(file, "/nodes/boundary", mesh.global_nodes, node_first, node_count);
+  auto position =
+      read_values<double>(file, "/nodes/position", mesh.global_nodes, node_first, node_count, 3);
+  for (std::size_t i = 0; i < node_count; ++i)
+    mesh.field_nodes[i] = {index(node_first + i),
+                           {position[3 * i], position[3 * i + 1], position[3 * i + 2]},
+                           node_boundary[i],
+                           index(node_vertex[i])};
+  mesh.refresh_local_nodes();
+  file.close();
+  return mesh;
+}
+void restore_state(const std::string &path, ParticleSet &p, Field &field) {
+  const auto &m = p.mesh;
+  require(p.particles.empty(), "Restart requires an empty particle set");
+  File f(path, m.comm, false);
+  complete(f);
+  std::vector<int> flags;
+  f.metadata("/run/schema_step_flags", flags);
+  require_pcg_schema(flags);
+  random_metadata(f);
+  const auto total = m.global_cells, first = m.cell_offsets[m.rank];
+  const auto count = m.cells.size();
+  auto surface = read_values<double>(f, "/cells/surface_load", total, first, count, 16);
+  p.birth_counter = read_values<std::uint64_t>(f, "/cells/birth_counter", total, first, count);
+  for (std::size_t i = 0; i < count; ++i) {
+    require(p.birth_counter[i] <= (std::uint64_t{1} << 32), "Invalid checkpoint birth counter");
+    for (int face = 0; face < 4; ++face)
+      for (int node = 0; node < 4; ++node) {
+        const double value = surface[16 * i + 4 * face + node];
+        require(std::isfinite(value), "Nonfinite surface charge");
+        p.surface[i][face][node] = value;
+      }
+  }
+  PetscInt node_first, node_last;
+  PS_PETSC(VecGetOwnershipRange(field.phi, &node_first, &node_last));
+  auto potential = read_values<double>(f, "/nodes/potential", m.global_nodes, node_first,
+                                       node_last - node_first);
+  double *phi;
+  PS_PETSC(VecGetArray(field.phi, &phi));
+  std::copy(potential.begin(), potential.end(), phi);
+  PS_PETSC(VecRestoreArray(field.phi, &phi));
+  const auto np = f.shape("/particles/id").at(0);
+  const auto part = partition(f, "/partition/particles", np);
+  const auto start = part[m.rank], n = part[m.rank + 1] - start;
+  auto ids = read_values<std::uint64_t>(f, "/particles/id", np, start, n);
+  auto rng = read_values<std::uint64_t>(f, "/particles/random_state", np, start, n, 2);
+  auto cells = read_values<std::int64_t>(f, "/particles/cell", np, start, n);
+  auto species = read_values<int>(f, "/particles/species", np, start, n);
+  auto x = read_values<double>(f, "/particles/position", np, start, n, 3),
+       v = read_values<double>(f, "/particles/velocity", np, start, n, 3),
+       weight = read_values<double>(f, "/particles/weight", np, start, n),
+       charge = read_values<double>(f, "/particles/charge", np, start, n),
+       mass = read_values<double>(f, "/particles/mass", np, start, n);
+  std::vector<std::vector<Particle>> outgoing(m.size);
+  for (std::size_t i = 0; i < n; ++i) {
+    require(cells[i] >= 0 && cells[i] < m.global_cells && species[i] >= 0 &&
+                species[i] < static_cast<int>(p.physics.species.size()),
+            "Invalid checkpoint particle owner/species");
+    const int owner = std::upper_bound(m.cell_offsets.begin(), m.cell_offsets.end(), cells[i]) -
+                      m.cell_offsets.begin() - 1;
+    Particle particle;
+    particle.id = ids[i];
+    particle.random_state = {rng[2 * i], rng[2 * i + 1]};
+    particle.cell = mpi_count(cells[i] - m.cell_offsets[owner]);
+    particle.species = species[i];
+    particle.weight = weight[i];
+    particle.charge = charge[i];
+    particle.mass = mass[i];
+    const auto &model = p.physics.species[particle.species];
+    require(particle.weight > 0 && std::isfinite(particle.weight) &&
+                particle.charge == model.charge && particle.mass == model.mass,
+            "Invalid checkpoint particle properties");
+    for (int d = 0; d < 3; ++d) {
+      particle.x[d] = x[3 * i + d];
+      particle.v[d] = v[3 * i + d];
+      require(std::isfinite(particle.x[d]) && std::isfinite(particle.v[d]),
+              "Nonfinite checkpoint particle");
+    }
+    outgoing[owner].push_back(particle);
+  }
+  std::vector<int> sc(m.size), rc(m.size), sd(m.size), rd(m.size);
+  std::size_t ns = 0, nr = 0;
+  for (int r = 0; r < m.size; ++r)
+    sc[r] = mpi_count(outgoing[r].size() * sizeof(Particle));
+  MPI_Alltoall(sc.data(), 1, MPI_INT, rc.data(), 1, MPI_INT, m.comm);
+  for (int r = 0; r < m.size; ++r) {
+    sd[r] = mpi_count(ns);
+    rd[r] = mpi_count(nr);
+    ns += sc[r];
+    nr += rc[r];
+  }
+  mpi_count(ns);
+  mpi_count(nr);
+  std::vector<Particle> send(ns / sizeof(Particle));
+  p.particles.resize(nr / sizeof(Particle));
+  for (int r = 0; r < m.size; ++r)
+    std::copy(outgoing[r].begin(), outgoing[r].end(), send.begin() + sd[r] / sizeof(Particle));
+  MPI_Alltoallv(send.data(), sc.data(), sd.data(), MPI_BYTE, p.particles.data(), rc.data(),
+                rd.data(), MPI_BYTE, m.comm);
+  for (const auto &particle : p.particles) {
+    const auto &c = m.cells.at(particle.cell);
+    const auto w = c.barycentric(particle.x);
+    require(c.material == 1 && *std::min_element(w.begin(), w.end()) >= -1e-8,
+            "Checkpoint particle is outside its cell");
+  }
+  std::vector<double> ledger;
+  f.metadata("/run/ledger", ledger);
+  std::vector<std::uint64_t> events;
+  f.metadata("/run/events", events);
+  require(ledger.size() == 6 && events.size() == 7, "Invalid checkpoint ledger");
+  if (m.rank != 0) {
+    std::fill(ledger.begin(), ledger.end(), 0);
+    std::fill(events.begin(), events.end(), 0);
+  }
+  p.electrode_charge = ledger[0];
+  p.absorbed_energy = ledger[1];
+  p.external_charge = ledger[2];
+  p.external_energy = ledger[3];
+  p.emitted_energy = ledger[4];
+  p.reflection_heat = ledger[5];
+  p.dielectric_hits = events[0];
+  p.electrode_hits = events[1];
+  p.migrations = events[2];
+  p.injected = events[3];
+  p.emitted = events[4];
+  p.escaped = events[5];
+  p.reflected = events[6];
+  f.close();
+  field.gather();
+}
+} // namespace ps
