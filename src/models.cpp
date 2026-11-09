@@ -184,6 +184,11 @@ void Physics::validate() const {
 Physics read_physics(int ppc, double density, double ion_mass, double ion_temperature,
                      std::uint64_t seed) {
   Physics result;
+  char loading[32] = "equal";
+  PS_PETSC(PetscOptionsGetString(nullptr, nullptr, "-init_weight", loading, sizeof(loading), nullptr));
+  require(std::string(loading) == "equal" || std::string(loading) == "volume",
+          "-init_weight must be equal or volume");
+  result.equal_weight = std::string(loading) == "equal";
   result.seed = seed;
   result.magnetic = vector("-magnetic_field", {});
   const int count = integer("-nspecies", 2);
@@ -289,6 +294,7 @@ std::string Physics::options() const {
         << p << "light_direction ";
     vector_out(s.light_direction);
   }
+  out << "-init_weight " << (equal_weight ? "equal" : "volume") << '\n';
   return out.str();
 }
 V3 boris_velocity(const V3 &v, const V3 &e, const V3 &b, double qm, double dt) {

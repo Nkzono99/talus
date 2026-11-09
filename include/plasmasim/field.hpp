@@ -24,6 +24,8 @@ public:
   std::unique_ptr<Exterior> exterior;
   std::vector<V3> electric;
   std::vector<double> potential;
+  // Element volume RHS, before surface-sheet loads. Used only by diagnostics.
+  std::vector<std::array<double, 4>> plasma_load;
   std::vector<PetscInt> fixed;
   double eps_solid;
   FieldOptions options;
@@ -38,7 +40,8 @@ public:
   Field &operator=(const Field &) = delete;
   double epsilon(const Cell &c) const { return c.material == 2 ? eps_solid : 1.; }
   void clear_load();
-  void add(const Cell &c, const std::array<double, 4> &q);
+  // Set volume=false for a prescribed surface sheet (not part of plasma RHS).
+  void add(const Cell &c, const std::array<double, 4> &q, bool volume = true);
   void assemble_load();
   void setup_solver();
   void solve();

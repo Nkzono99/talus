@@ -116,26 +116,29 @@ void write_output(const Mesh &m, const Field &f, const ParticleSet &p, const std
     surface << 3 * i << ' ';
   end_array(surface);
   surface << "</Polys><CellData>\n";
+  const auto surface_values = surface_fields(f, p, p.observables.options.filter);
   begin_array(surface, "charge");
   for (auto [ci, face] : faces) {
-    double q = 0;
-    for (double v : p.surface[ci][face])
-      q += v;
+    const double q = m.cells[ci].area(face) * face_sigma(m, surface_values, ci, face);
     surface << q << ' ';
   }
   end_array(surface);
   begin_array(surface, "sigma_mean");
   for (auto [ci, face] : faces) {
-    double q = 0;
-    for (double v : p.surface[ci][face])
-      q += v;
-    surface << q / m.cells[ci].area(face) << ' ';
+    surface << face_sigma(m, surface_values, ci, face) << ' ';
   }
   end_array(surface);
   begin_array(surface, "E_normal_plasma");
   for (auto [ci, face] : faces)
     surface << -dot(f.electric[ci], m.cells[ci].outward(face)) << ' ';
   end_array(surface);
+  const char *observable_names[] = {"potential", "normal_electric_raw", "normal_electric_flux", "normal_electric_filtered"};
+  for (int k = 0; k < 4; ++k) {
+    begin_array(surface, observable_names[k]);
+    for (auto [ci, face] : faces)
+      surface << face_fields(f, surface_values, ci, face)[k] << ' ';
+    end_array(surface);
+  }
   surface << "</CellData></Piece></PolyData></VTKFile>\n";
   surface.close();
   require(bool(surface), "Surface output failed");
@@ -183,6 +186,7 @@ void write_output(const Mesh &m, const Field &f, const ParticleSet &p, const std
     p_array(sm, "charge");
     p_array(sm, "sigma_mean");
     p_array(sm, "E_normal_plasma");
+    for (const auto *name : observable_names) p_array(sm, name);
     sm << "</PCellData>\n";
     for (int r = 0; r < m.size; ++r)
       sm << "<Piece Source=\"surface_" << piece(step, r) << ".vtp\"/>\n";

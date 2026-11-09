@@ -28,12 +28,15 @@ MPIEMSES3Dとはstreamの割当とdoubleへの変換が異なるため、同じs
 
 | 用途 | stream 番号 |
 |---|---|
+| 初期セル粒子数の確率的丸め | `cell_id`（domain 0） |
 | 粒子に随伴する反射・二次放出など | `(1 << 98) \| particle_id` |
 | 初期位置・速度のsample | `(2 << 98) \| (cell_id << 32) \| sample_id` |
 | 境界源の一step | `(3 << 98) \| (step << 34) \| (cell_id << 2) \| face` |
 
 粒子IDとstepは64 bits、cell/sampleは32 bits、faceは0–3。
 bit fieldは重ならず、各用途のstream番号は衝突しない。上限を超えるcell/sampleは拒否する。
+等重み初期ロードでは同じセルの種に共通の丸め乱数を使い、同じ期待数の種の個数をそろえる。
+既存の粒子/位置/境界源streamは変えず、未使用domain 0を追加した。
 異なるstreamを使うことは、任意の分布・長時間PICについて統計的独立性を証明するものではない。
 
 浮動小数への変換は `((bits >> 12) + 0.5) * 2^-52`。

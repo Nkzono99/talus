@@ -177,12 +177,15 @@ graph partition、neighbor collective、SoA を評価する。parallel HDF5 と�
 
 `diagnostics.csv` は step、電荷内訳、運動・場エネルギー、Poisson 残差、時間を記録する。
 `field_*.pvtu` は φ と cell E、材料、epsilon。`surface_*.pvtp` は面の自由電荷と
-`sigma_mean=Qface/area`、solid→plasma 法線で見た plasma 側 E。
+節点負荷のarea lumpingから導いた `sigma_mean=Qface/area`、solid→plasma 法線で見た plasma 側 E。
 `sigma_mean` は面の平均診断量であり、節点の point deposition を一様面電荷へ
 置換して場を解いた意味ではない。`particles_*csv` は stable ID と位相空間。
 これらの VTK/CSV は `-output_format vtk` / `both` の legacy 出力であり再開形式ではない。
 既定は collective HDF5 + XDMF。粒子乱数・出生カウンタ・累積収支を含む完了 step を保存し、
 その HDF5 から設定と状態を復元できる。[schema と再開契約](es_extensions.md)を参照。
+`surface.csv`にはタグ・種・イベント別の電荷/個数を毎step保存する。
+HDF5の面電位、consistent-flux E、平均窓、節点和からの面電荷の定義は
+[表面診断](surface_observables.md)にまとめた。
 
 MVP 検証は、線形 φ、誘電体平面の sheet charge、滑らかな Poisson manufactured
 solution、曲がった界面での manufactured surface load、正確な面交差・反射・吸収、

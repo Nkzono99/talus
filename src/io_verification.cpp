@@ -17,6 +17,30 @@ void advance(ParticleSet &p, Field &f, const RunState &state, int from, int to) 
     p.deposit(f);
     f.solve();
     p.finish_step(f);
+    p.observables.sample(f, p, step * state.dt, state.dt);
+    std::array<double, surface_event_count> charges{};
+    std::array<std::uint64_t, surface_event_count> counts{};
+    for (const auto &face : p.observables.faces)
+      for (const auto &s : face.second.species)
+        for (int k = 0; k < surface_event_count; ++k) {
+          charges[k] += s.charge[k];
+          counts[k] += s.count[k];
+        }
+    MPI_Allreduce(MPI_IN_PLACE, charges.data(), surface_event_count, MPI_DOUBLE, MPI_SUM, p.mesh.comm);
+    MPI_Allreduce(MPI_IN_PLACE, counts.data(), surface_event_count, MPI_UINT64_T, MPI_SUM, p.mesh.comm);
+    const auto emitted = charges[secondary_event] + charges[photo_event] + charges[thermal_event];
+    check(std::abs(charges[absorbed_event] - emitted - p.surface_charge() -
+                   global_sum(p.electrode_charge, p.mesh.comm)) < 1e-10 &&
+              std::abs(charges[injected_event] - charges[escaped_event] -
+                   global_sum(p.external_charge, p.mesh.comm)) < 1e-10 &&
+              std::abs(p.plasma_charge() + charges[absorbed_event] - emitted + charges[escaped_event] -
+                   charges[injected_event] - state.initial_charge) < 1e-10 &&
+              counts[absorbed_event] == global_sum(p.dielectric_hits + p.electrode_hits, p.mesh.comm) &&
+              counts[secondary_event] + counts[photo_event] + counts[thermal_event] == global_sum(p.emitted, p.mesh.comm) &&
+              counts[reflected_event] == global_sum(p.reflected, p.mesh.comm) &&
+              counts[escaped_event] == global_sum(p.escaped, p.mesh.comm) &&
+              counts[injected_event] == global_sum(p.injected, p.mesh.comm),
+          "tag/species ledgers agree with plasma, surface, electrode and external conservation", p.mesh.comm);
     check(std::abs(p.plasma_charge() + p.surface_charge() +
                    global_sum(p.electrode_charge - p.external_charge, p.mesh.comm) -
                    state.initial_charge) < 1e-10,
@@ -51,6 +75,26 @@ void equivalent(const ParticleSet &a, const Field &af, const ParticleSet &b, con
     error = finite_max(error, std::abs(af.potential[i] - bf.potential[i]));
   check(okay && global_max(error, a.mesh.comm) < (exact ? 1e-15 : 1e-9),
         "positions, velocities, fields, surface charge and RNG", a.mesh.comm);
+  okay = a.observables.faces.size() == b.observables.faces.size() &&
+         a.observables.window_start == b.observables.window_start &&
+         a.observables.duration == b.observables.duration &&
+         a.observables.last_time == b.observables.last_time;
+  double ledger_error = 0;
+  for (const auto &e : a.observables.faces) {
+    const auto &other = b.observables.faces.at(e.first);
+    for (int k = 0; k < 4; ++k)
+      ledger_error = std::max(ledger_error, std::abs(e.second.integral[k] - other.integral[k]));
+    for (std::size_t si = 0; si < e.second.species.size(); ++si) {
+      const auto &x = e.second.species[si], &y = other.species[si];
+      okay = okay && x.count == y.count && x.step_count == y.step_count;
+      ledger_error = std::max({ledger_error, std::abs(x.absorbed - y.absorbed), std::abs(x.emitted - y.emitted)});
+      for (int k = 0; k < surface_event_count; ++k)
+        ledger_error = std::max({ledger_error, std::abs(x.charge[k] - y.charge[k]),
+                                              std::abs(x.step_charge[k] - y.step_charge[k])});
+    }
+  }
+  check(okay && global_max(ledger_error, a.mesh.comm) < (exact ? 1e-15 : 1e-9),
+        "surface event ledger and averaging window survive restart", a.mesh.comm);
   check(std::abs(global_sum(a.sliding_heat - b.sliding_heat, a.mesh.comm)) < 1e-12 &&
             global_sum(a.surface_hops, a.mesh.comm) == global_sum(b.surface_hops, a.mesh.comm) &&
             global_sum(a.surface_slides, a.mesh.comm) == global_sum(b.surface_slides, a.mesh.comm),
@@ -64,6 +108,7 @@ void verify_state_io(MPI_Comm comm, const std::string &directory) {
   auto mesh = distribute(rank == 0 ? make_slab(4, 0, 1, true) : RawMesh{}, comm);
   Field field(mesh);
   ParticleSet particles(mesh);
+  particles.observables.options = {.003, .02, true};
   RunState state;
   state.dt = .004;
   Physics model;

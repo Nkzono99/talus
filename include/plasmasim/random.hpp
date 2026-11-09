@@ -47,6 +47,11 @@ public:
     check32(sample);
     return Random(seed, (Wide(2) << 98) | (Wide(cell) << 32) | Wide(sample));
   }
+  // Domain zero is reserved for initial count rounding, separate from positions.
+  static Random initial_count(std::uint64_t seed, std::uint64_t cell) {
+    check32(cell);
+    return Random(seed, Wide(cell));
+  }
   static Random source(std::uint64_t seed, std::uint64_t cell, int face, std::uint64_t step) {
     check32(cell);
     if (face < 0 || face >= 4)

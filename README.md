@@ -23,6 +23,7 @@ MPI 領域分割と rank 内 OpenMP に対応し、組込メッシュは初期�
 - [ハイブリッド並列の検証と測定](docs/hybrid_validation.md)
 - [PCG64・stream割当・checkpoint互換性](docs/random_numbers.md)
 - [数値条件の起動時報告・捕捉反射・入力検査・異常終了の診断](docs/defect_fixes.md)
+- [表面の種別電流・時間平均・consistent flux・等重み初期ロード](docs/surface_observables.md)
 - [複数物体・基本形状・OBJ の入力と局所細分化](docs/geometry.md)
 - [次の開発段階と合格条件](docs/roadmap.md)
 

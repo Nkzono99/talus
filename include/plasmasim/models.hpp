@@ -23,6 +23,7 @@ struct SurfaceLaw {
   double secondary_yield(double incident_energy) const;
 };
 struct Physics {
+  bool equal_weight = true;
   std::vector<Species> species;
   std::map<int, SurfaceLaw> surfaces;
   V3 magnetic{}; // Uniform, fixed B, in me/(e*t0).

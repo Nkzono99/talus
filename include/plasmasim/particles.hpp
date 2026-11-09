@@ -1,6 +1,7 @@
 #pragma once
 #include "field.hpp"
 #include "models.hpp"
+#include "surface.hpp"
 
 namespace ps {
 struct Particle {
@@ -25,6 +26,7 @@ struct ParticleSet {
   std::vector<CellSurface> surface;
   std::vector<std::uint64_t> birth_counter;
   Physics physics;
+  SurfaceObservables observables;
   double electrode_charge = 0, absorbed_energy = 0;
   double external_charge = 0, external_energy = 0, emitted_energy = 0, reflection_heat = 0;
   double sliding_heat = 0;
@@ -40,7 +42,8 @@ struct ParticleSet {
   Particle create_particle(int cell, int species, const V3 &x, const V3 &v, double weight);
   void surface_transfer(int cell, int face, const V3 &x, double charge);
   void emit_electrons(int cell, int face, const V3 &x, double remaining, double temperature,
-                      std::uint64_t number, Random &, const Field *, std::vector<Particle> &);
+                      std::uint64_t number, Random &, const Field *, std::vector<Particle> &,
+                      SurfaceEvent kind = secondary_event);
   void inject_sources(const Field &, double dt, std::uint64_t step);
   void advance(const Field &, double dt, std::uint64_t step);
   void finish_step(const Field &);

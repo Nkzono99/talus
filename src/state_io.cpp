@@ -265,6 +265,9 @@ void run_metadata(File &file, RunState &state) {
   std::string config = file.writing ? state.physics.options() : "";
   file.string("/configuration/physics_options", config);
   if (!file.writing) {
+    // Old v2 states used volume-dependent initial weights. Preserve their meaning.
+    if (config.find("-init_weight ") == std::string::npos)
+      config += "-init_weight volume\n";
     PetscOptions options;
     PS_PETSC(PetscOptionsCreate(&options));
     // PETSc's string tokenizer separates on spaces, unlike its options-file reader.
@@ -282,6 +285,15 @@ void run_metadata(File &file, RunState &state) {
     PS_PETSC(PetscOptionsPop());
     PS_PETSC(PetscOptionsDestroy(&options));
     require(state.physics.options() == config, "Physics checkpoint options did not round-trip");
+  }
+  if (file.writing || H5Lexists(file.file, "/configuration/surface_options", H5P_DEFAULT) > 0) {
+    std::vector<double> settings{state.surface.average_start, state.surface.reset_every,
+                                  static_cast<double>(state.surface.filter)};
+    file.metadata("/configuration/surface_options", settings);
+    require(settings.size() == 3 && (settings[2] == 0 || settings[2] == 1),
+            "Invalid surface observable options");
+    state.surface = {settings[0], settings[1], settings[2] != 0};
+    state.surface.validate();
   }
 }
 void complete(File &file) {
@@ -397,7 +409,8 @@ void xdmf(const std::string &path, hsize_t cells, hsize_t faces, hsize_t particl
     out << "</Topology><Geometry GeometryType=\"XYZ\">\n";
     data("/surface/points", 3 * faces, 3);
     out << "</Geometry>\n";
-    for (const auto *name : {"charge", "sigma", "normal_electric"})
+    for (const auto *name : {"charge", "sigma", "normal_electric", "potential", "normal_electric_flux",
+                              "normal_electric_filtered", "potential_average", "normal_electric_flux_average"})
       attribute(name, std::string("/surface/") + name, faces, 1, "Cell");
     attribute("tag", "/surface/tag", faces, 1, "Cell", "Int", 4);
     out << "</Grid>\n";
@@ -455,6 +468,7 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
   File f(path + ".tmp", m.comm, true);
   RunState state = run;
   state.physics = p.physics;
+  state.surface = p.observables.options;
   run_metadata(f, state);
   // Only tiny scalar metadata is copied here; cell/field/particle datasets stay distributed.
   Mesh metadata;
@@ -502,6 +516,8 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
                        [&](auto i, auto j) { return field.electric[i][j]; });
   write_values<double>(f, "/cells/surface_load", nc, first, count, 16,
                        [&](auto i, auto j) { return p.surface[i][j / 4][j % 4]; });
+  write_values<double>(f, "/cells/plasma_load", nc, first, count, 4,
+                       [&](auto i, auto j) { return field.plasma_load.at(i)[j]; });
   write_values<std::uint64_t>(f, "/cells/birth_counter", nc, first, count, 1,
                               [&](auto i, auto) { return p.birth_counter[i]; });
   const auto nn = nodes.back(), node_first = nodes[m.rank], node_count = m.field_nodes.size();
@@ -544,6 +560,14 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
           faces.emplace_back(i, j);
   const auto face_offsets = offsets(faces.size(), m);
   const auto nf = face_offsets.back(), face_first = face_offsets[m.rank], face_count = faces.size();
+  std::vector<std::uint64_t> cell_face_offset(count);
+  std::uint64_t next_face = face_first;
+  for (std::size_t ci = 0; ci < count; ++ci) {
+    cell_face_offset[ci] = next_face;
+    for (int j = 0; j < 4; ++j) if (observable_face(m.cells[ci], j)) ++next_face;
+  }
+  f.array("/cells/surface_offset", cell_face_offset, nc, first, count);
+  const auto values = surface_fields(field, p, p.observables.options.filter);
   write_values<double>(
       f, "/surface/points", 3 * nf, 3 * face_first, 3 * face_count, 3, [&](auto i, auto j) {
         const auto [ci, face] = faces[i / 3];
@@ -558,18 +582,73 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
   });
   write_values<double>(f, "/surface/charge", nf, face_first, face_count, 1, [&](auto i, auto) {
     auto [ci, face] = faces[i];
-    return std::accumulate(p.surface[ci][face].begin(), p.surface[ci][face].end(), 0.);
+    return m.cells[ci].area(face) * face_sigma(m, values, ci, face);
   });
   write_values<double>(f, "/surface/sigma", nf, face_first, face_count, 1, [&](auto i, auto) {
     auto [ci, face] = faces[i];
-    return std::accumulate(p.surface[ci][face].begin(), p.surface[ci][face].end(), 0.) /
-           m.cells[ci].area(face);
+    return face_sigma(m, values, ci, face);
   });
   write_values<double>(f, "/surface/normal_electric", nf, face_first, face_count, 1,
                        [&](auto i, auto) {
                          auto [ci, face] = faces[i];
                          return -dot(field.electric[ci], m.cells[ci].outward(face));
                        });
+  write_values<std::uint64_t>(f, "/surface/id", nf, face_first, face_count, 1,
+      [&](auto i, auto) { auto [ci, face] = faces[i]; return surface_key(m.cells[ci], face); });
+  write_values<std::int64_t>(f, "/surface/cell_id", nf, face_first, face_count, 1,
+      [&](auto i, auto) { return m.cells[faces[i].first].id; });
+  write_values<double>(f, "/surface/area", nf, face_first, face_count, 1,
+      [&](auto i, auto) { auto [ci, face] = faces[i]; return m.cells[ci].area(face); });
+  const char *names[] = {"potential", "normal_electric_raw", "normal_electric_flux", "normal_electric_filtered"};
+  for (int k = 0; k < 4; ++k) {
+    write_values<double>(f, std::string("/surface/") + names[k], nf, face_first, face_count, 1,
+        [&](auto i, auto) { auto [ci, face] = faces[i]; return face_fields(field, values, ci, face)[k]; });
+    write_values<double>(f, std::string("/surface/") + names[k] + "_integral", nf, face_first, face_count, 1,
+        [&](auto i, auto) { auto [ci, face] = faces[i];
+          return p.observables.faces.at(surface_key(m.cells[ci], face)).integral[k]; });
+    write_values<double>(f, std::string("/surface/") + names[k] + "_average", nf, face_first, face_count, 1,
+        [&](auto i, auto) { auto [ci, face] = faces[i];
+          return p.observables.duration > 0 ?
+            p.observables.faces.at(surface_key(m.cells[ci], face)).integral[k] / p.observables.duration : 0.; });
+  }
+  write_values<std::int64_t>(f, "/surface/node_dof", 3 * nf, 3 * face_first, 3 * face_count, 1,
+      [&](auto i, auto) { auto [ci, face] = faces[i / 3];
+        return m.cells[ci].gid[i % 3 + (i % 3 >= static_cast<std::size_t>(face))]; });
+  const char *node_names[] = {"node_area", "node_normal_electric_flux", "node_normal_electric_filtered", "node_sigma"};
+  const std::vector<double> *node_values[] = {&values.area, &values.flux, &values.filtered, &values.sigma};
+  for (int k = 0; k < 4; ++k)
+    write_values<double>(f, std::string("/surface/") + node_names[k], 3 * nf, 3 * face_first, 3 * face_count, 1,
+        [&](auto i, auto) { auto [ci, face] = faces[i / 3];
+          return (*node_values[k])[m.cells[ci].node[i % 3 + (i % 3 >= static_cast<std::size_t>(face))]]; });
+  const auto ns = p.physics.species.size();
+  const auto ledger_at = [&](std::size_t i, std::size_t si) -> const SpeciesLedger & {
+    auto [ci, face] = faces[i];
+    return p.observables.faces.at(surface_key(m.cells[ci], face)).species.at(si);
+  };
+  for (bool step : {false, true}) {
+    const auto prefix = std::string("/surface/") + (step ? "step_" : "total_");
+    write_values<std::uint64_t>(f, prefix + "count", nf, face_first, face_count, ns * surface_event_count,
+        [&](auto i, auto j) { const auto &s = ledger_at(i, j / surface_event_count);
+          return (step ? s.step_count : s.count)[j % surface_event_count]; });
+    write_values<double>(f, prefix + "charge", nf, face_first, face_count, ns * surface_event_count,
+        [&](auto i, auto j) { const auto &s = ledger_at(i, j / surface_event_count);
+          return (step ? s.step_charge : s.charge)[j % surface_event_count]; });
+  }
+  for (bool emitted : {false, true}) {
+    const std::string prefix = std::string("/surface/") + (emitted ? "emitted" : "absorbed");
+    write_values<double>(f, prefix + "_charge", nf, face_first, face_count, ns,
+        [&](auto i, auto j) { const auto &s = ledger_at(i, j); return emitted ? s.emitted : s.absorbed; });
+    write_values<double>(f, prefix + "_current_average", nf, face_first, face_count, ns,
+        [&](auto i, auto j) { const auto &s = ledger_at(i, j);
+          return p.observables.options.average_start >= 0 && p.observables.duration > 0 ?
+              (emitted ? s.emitted : s.absorbed) / p.observables.duration : 0.; });
+  }
+  std::vector<int> average_valid{p.observables.options.average_start >= 0 && p.observables.duration > 0};
+  f.metadata("/surface/average_valid", average_valid);
+  std::vector<double> window{p.observables.window_start, p.observables.duration, p.observables.last_time};
+  f.metadata("/surface/window", window);
+  std::vector<int> schema{1, static_cast<int>(ns), surface_event_count, p.observables.history_complete};
+  f.metadata("/surface/schema", schema);
   std::vector<double> ledger{p.electrode_charge, p.absorbed_energy, p.external_charge,
                              p.external_energy,  p.emitted_energy,  p.reflection_heat};
   MPI_Allreduce(MPI_IN_PLACE, ledger.data(), ledger.size(), MPI_DOUBLE, MPI_SUM, m.comm);
@@ -688,6 +767,11 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
   const auto total = m.global_cells, first = m.cell_offsets[m.rank];
   const auto count = m.cells.size();
   auto surface = read_values<double>(f, "/cells/surface_load", total, first, count, 16);
+  if (H5Lexists(f.file, "/cells/plasma_load", H5P_DEFAULT) > 0) {
+    const auto load = read_values<double>(f, "/cells/plasma_load", total, first, count, 4);
+    for (std::size_t ci = 0; ci < count; ++ci)
+      std::copy_n(load.begin() + 4 * ci, 4, field.plasma_load[ci].begin());
+  }
   p.birth_counter = read_values<std::uint64_t>(f, "/cells/birth_counter", total, first, count);
   for (std::size_t i = 0; i < count; ++i) {
     require(p.birth_counter[i] <= (std::uint64_t{1} << 32), "Invalid checkpoint birth counter");
@@ -697,6 +781,69 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
         require(is_finite(value), "Nonfinite surface charge");
         p.surface[i][face][node] = value;
       }
+  }
+  if (H5Lexists(f.file, "/surface/schema", H5P_DEFAULT) > 0) {
+    const auto ns = p.physics.species.size();
+    std::vector<int> schema;
+    f.metadata("/surface/schema", schema);
+    require(schema.size() == 4 && schema[0] == 1 && schema[1] == static_cast<int>(ns) &&
+                schema[2] == surface_event_count && (schema[3] == 0 || schema[3] == 1),
+            "Unsupported surface ledger schema");
+    p.observables.history_complete = schema[3];
+    std::vector<double> settings, window;
+    f.metadata("/configuration/surface_options", settings);
+    require(settings.size() == 3 && (settings[2] == 0 || settings[2] == 1), "Invalid surface options");
+    p.observables.options = {settings[0], settings[1], settings[2] != 0};
+    p.observables.options.validate();
+    f.metadata("/surface/window", window);
+    require(window.size() == 3 && window[0] >= 0 && window[1] >= 0 && window[2] >= 0,
+            "Invalid surface averaging window");
+    p.observables.window_start = window[0];
+    p.observables.duration = window[1];
+    p.observables.last_time = window[2];
+    const auto nf = f.shape("/surface/id").at(0);
+    auto starts = read_values<std::uint64_t>(f, "/cells/surface_offset", total, first, count);
+    const auto offset = starts.empty() ? nf : starts.front();
+    const auto number = p.observables.faces.size();
+    const auto keys = read_values<std::uint64_t>(f, "/surface/id", nf, offset, number);
+    std::vector<FaceObservable *> rows;
+    std::size_t row = 0;
+    for (auto &entry : p.observables.faces) {
+      require(entry.first == keys.at(row++), "Surface checkpoint topology mismatch");
+      rows.push_back(&entry.second);
+    }
+    for (bool step : {false, true}) {
+      const auto prefix = std::string("/surface/") + (step ? "step_" : "total_");
+      const auto counts = read_values<std::uint64_t>(f, prefix + "count", nf, offset, number, ns * surface_event_count);
+      const auto charges = read_values<double>(f, prefix + "charge", nf, offset, number, ns * surface_event_count);
+      for (std::size_t i = 0; i < number; ++i)
+        for (std::size_t si = 0; si < ns; ++si)
+          for (int k = 0; k < surface_event_count; ++k) {
+            auto &s = rows[i]->species[si];
+            const auto j = (i * ns + si) * surface_event_count + k;
+            (step ? s.step_count : s.count)[k] = counts[j];
+            (step ? s.step_charge : s.charge)[k] = charges[j];
+          }
+    }
+    const auto absorbed = read_values<double>(f, "/surface/absorbed_charge", nf, offset, number, ns);
+    const auto emitted = read_values<double>(f, "/surface/emitted_charge", nf, offset, number, ns);
+    for (std::size_t i = 0; i < number; ++i)
+      for (std::size_t si = 0; si < ns; ++si) {
+        rows[i]->species[si].absorbed = absorbed[i * ns + si];
+        rows[i]->species[si].emitted = emitted[i * ns + si];
+      }
+    const char *names[] = {"potential", "normal_electric_raw", "normal_electric_flux", "normal_electric_filtered"};
+    for (int k = 0; k < 4; ++k) {
+      const auto integrals = read_values<double>(f, std::string("/surface/") + names[k] + "_integral",
+                                                 nf, offset, number);
+      for (std::size_t i = 0; i < number; ++i) rows[i]->integral[k] = integrals[i];
+    }
+  } else {
+    std::vector<double> parameters;
+    f.metadata("/run/parameters", parameters);
+    require(parameters.size() == 6, "Invalid legacy run parameters");
+    p.observables.window_start = p.observables.last_time = parameters[5];
+    p.observables.history_complete = false;
   }
   PetscInt node_first, node_last;
   PS_PETSC(VecGetOwnershipRange(field.phi, &node_first, &node_last));

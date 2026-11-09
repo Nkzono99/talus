@@ -127,6 +127,8 @@ void species_initialization(MPI_Comm comm) {
   extra.charge = 2;
   extra.density = .1;
   model.species.push_back(extra);
+  // Automatic equal weights maintain the matched counts for this neutral mixture.
+  for (auto &s : model.species) s.macro_weight = 0;
   p.initialize(model);
   check(std::abs(p.plasma_charge()) < 1e-12, "three-species neutral quiet start", comm);
   std::set<std::uint64_t> ids;
@@ -324,6 +326,7 @@ void driven_pic(MPI_Comm comm, const std::string &directory) {
 }
 } // namespace
 void verify_extensions(MPI_Comm comm, const std::string &directory) {
+  verify_observables(comm, directory);
   verify_defects(comm);
   sampling(comm);
   species_initialization(comm);

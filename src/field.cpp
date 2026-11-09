@@ -144,9 +144,13 @@ Field::~Field() {
 }
 void Field::clear_load() {
   PS_PETSC(VecSet(load, 0));
+  plasma_load.assign(mesh.cells.size(), {});
 }
-void Field::add(const Cell &c, const std::array<double, 4> &q) {
+void Field::add(const Cell &c, const std::array<double, 4> &q, bool volume) {
   PS_PETSC(VecSetValues(load, 4, c.gid.data(), q.data(), ADD_VALUES));
+  if (volume && c.material == 1)
+    for (int i = 0; i < 4; ++i)
+      plasma_load.at(c.order - mesh.cell_offsets[mesh.rank])[i] += q[i];
 }
 void Field::assemble_load() {
   PS_PETSC(VecAssemblyBegin(load));

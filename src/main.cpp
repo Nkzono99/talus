@@ -146,6 +146,7 @@ void validate_restart_options() {
                                      "-surface_amplitude",
                                      "-grading",
                                      "-ppc",
+                                     "-init_weight",
                                      "-density",
                                      "-seed",
                                      "-nspecies",
@@ -176,6 +177,8 @@ int main(int argc, char **argv) {
       "-n 8 -surface_amplitude 0.06 -grading 1.5 : generated slab mesh\n"
       "-write_mesh FILE -mesh_only : export generated/input mesh and exit\n"
       "-steps 20 -dt 0.005 -ppc 8 -density 1 -epsilon 4\n"
+      "-init_weight equal|volume : initial macro weights (default equal)\n"
+      "-surface_average_start t0 -surface_average_reset_every period -surface_flux_filter true\n"
       "-ion_mass 1836 -ion_temperature 0.1 -seed 42\n"
       "-nspecies 2 -species_0_temperature 1,1,1 -species_0_drift 0,0,0\n"
       "-species_0_inflow_tags 11 -magnetic_field 0,0,0\n"
@@ -251,6 +254,10 @@ int main(int argc, char **argv) {
       run = ps::read_run_state(restart, PETSC_COMM_WORLD);
     }
     const int initial_step = run.step;
+    run.surface.average_start = real_option("-surface_average_start", run.surface.average_start);
+    run.surface.reset_every = real_option("-surface_average_reset_every", run.surface.reset_every);
+    run.surface.filter = flag("-surface_flux_filter", run.surface.filter);
+    run.surface.validate();
     const int n = int_option("-n", 8), steps = int_option("-steps", initial_step + 20),
               ppc = int_option("-ppc", 8), every = int_option("-output_every", 0),
               seed = int_option("-seed", 42), checkpoint_every = int_option("-checkpoint_every", 0);
@@ -339,7 +346,7 @@ int main(int argc, char **argv) {
           "-checkpoint_every", "-dt", "-epsilon", "-density", "-ion_mass", "-ion_temperature",
           "-voltage_bottom", "-voltage_top", "-output", "-output_format", "-neutralizing_background",
           "-bem_max_faces", "-bem_matrix_free", "-periodic", "-distributed_mesh", "-nspecies",
-          "-magnetic_field", "-surface_tags"};
+          "-magnetic_field", "-surface_tags", "-init_weight"};
       ignored_options.insert(ignored_options.end(), unused.begin(), unused.end());
       char *all_options = nullptr;
       PS_PETSC(PetscOptionsGetAll(nullptr, &all_options));
@@ -403,6 +410,7 @@ int main(int argc, char **argv) {
             ignored_options.push_back(option_name);
       validate_unused_options(allow_unused, ignored_options);
       ps::ParticleSet particles(mesh);
+      particles.observables.options = run.surface;
       if (restart.empty())
         particles.initialize(physics);
       else {
@@ -423,7 +431,7 @@ int main(int argc, char **argv) {
       const double setup_seconds = ps::global_max(MPI_Wtime() - start, mesh.comm);
       if (rank == 0)
         std::filesystem::create_directories(output);
-      std::ofstream diagnostic, balance_log;
+      std::ofstream diagnostic, balance_log, surface_log;
       std::uint64_t rebalances = initial_balance.changed ? 1 : 0;
       std::uint64_t moved_cells = initial_balance.moved_cells,
                     moved_particles = initial_balance.moved_particles;
@@ -453,6 +461,9 @@ int main(int argc, char **argv) {
                << ',' << mesh.options.periodic[2] << "\nrestart=" << restart
                << "\ninitial_step=" << initial_step << "\noutput_format=" << format
                << "\ncheckpoint_every=" << checkpoint_every
+               << "\nsurface_average_start=" << run.surface.average_start
+               << "\nsurface_average_reset_every=" << run.surface.reset_every
+               << "\nsurface_flux_filter=" << run.surface.filter
                << "\nneutralizing_background=" << field_options.neutralizing_background
                << "\nfree_space=" << field_options.free_space
                << "\nbem_matrix_free=" << field_options.bem_matrix_free << "\nranks=" << mesh.size
@@ -470,6 +481,8 @@ int main(int argc, char **argv) {
         physics_config.close();
         ps::require(bool(physics_config), "Physics configuration write failed");
         diagnostic.open(output + "/diagnostics.csv");
+        surface_log.open(output + "/surface.csv");
+        ps::require(bool(surface_log), "Cannot write surface observables CSV");
         ps::require(bool(diagnostic), "Cannot write diagnostics");
         diagnostic << std::setprecision(17);
         diagnostic << "step,time,particles,q_plasma,q_surface,q_electrode,charge_defect,kinetic_"
@@ -503,6 +516,7 @@ int main(int argc, char **argv) {
           field.solve();
           solve_time = ps::global_max(MPI_Wtime() - start, mesh.comm);
           particles.finish_step(field);
+          particles.observables.sample(field, particles, step * dt, dt);
           total_solve += solve_time;
           total_drift += drift_time;
           if (balance.every > 0 && step % balance.every == 0 && step < steps) {
@@ -546,6 +560,7 @@ int main(int argc, char **argv) {
           ps::require(bool(diagnostic), "Diagnostics write failed");
         }
         const bool snapshot = step == steps || (every > 0 && step % every == 0);
+        particles.observables.csv(mesh, surface_log, step, step * dt, step == initial_step);
         const bool checkpoint =
             checkpoint_every > 0 && step > initial_step && step % checkpoint_every == 0;
         if (snapshot && (format == "vtk" || format == "both"))

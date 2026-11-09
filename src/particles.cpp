@@ -62,45 +62,19 @@ void ParticleSet::initialize(int ppc, double density, double ion_mass, double io
               is_finite(ion_temperature) && ion_temperature >= 0,
           "Invalid species parameters");
   require(particles.empty(), "Particle initialization requires an empty set");
-  std::vector<std::size_t> offsets(mesh.cells.size() + 1);
-  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci)
-    offsets[ci + 1] =
-        offsets[ci] + (mesh.cells[ci].material == 1 ? 2 * static_cast<std::size_t>(ppc) : 0);
-  particles.resize(offsets.back());
-  parallel_for(mesh.cells.size(), [&](std::size_t ci) {
-    const auto &c = mesh.cells[ci];
-    if (c.material != 1)
-      return;
-    auto next = offsets[ci];
-    for (int j = 0; j < ppc; ++j) {
-      auto rng = Random::initial(seed, c.id, j);
-      std::array<double, 4> w{};
-      double sum = 0;
-      for (auto &v : w) {
-        v = -std::log(rng.uniform());
-        sum += v;
-      }
-      V3 x{};
-      for (int i = 0; i < 4; ++i)
-        x = x + (w[i] / sum) * c.x[i];
-      for (int species = 0; species < 2; ++species) {
-        Particle p;
-        p.id =
-            2 * (static_cast<std::uint64_t>(c.id) * static_cast<std::uint64_t>(ppc) + j) + species;
-        p.random_state = Random::particle(seed, p.id).state();
-        p.x = x;
-        p.cell = static_cast<int>(ci);
-        p.species = species;
-        p.weight = density * c.volume / ppc;
-        p.charge = species == 0 ? -1 : 1;
-        p.mass = species == 0 ? 1 : ion_mass;
-        const double thermal = species == 0 ? 1 : std::sqrt(ion_temperature / ion_mass);
-        for (auto &v : p.v)
-          v = thermal * rng.normal();
-        particles[next++] = p;
-      }
-    }
-  });
+  Physics model;
+  model.seed = seed;
+  Species e, ion;
+  e.name = "electron";
+  e.ppc = ppc;
+  e.density = density;
+  ion = e;
+  ion.name = "ion";
+  ion.charge = 1;
+  ion.mass = ion_mass;
+  ion.temperature = {ion_temperature, ion_temperature, ion_temperature};
+  model.species = {e, ion};
+  initialize(std::move(model));
 }
 void ParticleSet::deposit(Field &field) const {
   field.clear_load();
@@ -128,12 +102,13 @@ void ParticleSet::deposit(Field &field) const {
       for (int i = 0; i < 4; ++i)
         load[c][i] += p.weight * p.charge * w[i];
     }
+    field.plasma_load[c] = load[c];
     for (const auto &f : surface[c])
       for (int i = 0; i < 4; ++i)
         load[c][i] += f[i];
   });
   for (std::size_t c = 0; c < mesh.cells.size(); ++c)
-    field.add(mesh.cells[c], load[c]);
+    field.add(mesh.cells[c], load[c], false);
   field.assemble_load();
 }
 void ParticleSet::kick(const Field &field, double dt) {
@@ -231,6 +206,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field) {
           external_charge -= p.charge * p.weight;
           external_energy -= hit_energy * p.weight;
           ++escaped;
+          observables.record(c, face, p.species, escaped_event, p.charge * p.weight);
           continue;
         }
         const auto law = physics.surface(boundary);
@@ -254,6 +230,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field) {
           reflection_heat += law.energy_loss * hit_energy * p.weight;
           p.v = std::sqrt(1 - law.energy_loss) * p.v;
           ++reflected;
+          observables.record(c, face, p.species, reflected_event, p.charge * p.weight);
           if (field) {
             const auto reflected_velocity = p.v;
             p.segment_electric = field->electric.at(p.cell);
@@ -295,6 +272,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field) {
           retry.push_back(p);
         } else {
           surface_transfer(p.cell, face, p.x, p.charge * p.weight);
+          observables.record(c, face, p.species, absorbed_event, p.charge * p.weight);
           if (boundary == 10 || boundary == 11)
             ++electrode_hits;
           else

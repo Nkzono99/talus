@@ -25,11 +25,12 @@ void prepare_birth(Particle &p, const Field *field, const V3 &magnetic, double r
 } // namespace
 void ParticleSet::configure(Physics model) {
   model.validate();
-  double volume = 0, count = 0;
+  long double local_volume = 0, volume_all = 0;
+  double count = 0;
   std::vector<double> areas(51, 0);
   for (const auto &c : mesh.cells)
     if (c.material == 1) {
-      volume += c.volume;
+      local_volume += c.volume;
       count += 1;
       for (int face = 0; face < 4; ++face) {
         const int tag = c.boundary[face];
@@ -37,7 +38,8 @@ void ParticleSet::configure(Physics model) {
           areas[tag] += c.area(face);
       }
     }
-  volume = global_sum(volume, mesh.comm);
+  MPI_Allreduce(&local_volume, &volume_all, 1, MPI_LONG_DOUBLE, MPI_SUM, mesh.comm);
+  const double volume = static_cast<double>(volume_all);
   count = global_sum(count, mesh.comm);
   require(volume > 0 && count > 0, "Particle model requires a plasma volume");
   std::vector<double> all_areas(areas.size());
@@ -57,6 +59,7 @@ void ParticleSet::configure(Physics model) {
               "Emission tag is absent from plasma boundary");
   }
   physics = std::move(model);
+  observables.configure(mesh, physics.species.size());
 }
 Particle ParticleSet::create_particle(int ci, int si, const V3 &x, const V3 &v, double weight) {
   const auto &s = physics.species.at(si);
@@ -77,23 +80,41 @@ Particle ParticleSet::create_particle(int ci, int si, const V3 &x, const V3 &v, 
 void ParticleSet::initialize(Physics model) {
   require(particles.empty(), "Particle initialization requires an empty set");
   configure(std::move(model));
-  int maximum = 0;
-  std::size_t per_cell = 0;
-  for (const auto &s : physics.species) {
-    maximum = std::max(maximum, s.ppc);
-    if (s.density > 0)
-      per_cell += s.ppc;
-  }
+  const auto ns = physics.species.size();
+  std::vector<std::vector<std::uint64_t>> counts(mesh.cells.size(), std::vector<std::uint64_t>(ns));
   std::vector<std::size_t> offsets(mesh.cells.size() + 1);
-  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci)
-    offsets[ci + 1] = offsets[ci] + (mesh.cells[ci].material == 1 ? per_cell : 0);
+  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) {
+    offsets[ci + 1] = offsets[ci];
+    const auto &c = mesh.cells[ci];
+    if (c.material != 1) continue;
+    auto rng = Random::initial_count(physics.seed, c.id);
+    // Common rounding preserves neutral pairs with equal expected counts.
+    const double draw = rng.uniform();
+    for (std::size_t si = 0; si < ns; ++si) {
+      const auto &s = physics.species[si];
+      if (s.ppc == 0 || s.density == 0) continue;
+      double expected = physics.equal_weight ? s.density * c.volume / s.macro_weight : s.ppc;
+      require(is_finite(expected) && expected >= 0 && expected < 1e8,
+              "Excessive initial count per cell; increase -species_<k>_weight");
+      const double nearest = std::round(expected);
+      if (std::abs(expected - nearest) < 64 * std::numeric_limits<double>::epsilon() *
+                                                  std::max(1., expected))
+        expected = nearest;
+      const auto base = static_cast<std::uint64_t>(expected);
+      counts[ci][si] = base + (draw < expected - base);
+      offsets[ci + 1] += counts[ci][si];
+    }
+    require(offsets[ci + 1] - offsets[ci] < (std::uint64_t{1} << 32),
+            "Initial loading exhausts cell particle IDs");
+  }
   particles.resize(offsets.back());
   parallel_for(mesh.cells.size(), [&](std::size_t ci) {
     const auto &c = mesh.cells[ci];
     if (c.material != 1)
       return;
     auto next = offsets[ci];
-    for (int j = 0; j < maximum; ++j) {
+    const auto maximum = *std::max_element(counts[ci].begin(), counts[ci].end());
+    for (std::uint64_t j = 0; j < maximum; ++j) {
       auto rng = Random::initial(physics.seed, c.id, j);
       std::array<double, 4> weights{};
       double sum = 0;
@@ -106,10 +127,11 @@ void ParticleSet::initialize(Physics model) {
         x = x + (weights[i] / sum) * c.x[i];
       for (std::size_t si = 0; si < physics.species.size(); ++si) {
         const auto &s = physics.species[si];
-        if (j >= s.ppc || s.density == 0)
+        if (j >= counts[ci][si])
           continue;
         particles[next++] = create_particle(static_cast<int>(ci), static_cast<int>(si), x,
-                                            maxwell_velocity(s, rng), s.density * c.volume / s.ppc);
+                                            maxwell_velocity(s, rng), physics.equal_weight
+                                                ? s.macro_weight : s.density * c.volume / s.ppc);
       }
     }
   });
@@ -132,7 +154,7 @@ void ParticleSet::surface_transfer(int ci, int face, const V3 &x, double charge)
 }
 void ParticleSet::emit_electrons(int ci, int face, const V3 &x, double remaining,
                                  double temperature, std::uint64_t number, Random &rng,
-                                 const Field *field, std::vector<Particle> &created) {
+                                 const Field *field, std::vector<Particle> &created, SurfaceEvent kind) {
   if (number == 0)
     return;
   const auto &c = mesh.cells.at(ci);
@@ -147,6 +169,7 @@ void ParticleSet::emit_electrons(int ci, int face, const V3 &x, double remaining
     surface_transfer(ci, face, x, -p.charge * p.weight);
     emitted_energy += .5 * p.mass * p.weight * dot(p.v, p.v);
     ++emitted;
+    observables.record(c, face, law.emitted_species, kind, p.charge * p.weight);
     prepare_birth(p, field, physics.magnetic, remaining);
     created.push_back(p);
   }
@@ -175,6 +198,7 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
           external_charge += p.charge * p.weight;
           external_energy += .5 * p.mass * p.weight * dot(p.v, p.v);
           ++injected;
+          observables.record(c, face, static_cast<int>(si), injected_event, p.charge * p.weight);
           prepare_birth(p, &field, physics.magnetic, dt * rng.uniform());
           particles.push_back(p);
         }
@@ -194,7 +218,7 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
         for (std::uint64_t j = 0; j < count; ++j) {
           const auto x = face_position(c, face, rng);
           emit_electrons(static_cast<int>(ci), face, x, dt * rng.uniform(), temperature[kind], 1,
-                         rng, &field, particles);
+                         rng, &field, particles, kind == 0 ? photo_event : thermal_event);
         }
       }
     }
@@ -213,6 +237,7 @@ void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) {
     p.hop_tail = 0;
     p.last_hit_remaining = -1;
   });
+  observables.begin_step();
   inject_sources(field, dt, step);
   drift(dt, true, &field);
 }

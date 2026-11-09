@@ -13,16 +13,18 @@
 | `name` | 英数字、`_`、`-` からなる識別名 |
 | `charge`, `mass` | q/e、m/me。非零電荷、正の質量 |
 | `density` | n/n0。0 なら初期化・reservoir 注入なし |
-| `ppc` | plasma tetra 当たりの初期粒子数。0 なら初期粒子なし |
+| `ppc` | plasma tetra 当たりの平均初期粒子数。0 なら初期粒子なし |
 | `temperature` | Cartesian 3 成分の温度 `Tx,Ty,Tz`、単位 kB T0 |
 | `drift` | 平均速度 `ux,uy,uz`、単位 v0 |
-| `weight` | 流入・放出で新生する粒子の weight。0 は自動決定 |
+| `weight` | 初期粒子・流入・放出の共通 weight（既定equal mode）。0 は自動決定 |
 | `inflow_tags` | 連続供給する外部面タグ、例 `11` または `10,11` |
 
-初期粒子は各セルの密度を満たす `weight = density*cell_volume/ppc` を持つ。
-`weight` オプションは**新生粒子**用であり、初期 weight を上書きしない。
-新生 weight の自動値は plasma 全体積と要素数、密度、ppc から決定し、負荷分散でも
-変わらない。密度0の放出専用種では明示 weight の指定を推奨する。
+初期ロードは `-init_weight equal` が既定で、種ごとに共通weightを使う。
+自動値は `density*plasma全体積/(plasma要素数*ppc)`、セルの個数は体積に応じた
+確率的丸めで決める。`-init_weight volume` では従来の各セルppcと
+`weight=density*cell_volume/ppc` を使い、明示weightは新生粒子だけに適用する。
+密度0の放出専用種では明示weightの指定を推奨する。
+[乱数・表面台帳・平均窓・追加HDF5 schema](surface_observables.md)を参照。
 従来の `-ppc`, `-density`, `-ion_mass`, `-ion_temperature` は最初の2種の既定値を与える。
 
 速度分布は平均 u、共分散 `C=diag(Tx,Ty,Tz)/mass` の Maxwell 分布。
