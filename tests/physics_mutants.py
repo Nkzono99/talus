@@ -28,7 +28,7 @@ one("M14", "SEE threshold not subtracted", "src/models.cpp", "const double x = (
 one("M15", "hit time correction sign reversed", "src/particles.cpp", "p.charge / p.mass, p.end_kick - p.remaining)", "p.charge / p.mass, p.remaining - p.end_kick)")
 one("M16", "inflow flux ten percent too large", "src/sources.cpp", "stochastic_count(scale * incoming_flux(s, inward)", "stochastic_count(1.1 * scale * incoming_flux(s, inward)")
 one("M17", "particle charge deposited without shape weights", "src/particles.cpp", "load[c][i] += p.weight * p.charge * w[i];", "load[c][i] += p.weight * p.charge * .25;", "verify")
-one("M18", "all inflow births at start of step", "src/sources.cpp", "prepare_birth(p, &field, physics.magnetic, dt * rng.uniform());", "prepare_birth(p, &field, physics.magnetic, dt + 0 * rng.uniform());")
+one("M18", "all inflow births at start of step", "src/sources.cpp", "source.births.push_back({x, v, dt * rng.uniform(), static_cast<int>(si), injected_event});", "source.births.push_back({x, v, dt + 0 * rng.uniform(), static_cast<int>(si), injected_event});")
 one("M19", "photo and thermal temperatures swapped", "src/sources.cpp", "temperature{law.photo_temperature, law.thermal_temperature};", "temperature{law.thermal_temperature, law.photo_temperature};")
 one("M20", "CONTROL: electric field sign reversed", "src/field.cpp", "electric[c] = electric[c] - potential[cell.node[i]] * cell.grad[i];", "electric[c] = electric[c] + potential[cell.node[i]] * cell.grad[i];", "verify", True)
 one("M21", "nonuniform face position sampling", "src/sources.cpp", "const double a = std::sqrt(rng.uniform()), b", "const double a = rng.uniform(), b")
@@ -82,3 +82,12 @@ one("E14", "EMA sigma sign reversed", "src/averages.cpp", "accumulate(row[0], fa
 one("E15", "EMA flux uses raw cell field", "src/averages.cpp", "face_fields(field, values, ci, face)[2]", "face_fields(field, values, ci, face)[1]", "averages")
 one("E16", "EMA bias weight held at one", "src/averages.cpp", "accumulate(weight, 1, a);", "weight = 1;", "averages")
 one("E17", "EMA mean velocity omits number normalization", "src/averages.cpp", "m[1 + d] / m[0] : 0", "m[1 + d] : 0", "averages")
+one("N30", "P1 flux sampler mixture weight without sqrt(2 pi)", "src/models.cpp",
+    "const double rayleigh_probability = 1 / (1 + std::sqrt(2 * pi) * (mean / sigma));",
+    "const double rayleigh_probability = 1 / (1 + (mean / sigma));")
+one("N31", "P1 flux sampler accepts the whole Gaussian below the drift", "src/models.cpp",
+    "if (x > 0 && (x >= mean || rng.uniform() < x / mean)) return x;",
+    "if (x > 0) return x;")
+one("N32", "P1 affine walk endpoint uses half the remaining time", "src/particles.cpp",
+    "b[i] = a[i] + p.remaining * dot(c.grad[i], p.v);",
+    "b[i] = a[i] + .5 * p.remaining * dot(c.grad[i], p.v);")

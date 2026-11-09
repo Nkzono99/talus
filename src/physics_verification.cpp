@@ -360,6 +360,42 @@ void reservoir_timing_and_temperature(MPI_Comm comm) {
   }
   pass(comm, "per_species_inflow_temperature_moments");
 }
+void flux_sampler_moments(MPI_Comm comm) {
+  // The inflow normal speed x = v.n / sigma has density x exp(-(x-a)^2/2) on x > 0,
+  // a = drift.n / sigma. With I_k = int_0^inf x^k exp(-(x-a)^2/2) dx:
+  // I_0 = sqrt(pi/2) erfc(-a/sqrt(2)), I_1 = exp(-a^2/2) + a I_0, and integration by parts
+  // gives I_{k+1} = a I_k + k I_{k-1}. E[x^m] = I_{m+1} / I_1.
+  // N = 200000 independent samples per a; each mean and second moment is checked at
+  // 6 standard deviations of the sample average (CLT; all moments of x are finite), a
+  // two-sided false-alarm probability of 2e-9 per check and < 1e-7 for all 12 checks.
+  const int samples = 200000;
+  bool ok = true;
+  int stream = 0;
+  for (double a : {-2., -.5, 0., .5, 2., 8.}) {
+    Species s;
+    s.mass = 1;
+    s.temperature = {1, 1, 1};
+    s.drift = {0, 0, a};
+    std::array<double, 6> I{};
+    I[0] = std::sqrt(pi / 2) * std::erfc(-a / std::sqrt(2.));
+    I[1] = std::exp(-.5 * a * a) + a * I[0];
+    for (int k = 1; k < 5; ++k) I[k + 1] = a * I[k] + k * I[k - 1];
+    const double m1 = I[2] / I[1], m2 = I[3] / I[1], m4 = I[5] / I[1];
+    double s1 = 0, s2 = 0;
+    Random rng(20261109, static_cast<std::uint64_t>(++stream));
+    for (int i = 0; i < samples; ++i) {
+      const double x = incoming_velocity(s, {0, 0, 1}, rng)[2];
+      s1 += x;
+      s2 += x * x;
+    }
+    s1 /= samples;
+    s2 /= samples;
+    const double sd1 = std::sqrt((m2 - m1 * m1) / samples), sd2 = std::sqrt((m4 - m2 * m2) / samples);
+    ok = ok && std::abs(s1 - m1) < 6 * sd1 && std::abs(s2 - m2) < 6 * sd2;
+  }
+  check(ok, "flux_sampler_first_and_second_moments", comm);
+  pass(comm, "flux_sampler_first_and_second_moments");
+}
 void warm_start_policy(MPI_Comm comm) {
   for (const char *prefix : {"a3_", "exterior_a3_"}) {
     KSP solver;
@@ -399,6 +435,7 @@ void verify_physics(MPI_Comm comm) {
   births(comm);
   photo_emission(comm);
   reservoir_timing_and_temperature(comm);
+  flux_sampler_moments(comm);
   warm_start_policy(comm);
   pass(comm, "analytic_physics");
 }
