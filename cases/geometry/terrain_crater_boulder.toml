@@ -1,0 +1,33 @@
+# Normalized lengths. Explicitly attach the boulder to the named raised rim.
+[domain]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+z_bottom = -1.5
+z_top = 4.0
+
+[ground]
+eps_r = 4.0
+bottom_tag = 10
+
+[mesh]
+surface_size = 0.12
+bulk_size = 0.6
+distance_max = 0.8
+
+[[features]]
+name = "crater"
+shape = "crater"
+center = [0.0, 0.0]
+radius = 1.0
+depth = 0.5
+rim_height = 0.25
+rim_width = 0.8
+
+[[features]]
+name = "rim_boulder"
+shape = "boulder"
+center = [1.4, 0.0]
+radii = [0.24, 0.20, 0.28]
+burial_fraction = 0.35
+on = "crater"
+material = "dielectric"

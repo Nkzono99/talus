@@ -88,7 +88,8 @@ surface_size = 0.02
 電位は solver の `-voltage_bottom/-voltage_top` で設定する。
 `boundary = "open"` は全外部面を tag 50 とする。この場合は solver で
 `-free_space true` を指定し、自由空間 FEM–BEM を有効にする。
-この generator は周期対応面の三角形一致を設定しない。周期計算には組込 slab などを使う。
+この物体専用 generator は周期対応面の三角形一致を設定しない。
+地面・周期境界を持つ形状には後述の `make_terrain.py` を使う。
 
 ## 表面近傍の細分化
 
@@ -149,10 +150,194 @@ JSON は展開済み設定、入力 TOML/OBJ とメッシュの SHA256、Gmsh �
 すべての物体は material 2、プラズマは material 1、誘電体界面は tag 30。
 **物体ごとの誘電率・表面則、浮遊導体はまだない**。共通の `-epsilon` と
 `-surface_30_*` が全物体へ適用され、局所自由電荷は各界面に蓄積する。
-領域境界に接した誘電体には、既存の slab generator または別途作った適合メッシュを使う。
+地面に接した誘電体には、後述の terrain generator または既存の slab generator を使う。
 物体間の光の遮蔽は既存の光電子モデルにも未実装。
 
 設計に用いた一次資料: [Gmsh の OCC API](https://gmsh.info/doc/texinfo/#Namespace-gmsh_002fmodel_002focc)、
 [Boolean fragment による適合メッシュ](https://gmsh.info/doc/texinfo/#t16)。
 
 検証コマンドと結果は [geometry_validation.md](geometry_validation.md) を参照。
+
+## 地面・掘削・接地物体の terrain generator
+
+`scripts/make_terrain.py` は地面 `z=0`、その下の固体、上方 reservoir を一体で作る。
+`make_geometry.py` の入力と挙動は変えていない。長方形・円筒 pit、球冠 crater、
+trench、段差、球/楕円体 boulder、閉じた OBJ に対応する。dust grain も小さな boulder
+として置ける。OCC の cut / fuse / fragment で地面との接続と共有界面を作る。
+
+```bash
+# 計算ノード内、Python >=3.11 + numpy + gmsh
+.venv/bin/python scripts/make_terrain.py cases/geometry/terrain_cavity.toml runs/cavity.msh
+.venv/bin/python scripts/make_terrain.py cases/geometry/terrain_cavity_gmsh.toml runs/cavity_gmsh.msh
+.venv/bin/python scripts/make_terrain.py cases/geometry/terrain_crater_boulder.toml runs/crater.msh
+.venv/bin/python scripts/make_terrain.py cases/geometry/terrain_trench.toml runs/trench.msh
+```
+
+`terrain_cavity.toml` は Nakazono & Miyake (2023) cavity の寸法を用いる。
+全体 16×16×128 m、固体は -30〜0 m、上端は 98 m、開口 5×5 m、深さ20 m、
+横格子幅0.5 m、`lambda_D_m=10.5132`。Kuhn 版は床から z=5 m まで等間隔、
+それより上と床の下を粗くする。Gmsh 版は同じ形状を非構造四面体化する。
+これは幾何と短い動作確認の例で、論文の物理条件・収束計算全体を再現する入力ではない。
+
+```toml
+# 省略時はすべて lambda_D 単位。
+lambda_D_m = 10.5132
+length_unit = "m"
+
+[domain]
+x = [0.0, 16.0]
+y = [0.0, 16.0]
+z_bottom = -30.0
+z_top = 98.0
+periodic = [true, true]   # x, y。false の側面は tag 20
+top_tag = 11             # 11=reservoir、50=open
+
+[ground]
+kind = "dielectric"     # dielectric または hole
+eps_r = 1.0
+bottom_tag = 10          # dielectric の底面: 10=接地電極、20=Neumann
+
+[mesh]
+mode = "gmsh"           # または kuhn
+surface_size = 0.5
+bulk_size = 2.0
+distance_min = 0.5
+distance_max = 5.0
+z_grading = true
+fine_height = 5.0
+growth = 1.1
+min_sicn = 0.05
+max_tets = 5000000
+
+[[features]]
+name = "cavity"
+shape = "rectangular_pit"
+center = [8.0, 8.0]
+size = [5.0, 5.0]
+depth = 20.0
+```
+
+`lambda_D_m` だけを指定すると入力を m と解釈する。`length_unit` は `lambda_D`、
+`m`、`cm`、`mm`、`um`、または入力長さを規格化長さへ変換する正の数。
+SI 単位文字列には `lambda_D_m` が必要。長さ、格子幅、OBJ の元座標を同じ倍率で変換し、
+`eps_r`・角度・比率は変換しない。`length_unit="lambda_D"` と `lambda_D_m` の併記では、
+入力は既に規格化済みで、m 単位の診断情報だけ追加する。
+
+### 材料と境界
+
+プラズマは material 1、誘電体は material 2、共有界面は tag 30。
+`eps_r=1` は EMSES の完全絶縁体比較用の誘電率であり、局所の表面電荷を保持する。
+誘電率は `.msh` に格納されないため、JSON の `solver_options.epsilon` と同じ値を
+solver の `-epsilon` に渡す。地面と全誘電体物体の誘電率は共通。
+
+`ground.kind="hole"` は固体内部をメッシュから除く。この場合は
+`boundary_tag=20`（壁）または `10`（固定電位面）を指定する。`bottom_tag` は使えない。
+底面を含む固体体積自体が存在しないため、pit がなければメッシュ下端は z=0 となる。
+誘電体地面では `boundary_tag` を指定せず、`bottom_tag=10` または `20` を選ぶ。
+tag 10 の電位は `-voltage_bottom 0` で接地する。
+
+`top_tag=11` だけでは粒子は流入しない。各 species に `-species_N_inflow_tags 11` を渡す。
+tag 50 は粒子の開放面であり、FEM–BEM 自由空間設定を自動で有効化する指定ではない。
+境界条件の組合せは solver の既存の制約にも従う。
+
+周期面には `gmsh.model.mesh.setPeriodic` で並進対応を課し、生成後に節点の全単射と
+三角形接続の一致を検査する。Kuhn 版は各直方体の対角線方向を揃えて同じ条件を満たす。
+solver は `$Periodic` を参照せず、座標と三角形接続から周期面を再構成する。
+出力 `.msh` に周期側面の三角形は書かず、実行時には **必ず JSON に対応する
+`-periodic 1,1,0` などを渡す**。非周期側面は tag 20 を出力する。
+
+### feature の指定
+
+`[[features]]` を追加して複数形状を作る。共通キーは一意な `name`、`shape`、
+水平中心 `center=[x,y]`。掘削は地面から下向き、段差は z=0 からの相対高さ。
+
+| shape | 形状のキー | 定義 |
+|---|---|---|
+| `rectangular_pit` | `size=[幅x,幅y]`, `depth`, 任意 `rim_radius` | 長方形開口の垂直壁 pit |
+| `cylindrical_pit` | `radius`, `depth`, 任意 `rim_radius` | 円形開口の垂直壁 pit |
+| `trench` | `size=[幅x,幅y]`, `depth`, 任意 `rim_radius` | 長方形 trench、長辺で方向を指定 |
+| `crater` | `radius`, `depth`, 任意 `rim_height`, `rim_width` | 開口半径 a、深さ d の球冠、d≤a |
+| `step` | `size=[幅x,幅y]`, `height` | 正の高さは mesa、負は低い terrace |
+| `boulder` | `radius` または `radii=[rx,ry,rz]` | 球または軸方向の楕円体 |
+| `obj` | `path`, 任意 `scale`, `rotation_deg` | OBJ を回転後の水平 bbox 中心で配置 |
+
+pit の `rim_radius` は地面側の開口縁を OCC fillet で丸める。0 は鋭い縁。
+深さ・半幅のそれぞれ半分未満とし、CAD が作れない場合も名前付きエラーで終了する。
+丸めると開口近傍の形状と体積が変わる。
+crater は半径 `(a²+d²)/(2d)` の球で地面を切り取る。
+raised rim は開口半径 a から外側 a+w まで、高さ h から0へ直線的に下がる回転体。
+`rim_height` と `rim_width` は両方0、または両方正にする。
+
+boulder/OBJ の `material="dielectric"` が既定。`material="hole"` は内部を除き、
+`boundary_tag=10`（既定）または20を付ける。これは固定電位の導体状境界であり、
+浮遊導体・物体単位の電荷再分配モデルではない。
+`burial_fraction` は鉛直全高のうち支持面下に入れる割合（0以上1未満）。
+`on="crater_name"` または正の step の名前を指定すると、水平中心での支持面の高さを使う。
+支持 feature は先に定義する。その他は z=0 に置く。
+
+**暫定:** 理想的な球と平面の一点接触はゼロ幅のプラズマ隙間を作るため、
+`contact_depth` の既定値を物体全高の1%とし、埋没深さを
+`max(全高*burial_fraction, contact_depth)` にする。0% burial でもこの小さい接触域を作る。
+実際の値は JSON の `effective_burial` に記録する。埋没した球では `contact_depth=0` も可。
+平らな底の OBJ は0で完全接触できる。球で両方0は明示的に拒否する。
+接触域の大きさへの依存は必要に応じて別途収束確認する。
+
+OBJ は既存の閉曲面検査と OCC 面構築を共有する。`scale` → x/y/z 回転 →
+水平 bbox 中心の移動 → 最下点を支持面に合わせて埋没、の順。
+物体専用 generator の `position` とは配置基準が異なる。
+
+**暫定:** 全 feature の水平 bbox が側面に触れる/越える入力を拒否する。
+周期端の自動 wrapping は行わない。`terrain_trench_rejected.toml` は意図した失敗例。
+別 feature 同士の bbox の重複/接触も保守的に拒否し、`on` で明示した支持 feature と
+物体の重複だけを許す。実形状が離れていても bbox が重なれば拒否する。
+地面との重複は Boolean で処理する。
+
+### 格子幅と Kuhn mode
+
+Gmsh mode は地表・界面からの距離で `surface_size` から `bulk_size` へ成長させる。
+`distance_min/max` はその遷移距離。`z_grading=true` では地面上の `fine_height` まで細かくし、
+その上で高さに対して目標格子幅を成長させる。サイズは目標値であり全辺長の保証ではない。
+
+Kuhn mode は `dx`（既定 `surface_size`）の水平等間隔格子を6四面体/直方体に分割する。
+対応する feature は `rectangular_pit`、`trench`、`step`、丸めなし。
+壁・床・地面は格子節点に厳密に一致させる。丸めたり最寄り格子へ移したりせず、
+非整合な寸法はエラーにする。`z_grading=false` は z も `dx` 等間隔。
+true は最深 feature 床から `fine_height`（または最も高い step）まで `dx`、
+上方は `growth`、床より下は `solid_growth`（既定1.2）の比率で `bulk_size` まで成長。
+最終層は極端に薄くならないよう調整する。`distance_min/max` は OCC mode のみで使用する。
+
+未知キー、型の誤り、非有限値、不正な比率・寸法・tag、重複、領域外配置を拒否する。
+生成後に正の四面体体積、周期一致、最小 SICN を確認する。
+`min_sicn` は既定0.05、`max_tets` は既定500万。Kuhn の上限は格子確保前、
+OCC の上限はメッシュ生成後に検査するので、巨大な OCC 入力のメモリ上限ではない。
+
+### JSON と solver の確認
+
+出力は `name.msh` と `name.json`。cavity 実験と同じトップレベルの `nodes`、`tets`、
+`plasma_tets`、`solid_tets`、`plasma_volume`、`opt_probe_points`、`opt_probe_boxes`、
+`opt_count_boxes` を含む。SICN、材料別体積・要素数、tag 別三角形面積、周期一致誤差、
+入力/メッシュ SHA256、展開済み入力、必要な `solver_options` も保存する。
+曲面の CAD 体積と線形四面体での体積は一般に一致しない。
+`analytic_excavation_volume` は丸めなし pit と球冠の解析体積で、raised rim の体積は別に記録する。
+
+probe は床、壁の中間高さ、feature から離れた平面を提案し、実際の表面節点へ合わせる。
+目標位置は `probe_targets`、用途は `probe_labels`、節点位置は `probe_points`。
+`probe_boxes` はその節点の周囲の小さい node-average box。曲面で平面平均とは解釈しない。
+`count_boxes` は掘削の外接直方体で、円形 pit/crater では固体部分も含む。
+`lambda_D_m` があれば `probe_points_m` 等と `count_box_volume_m3` を追加する。
+
+```bash
+# 計算ノードで baseline/build binary の mesh 読込と短い PIC を別々に実行
+./build/plasmasim -mesh runs/cavity.msh -periodic 1,1,0 -epsilon 1 \
+  -ppc 0 -steps 0 -balance_initial false -output runs/cavity_load
+./build/plasmasim -mesh runs/cavity.msh -epsilon 1 \
+  -options_file cases/geometry/terrain_smoke.opts -output runs/cavity_smoke
+# crater の例は -epsilon 4。JSON の値に合わせる。
+.venv/bin/python -m unittest discover -s tests -p test_terrain.py -v
+.venv/bin/python -m unittest discover -s tests -p test_geometry.py -v
+```
+
+KUDPC では上記それぞれを `tssrun -p gr20001c -t 0:30:00 --rsc p=1:t=2:c=2`
+などで計算ノードへ送る。Intel MPI の当該環境で直接起動が PMI2 エラーになる場合は
+確認済みの `-sopt srun --mpi=pmi2` を使う。複数回の MPI_Init を同じ job step で実行しない。
+`--quiet`、`--force` の扱いは物体専用 generator と同じで、検査失敗時に既存出力は変更しない。

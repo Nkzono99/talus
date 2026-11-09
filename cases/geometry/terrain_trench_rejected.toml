@@ -1,0 +1,13 @@
+# Deliberately invalid: the trench reaches the periodic y faces.
+[domain]
+x = [-2.0, 2.0]
+y = [-2.0, 2.0]
+z_bottom = -1.5
+z_top = 3.0
+
+[[features]]
+name = "crossing_trench"
+shape = "trench"
+center = [0.0, 0.0]
+size = [0.5, 4.5]
+depth = 0.75
