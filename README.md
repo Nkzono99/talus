@@ -21,6 +21,7 @@ MPI 領域分割と rank 内 OpenMP に対応し、組込メッシュは初期�
 
 - [AMR・非構造 PIC の調査と採用理由](docs/survey.md)
 - [物理モデル・規格化単位・並列設計](docs/design.md)
+- [物理モデルと数値手法の技術原稿（LaTeX・全10章）](docs/manuscript/README.md)
 - [検証結果と実行記録](docs/validation.md)
 - [粒子数を考慮する負荷分散と測定](docs/load_balancing.md)
 - [流入・表面物理・周期/自由空間境界・restart の設定](docs/es_extensions.md)

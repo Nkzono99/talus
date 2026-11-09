@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "gmsh_version": "4.15.2",
+  "config": "/LARGE0/gr20001/b36291/Github/plasmasim/docs/manuscript/figures/data/mesh_sphere.toml",
+  "config_sha256": "e43e93522fcb1d8a5791ff3c3c450620c2eacc30ced3e36c7f03d2e75e04b7ad",
+  "scene": {
+    "domain": {
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "boundary": "electrodes"
+    },
+    "mesh": {
+      "surface_size": 0.045,
+      "bulk_size": 0.18,
+      "distance_max": 0.2,
+      "distance_min": 0.025
+    },
+    "objects": [
+      {
+        "name": "dielectric_sphere",
+        "shape": "sphere",
+        "position": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "rotation_deg": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "surface_size": 0.045,
+        "radius": 0.22
+      }
+    ]
+  },
+  "objects": [
+    {
+      "name": "dielectric_sphere",
+      "shape": "sphere",
+      "position": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "surface_size": 0.045,
+      "radius": 0.22,
+      "reference_volume": 0.04460223810056549,
+      "cad_volume": 0.04460223810056549,
+      "volume_entities": [
+        2
+      ],
+      "surface_entities": [
+        7
+      ],
+      "mesh_volume": 0.04395078494018918,
+      "relative_volume_error": -0.014605840157784544
+    }
+  ],
+  "mesh": {
+    "nodes": 1115,
+    "tetrahedra": {
+      "1": 4192,
+      "2": 1546
+    },
+    "volume": {
+      "1": 0.9560492150598109,
+      "2": 0.04395078494018919
+    },
+    "boundary_triangles": {
+      "10": 88,
+      "11": 90,
+      "20": 360,
+      "30": 762
+    },
+    "min_sicn": 0.30843207120043437
+  },
+  "mesh_sha256": "146bba25fdb5c85044517888fea3a27c6add53f2782223899d3197dee44dd7b2"
+}

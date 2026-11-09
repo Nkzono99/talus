@@ -1,0 +1,21 @@
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[ps diagram]
+ \draw[thick] (0,4)--(12,4);
+ \node[ps note] at (6,4.6) {平面 reservoir：電位と流入分布を指定};
+ \fill[PSBlue!10] (0,1.4) rectangle (12,2.7);
+ \draw[dashed] (0,1.4)--(12,1.4) (0,2.7)--(12,2.7);
+ \node[ps note] at (3.6,2.05) {測定層：要素重心で選択\\$\displaystyle n_{\rm meas}=\frac{\sum w_p}{V_{\mathcal L}}$};
+ \draw[ps arrow,PSBlue] (1,4.2)--(1,3);
+ \draw[ps arrow,PSOrange] (2.2,3)--(2.2,4.2);
+ \node[ps note] at (5,3.35) {流入と戻りを区別して追跡};
+ \node[ps box,text width=38mm] (ctrl) at (9.3,0) {密度誤差を積分\\$I,\ a=\exp I$};
+ \draw[ps arrow] (8.2,1.5)--(ctrl);
+ \draw[ps arrow,PSBlue] (ctrl.east)--(12.4,0)--(12.4,3.6)--(11.2,3.6);
+ \node[ps note] at (4,-0.2) {注入流束を $a\Gamma_M$ に調整\\温度・分布形は制御しない};
+\end{tikzpicture}
+\caption{密度制御の模式図。測定には入射・戻り両方の粒子を含める。
+層の上下端を横切る要素は切断せず、重心で選択した要素の全体積を使う。
+制御層の図形は数値メッシュを表さない。}
+\label{fig:reservoir}
+\end{figure}

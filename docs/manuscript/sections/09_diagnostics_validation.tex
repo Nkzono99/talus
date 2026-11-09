@@ -1,0 +1,169 @@
+\chapter{診断量、保存則、検証}
+\label{ch:diagnostics}
+
+\section{全電荷とイベントの収支}
+粒子電荷を $Q_{\rm p}$、誘電体と絶縁外壁の蓄積電荷を $Q_{\rm d}$、
+浮遊導体電荷を $Q_b$ とし、$Q_{\rm surf}=Q_{\rm d}+\sum_bQ_b$ と定義する。
+固定電極へ渡った粒子電荷の累積を $Q_{\rm electrode}$、
+流入電荷から流出電荷を引いた累積を $Q_{\rm external}$ とすると
+\begin{equation}
+ Q_{\rm p}+Q_{\rm surf}+Q_{\rm electrode}-Q_{\rm external}=Q_{\rm initial}.
+ \label{eq:charge-balance}
+\end{equation}
+初期導体電荷と初期表面電荷も $Q_{\rm initial}$ に含める。
+電子放出では粒子側に負電荷、表面側に同量の正電荷が生じるため、この収支は変わらない。
+反射イベントに記録される電荷は反射した粒子の属性であり、表面へ移った電荷ではない。
+表面ごとの電流を求める際には、吸収と放出の符号付き電荷を分けて用いる。
+
+一様中和背景は Poisson 方程式の補助的なモデル電荷であり、
+粒子・表面イベントの式\eqref{eq:charge-balance}とは別に記録する。
+電荷配置の総和には物体の全電荷も含めて照合する。
+これらの全体収支と各時刻の Poisson 求解は、Maxwell PIC の離散連続の式を満たす
+軌跡電流配置そのものではない。
+
+\section{表面の電位と consistent flux}
+三角形上の P1 電位の面平均は、その三節点の電位の算術平均に等しい。
+法線電場の最も直接的な値はプラズマ要素の
+$E_{n,\rm raw}=-\vect{E}_T\cdot\vect{n}_\Omega$ である。
+一方、プラズマ側の弱形式から節点流束を回収する方法では
+\begin{align}
+ F_i&=\sum_{T\subset\Omega_{\rm p}}
+       \left[-|T|\nabla N_i\cdot\vect{E}_T-b_{i,T}^{\rm vol}\right],
+ \label{eq:flux-residual}\\
+ A_i&=\sum_{f\ni i}\frac{A_f}{3},\qquad
+ E_{n,i}^{\rm flux}=\frac{F_i}{A_i}
+ \label{eq:flux-lumping}
+\end{align}
+とする。$b^{\rm vol}$ には、指定時の中和背景も含める。
+この残差には誘電体要素と自由表面電荷を入れない。
+法線は固体または外側からプラズマへ向く規約である。
+固定電位の行を消した行列を使うと境界残差を失うので、
+元の要素勾配と体積負荷から構成する。
+
+任意の平滑化は表面質量行列 $M_\Gamma$ による一回の作用
+\begin{equation}
+ \widetilde{\vect{E}}_n=\operatorname{diag}(A_i)^{-1}
+                         M_\Gamma\vect{E}_n^{\rm flux},\qquad
+ M_f=\frac{A_f}{12}
+ \begin{pmatrix}2&1&1\\1&2&1\\1&1&2\end{pmatrix}
+ \label{eq:flux-filter}
+\end{equation}
+である。質量行列の逆行列を解く手順ではなく、粒子が受ける場も変更しない。
+稜や異なる面の交点では複数法線の面積平均となり、共有節点を通じて異なる面群にも作用する。
+個々の面の法線に対応する一意なベクトル再構成ではないため、平滑化で点ごとの精度が
+必ず上がるとはいえない。
+
+\section{表示する面電荷と導体の電荷回収}
+誘電体の蓄積節点負荷を $Q_i$ とすると、表示用の密度と面電荷を
+\begin{equation}
+ \sigma_i=\frac{Q_i}{A_i},\qquad
+ \sigma_f=\frac13\sum_{i\in f}\sigma_i,\qquad Q_f=A_f\sigma_f
+ \label{eq:surface-display}
+\end{equation}
+と定義する。支持面の全体で $\sum_fQ_f=\sum_iQ_i$ を満たす。
+ただし節点を共有する面群の間で表示上の電荷が配分されるため、
+タグごとの実際の電流収支にはイベントの記録を用いる。
+
+浮遊導体では未縮約の節点残差
+\begin{equation}
+ R_i=(K\vect{\phi})_i-b_i^{\rm vol}-b_i^{\rm surf}
+ \label{eq:body-flux}
+\end{equation}
+を、導体面だけの lumped 面積で割って密度を回収する。
+ここではプラズマだけでなく誘電体を含む全材料の誘電率を使う。
+したがって、誘電体へ埋没した面も含めた導体面の積分が全電荷 $Q_b$ に一致する。
+この密度を次の場の計算に再入力しない。
+導体と誘電体の接触稜では表示上の lumping があり、特異な局所電場の精度保証ではない。
+
+\section{時間平均とエネルギー}
+表面の電位・電場は完了時刻の値を右端矩形則で積算する。
+平均窓とステップが部分的に重なる場合には、重なった時間だけ重み付けする。
+電流の窓内配分も同じ割合とするため、ステップ内で電流一定という暫定の近似がある。
+個々の衝突時刻を使った厳密な窓積分ではない。
+再開時に平均条件を変えた場合には、新しい平均期間を開始し、過去の標本を補わない。
+
+運動エネルギーと内部の場のエネルギーは
+\begin{equation}
+ K_{\rm p}=\sum_p\frac12m_pw_p|\vect{v}_p|^2,\qquad
+ U_{\rm int}=\frac12\sum_T\epsilon_T|T||\vect{E}_T|^2.
+ \label{eq:energy}
+\end{equation}
+自由空間では、式\eqref{eq:fem-bem-exterior}と同じ法線規約で
+\begin{equation}
+ U_{\rm ext}=-\frac12\int_{\Gamma_\infty}\phi\eta\dd A
+ \label{eq:exterior-energy}
+\end{equation}
+を加える。流入出の運動エネルギー、吸収、放出、反射の損失、
+滑り近似で除去した量を別々に記録する。
+電極電源の仕事や材料内部エネルギーまで含む閉じた保存量ではない。
+重み制御による変化も別に扱い、固定電位で評価した
+$\Delta\sum_p q_pw_p\phi_h(\vect{x}_p)$ を、別の場を解いて測ったエネルギー差と混同しない。
+
+\section{既存の検証記録から分かること}
+表\ref{tab:verification}は既存の検証記録を抜粋したものである。
+初期の有限要素試験と後から追加した導体試験は異なる作業版で行われている。
+本文作成時の全機能を一括して再検証した結果とは扱わない。
+記録の日付、対応する試験・データ、作業版の情報は付属資料に示す。
+\begin{table}[htbp]
+\centering
+\caption{既存の数値検証の例。新たな計算結果ではない。}
+\label{tab:verification}
+\begin{tabularx}{\textwidth}{p{34mm}YY}
+\toprule
+検証対象 & 記録された結果 & 解釈できる範囲 \\
+\midrule
+平面誘電体の電荷層 &
+電位の最大誤差 $2.89\times10^{-13}$ &
+平面の誘電率ジャンプと自由面電荷の符号 \\
+滑らかな Poisson 製造解 &
+電位 $L^2$ 収束次数 1.9297、電場 0.9729 &
+P1 の二次電位・一次勾配誤差と整合 \\
+一様磁場の旋回 &
+$\Delta t:0.02\to0.01$ で軌道誤差
+$2.1321\times10^{-5}\to5.33034\times10^{-6}$ &
+この滑らかな軌道における二次時間収束 \\
+同心接地球内の浮遊球 &
+厳密電位 0.5 に対し、細分化
+$n=4,8,12$ で 0.49340003、0.49830369、0.49923874 &
+等電位・全電荷拘束の格子収束 \\
+二つの同心導体 &
+容量行列の最大相対誤差 約0.1525\% &
+検証した幾何での相互誘導 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+同心球の比較値は、内球半径 $a$、外側接地球半径 $b$ の真空で
+\begin{equation}
+ V=\frac{Q}{4\pi}\left(\frac1a-\frac1b\right),
+ \qquad V_{\rm isolated}=\frac{Q}{4\pi a}
+ \label{eq:sphere-capacitance}
+\end{equation}
+から得られる。これは幾何と電荷拘束を検証する静電解であり、
+プラズマ中の浮遊電位の理論値ではない。
+同様に、放出個数や遮蔽面積の解析比較は指定された源の実装確認であって、
+材料係数や実地形の物理妥当性を保証しない。
+
+\section{研究ケースごとの収束確認}
+格子幅、時間刻み、粒子重み・個数を独立に変える。
+さらに表面三角形の幾何、自由空間境界までの距離、reservoir の測定層、
+照明率の標本数、線形求解の許容誤差を対象量に応じて調べる。
+滑らかな問題では P1 の電位 $L^2$ 誤差は二次、電場は一次を期待できるが、
+稜・尖点・材料接触で特異性があれば同じ次数を無条件に要求しない。
+
+時間解像度の指標には
+\begin{equation}
+ \omega_{\rm p}\Delta t,\qquad
+ \frac{|q_s||\vect{B}_0|}{m_s}\Delta t,\qquad
+ \frac{v_{\rm char}\Delta t}{h_{\min}},\qquad
+ \frac{h_{\min}}{\lambda_{\rm D}}
+ \label{eq:resolution}
+\end{equation}
+を用いる。複数要素を正しく歩けることと、大きな時間刻みで正確な力を受けることは別である。
+最小要素の期待占有数と粒子自身の場も、粗密境界の自己力・加熱の診断に用いる。
+
+平均と誤差を報告するときには、定常化を待つ期間、平均窓、時間相関、
+独立 seed を示す。分割した子粒子や同じ過渡過程の連続サンプルを独立とみなさない。
+導体電位だけでなく、電子・イオン電流、総電荷欠損、局所表面電場も比較する。
+rank 数変更と再開の比較は保存量・識別子・物理配列を分け、
+並列化で結果が変わらないかを調べる。小規模の一致だけでは大規模効率を示せない。

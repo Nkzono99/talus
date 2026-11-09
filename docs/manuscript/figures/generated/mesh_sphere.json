@@ -1,0 +1,35 @@
+{
+  "mesh": "docs/manuscript/figures/data/mesh_sphere.msh",
+  "mesh_sha256": "146bba25fdb5c85044517888fea3a27c6add53f2782223899d3197dee44dd7b2",
+  "nodes": 1115,
+  "tetrahedra": {
+    "Plasma": 4192,
+    "Dielectric": 1546
+  },
+  "volume": {
+    "Plasma": 0.9560492150598108,
+    "Dielectric": 0.04395078494018919
+  },
+  "interface_triangles": 762,
+  "shared_interface_triangles": 762,
+  "cutaway": {
+    "axis": "y",
+    "level": 0.5,
+    "selection": "cell centroid >= level; whole tetrahedra, no clipping",
+    "retained_tetrahedra": 2851,
+    "exposed_triangles": 600
+  },
+  "slice": {
+    "axis": "y",
+    "level": 0.5,
+    "polygons_by_vertex_count": {
+      "3": 573,
+      "4": 162
+    },
+    "area": {
+      "Plasma": 0.8491145372837996,
+      "Dielectric": 0.15088546271620193
+    }
+  },
+  "note": "Geometry only. The slice is not a separately generated 2D mesh."
+}

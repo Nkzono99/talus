@@ -1,0 +1,23 @@
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[ps diagram]
+ \fill[PSTeal!15] (0,0)--(12,0)--(12,1)--(6,1)--(6,3.5)--(4.8,3.5)--(4.8,1)--(0,1)--cycle;
+ \draw[thick] (0,1)--(4.8,1)--(4.8,3.5)--(6,3.5)--(6,1)--(12,1);
+ \draw[PSOrange,line width=2pt] (0.5,1)--(3.5,1);
+ \draw[PSBlue,line width=2pt] (7,1)--(10.5,1);
+ \foreach \x in {7.5,8.5,9.5} \node[ps dot,fill=PSBlue] at (\x,1) {};
+ \draw[ps arrow,PSOrange] (0.2,4.1)--(2.8,1.5)
+   node[midway,right] {光子 $\hat{\vect\ell}$};
+ \draw[ps arrow,PSBlue,dashed] (8.5,1.05)--(6.05,3.5);
+ \node[ps note] at (9.4,4.1) {光源へ向く検査 ray\\$-\hat{\vect\ell}$};
+ \node[ps note] at (2.3,0.2) {照明};
+ \node[ps note] at (9,0.2) {遮蔽};
+ \node[ps box,text width=110mm] at (6,-1.2)
+   {面平均照明率 $L_f$ で総放出率を調整\\
+    $\Gamma_{{\rm ph},f}=\Gamma_{\rm ph,0}\max(\vect n_\Omega\cdot\hat{\vect\ell},0)L_f$};
+\end{tikzpicture}
+\caption{遮蔽判定の模式図。光子の進行方向と検査 ray の方向は逆である。
+部分影を持つ面でも出生位置は面内一様であり、照明率は総放出数に掛ける。
+形状・照明境界は説明用で、数値解ではない。}
+\label{fig:shadow}
+\end{figure}

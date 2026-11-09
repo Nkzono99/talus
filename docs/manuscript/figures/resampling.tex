@@ -1,0 +1,22 @@
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[ps diagram]
+ \node[ps dot,fill=PSOrange,inner sep=3pt] at (0,2) {};
+ \node[ps note] at (0,2.7) {$w,\vect x,\vect v$};
+ \draw[ps arrow] (0.6,2)--(2.4,2) node[midway,above] {分割};
+ \foreach \y in {1.5,2.5} \node[ps dot,fill=PSOrange] at (3.2,\y) {};
+ \node[ps note] at (5.2,2) {$w/2,\ \vect x\pm\vect d$\\速度は同じ};
+ \foreach \x/\y in {0/0,0.4/-0.3,0.7/0.3,1/-0.1}
+   \node[ps dot,fill=PSBlue] at (\x,\y) {};
+ \draw[ps arrow] (1.5,0)--(3.3,0) node[midway,above] {併合};
+ \foreach \y in {-0.5,0.5} \node[ps dot,fill=PSBlue] at (4.1,\y) {};
+ \node[ps note] at (7,0) {$W/2,\ \bar{\vect x}\pm\vect d$\\
+   $\bar{\vect v}\pm(\xi_xs_x,\xi_ys_y,\xi_zs_z)$};
+ \node[ps box,text width=112mm] at (5,-2)
+   {同じセル・種の中で電荷、電荷中心、運動量、運動エネルギーを保存\\
+    分割後の相関と、併合による高次モーメントの変化は残る};
+\end{tikzpicture}
+\caption{粒子分割と二粒子併合の模式図。分割は二子の例を示す。
+図中の点の距離は速度分散や実際の位置変位の定量値を表さない。}
+\label{fig:resampling}
+\end{figure}
