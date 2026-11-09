@@ -59,8 +59,12 @@ void loading(MPI_Comm comm) {
   MPI_Allreduce(&fingerprint, &all_fingerprint, 1, MPI_UINT64_T, MPI_BXOR, comm);
   const auto number = p.count();
   const double difference = number / 2. - global_sum(expected_total, comm);
+  // Independent per-cell Bernoulli rounds, |X-E X|<=1. Bernstein's bound
+  // with L=log(2/1e-9): sqrt(2 V L)+2 L/3 gives two-sided risk <=1e-9.
+  const double log_tail = std::log(2e9);
+  const double rounding_bound = std::sqrt(2 * global_sum(variance, comm) * log_tail) + 2 * log_tail / 3;
   check(good && paired && small < 2 && large > 15 &&
-            std::abs(difference) < 5 * std::sqrt(global_sum(variance, comm)) &&
+            std::abs(difference) < rounding_bound &&
             std::abs(p.plasma_charge()) < 1e-12,
         "equal weights, neutral pairs, floor/Bernoulli counts on a graded mesh", comm);
   auto explicit_model = pair_model();
@@ -240,6 +244,16 @@ void average_window(MPI_Comm comm) {
            e.second.species[0].count[absorbed_event] == 5;
   }
   check(good, "partial timestep averaging start/reset and lifetime ledger", comm);
+  p.observables.override_options(p.observables.options, .5);
+  check(std::abs(p.observables.duration - .15) < 1e-14,
+        "identical restart diagnostics preserve integrals", comm);
+  p.observables.override_options({.1, 0, false}, .5);
+  good = p.observables.window_start == .5 && p.observables.duration == 0;
+  for (const auto &e : p.observables.faces)
+    good = good && e.second.integral == std::array<double, 4>{} &&
+           e.second.species[0].count[absorbed_event] == 5 &&
+           std::abs(e.second.species[0].charge[absorbed_event] + .5) < 1e-14;
+  check(good, "diagnostic_restart_override_resets_only_averages", comm);
   if (!rank) std::cout << "PASS surface_average_window_and_reset\n";
 }
 }

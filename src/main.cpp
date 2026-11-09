@@ -195,6 +195,7 @@ int main(int argc, char **argv) {
   const char help[] =
       "plasmasim: 3D electrostatic tetrahedral PIC with dielectric charging.\n"
       "-verify : numerical/MPI verification suite\n"
+      "-verify_physics : analytic particle/surface/source regression checks\n"
       "-mesh FILE : Gmsh 2.2 ASCII; otherwise generate a slab\n"
       "-distributed_mesh true -mesh_state FILE : reuse HDF5 mesh with fresh particles\n"
       "-n 8 -surface_amplitude 0.06 -grading 1.5 : generated slab mesh\n"
@@ -241,6 +242,12 @@ int main(int argc, char **argv) {
       std::cerr << "Performance warning: linked PETSc is a debug build; see "
                    "docs/performance.md for an optimized build.\n";
 #endif
+    if (flag("-verify_physics")) {
+      verification_options(allow_unused, true, false);
+      ps::verify_physics(PETSC_COMM_WORLD);
+      PetscFinalize();
+      return 0;
+    }
     if (flag("-verify_reservoirs")) {
       const auto directory = string_option("-verify_directory", "runs/reservoir-verification");
       verification_options(allow_unused, true, false);

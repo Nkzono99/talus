@@ -74,6 +74,8 @@ void verify_weights(MPI_Comm comm, const std::string &directory) {
   for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) {
     const auto &c = mesh.cells[ci];
     auto a = p.create_particle(ci, 0, c.center(), {.3, -.4, .7}, c.volume * .83);
+    a.end_kick = .007;
+    a.segment_electric = {.2, -.3, .4};
     p.particles.push_back(a);
   }
   std::vector<Moments> local_before;
@@ -88,6 +90,8 @@ void verify_weights(MPI_Comm comm, const std::string &directory) {
   bool jittered = false;
   for (const auto &a : p.particles) {
     require(ids.insert(a.id).second, "Duplicate split particle ID");
+    require(a.end_kick == .007 && a.segment_electric == V3{.2, -.3, .4},
+            "Split children lost the unfinished source/surface kick");
     const auto b = mesh.cells[a.cell].barycentric(a.x);
     for (double x : b)
       require(x >= -1e-14, "Split child left its tetrahedron");

@@ -326,6 +326,7 @@ void driven_pic(MPI_Comm comm, const std::string &directory) {
 }
 } // namespace
 void verify_extensions(MPI_Comm comm, const std::string &directory) {
+  verify_physics(comm);
   verify_reservoirs(comm, directory + "/reservoir");
   verify_weights(comm, directory + "/weights");
   verify_shadowing(comm);

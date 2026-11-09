@@ -377,6 +377,17 @@ std::array<double, 2> plasma_mode(int n, MPI_Comm comm, const std::string &direc
   auto m = test_mesh(n, comm, false);
   Field f(m);
   ParticleSet p(m);
+  Physics model;
+  Species electron;
+  electron.name = "electron";
+  electron.density = 0;
+  electron.ppc = 0;
+  Species ion = electron;
+  ion.name = "fixed_ion";
+  ion.charge = 1;
+  ion.mass = 1e30;
+  model.species = {electron, ion};
+  p.configure(model);
   for (std::size_t ci = 0; ci < m.cells.size(); ++ci)
     for (int q = 0; q < 4; ++q)
       for (int species = 0; species < 2; ++species) {
@@ -423,11 +434,12 @@ std::array<double, 2> plasma_mode(int n, MPI_Comm comm, const std::string &direc
       trace << step * dt << ',' << mode << ',' << std::cos(step * dt) << ',' << energy << std::endl;
     if (step == 160)
       break;
-    p.kick(f, .5 * dt);
-    p.drift(dt);
+    // Exercise the production API: a kick/drift-only oracle cannot detect a
+    // finish_step using E^n instead of the newly solved E^{n+1}.
+    p.advance(f, dt, step + 1);
     p.deposit(f);
     f.solve();
-    p.kick(f, .5 * dt);
+    p.finish_step(f);
   }
   if (m.rank == 0) {
     trace.close();

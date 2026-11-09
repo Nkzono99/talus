@@ -175,6 +175,23 @@ void distributed(MPI_Comm comm) {
   MPI_Allreduce(MPI_IN_PLACE,&births,1,MPI_UINT64_T,MPI_BXOR,comm);
   const auto count = p.count();
   check(count > 0, "photoelectron births exercise shadowed emission",comm);
+  // A face gets floor/ceil of Gamma*A*cos(theta)*lit*dt/w, with exact zero
+  // on dark faces. Increasing counts makes a missing fractional multiplier
+  // observable without a probabilistic tolerance or a lucky rounding draw.
+  auto flux_model = model;
+  flux_model.species[0].macro_weight /= 128;
+  ParticleSet flux(m); flux.configure(flux_model);
+  flux.inject_sources(field, .001, 1);
+  good = true;
+  for (const auto &c : m.cells) for (int f = 0; f < 4; ++f) {
+    if (!observable_face(c, f) || c.boundary[f] != 30) continue;
+    const auto &entry = flux.observables.faces.at(surface_key(c, f));
+    const double cosine = std::max(0., dot(c.outward(f), law.light_direction) / norm(law.light_direction));
+    const double expected = c.area(f) * cosine * entry.lit_fraction * .001 / flux.physics.species[0].macro_weight;
+    const double actual = entry.species[0].count[photo_event];
+    good = good && std::abs(actual - expected) <= 1. + 1e-10 && (expected > 0 || actual == 0);
+  }
+  check(good, "shadow_lit_fraction_weights_actual_births", comm);
   model.photo_shadowing = false;
   ParticleSet old(m); old.configure(model);
   good = true;
