@@ -8,6 +8,8 @@ struct CaseConfig::Data {
 };
 RawMesh case_kuhn(const toml::table &scene, bool validate_only=false);
 RawMesh case_builtin(const toml::table &scene, bool validate_only=false);
+bool case_builtin_rounded_features(const toml::table &scene);
+void case_builtin_auto_scope(const toml::table &scene);
 void validate_case_geometry(CaseConfig &config);
 std::string mesh_digest(const RawMesh &mesh);
 std::string distributed_mesh_digest(const Mesh &mesh);

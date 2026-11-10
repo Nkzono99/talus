@@ -1,0 +1,260 @@
+[
+  {
+    "seed": 1001,
+    "modes": [
+      "sphere:free",
+      "cylinder:free"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0592\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='sphere'\nname='b0'\ncenter=[0.232283,0.281048,0.6430439413496118]\nrotation=[0.0,0.0,0.0]\nsurface_model='conductor'\nradius=0.1178\n[[mesh.parts]]\nkind='cylinder'\nname='b1'\ncenter=[0.711888,0.761152,0.6856911569293612]\nrotation=[0.0,0.0,0.0]\nsurface_model='insulator'\nradius=0.1494\nheight=0.1277\n"
+  },
+  {
+    "seed": 1003,
+    "modes": [
+      "cylinder:free"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0575\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='cylinder'\nname='b0'\ncenter=[0.387303,0.484656,0.4694604047530934]\nrotation=[0.0,90.0,0.0]\nsurface_model='insulator'\nradius=0.1263\nheight=0.1974\n"
+  },
+  {
+    "seed": 1013,
+    "modes": [
+      "ellipsoid:free"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0560\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ellipsoid'\nname='b0'\ncenter=[0.563318,0.617329,0.28988803405074826]\nrotation=[0.0,0.0,0.0]\nsurface_model='insulator'\nradii=[0.1422,0.0449,0.1958]\n"
+  },
+  {
+    "seed": 1015,
+    "modes": [
+      "cylinder:float"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0670\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='cylinder'\nname='b0'\ncenter=[0.446185,0.459799,0.3801038857775523]\nrotation=[0.0,90.0,0.0]\nsurface_model='insulator'\nradius=0.1238\nheight=0.3338\n"
+  },
+  {
+    "seed": 1018,
+    "modes": [
+      "ellipsoid:float"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0569\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='ellipsoid'\nname='b0'\ncenter=[0.683806,0.589361,0.3639253465410907]\nrotation=[16.8,0.0,81.7]\nsurface_model='insulator'\nradii=[0.1815,0.0970,0.1726]\n"
+  },
+  {
+    "seed": 1019,
+    "modes": [
+      "cylinder:hover",
+      "box:hover"
+    ],
+    "generator": "gmsh",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0600\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='cylinder'\nname='b0'\ncenter=[0.212869,0.683543,0.14975271503432264]\nrotation=[0.0,90.0,0.0]\nsurface_model='insulator'\nradius=0.1254\nheight=0.2434\n[[mesh.parts]]\nkind='box'\nname='b1'\ncenter=[0.673820,0.467447,0.08924556955272339]\nrotation=[90.0,90.0,0.0]\nsurface_model='insulator'\nsize=[0.1379,0.1383,0.2925]\n",
+    "reason": "b0: ground gap below half the local surface_size"
+  },
+  {
+    "seed": 1031,
+    "modes": [
+      "box:free"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0686\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='box'\nname='b0'\ncenter=[0.478915,0.730061,0.19037374067475987]\nrotation=[90.0,90.0,90.0]\nsurface_model='insulator'\nsize=[0.1843,0.3957,0.4090]\n"
+  },
+  {
+    "seed": 1032,
+    "modes": [
+      "box:float"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0602\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='box'\nname='b0'\ncenter=[0.358119,0.434335,0.22716928107267664]\nrotation=[90.0,0.0,0.0]\nsurface_model='conductor'\nsize=[0.1432,0.1705,0.1429]\n"
+  },
+  {
+    "seed": 1036,
+    "modes": [
+      "sphere:free"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0640\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='sphere'\nname='b0'\ncenter=[0.395794,0.218921,0.3869974527238825]\nrotation=[0.0,0.0,0.0]\nsurface_model='conductor'\nradius=0.0481\n"
+  },
+  {
+    "seed": 1039,
+    "modes": [
+      "sphere:free",
+      "sphere:free"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0559\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='sphere'\nname='b0'\ncenter=[0.338976,0.429310,0.21116789104106587]\nrotation=[0.0,0.0,0.0]\nsurface_model='insulator'\nradius=0.0726\n[[mesh.parts]]\nkind='sphere'\nname='b1'\ncenter=[0.649070,0.404917,0.14028353034074525]\nrotation=[0.0,0.0,0.0]\nsurface_model='conductor'\nradius=0.0605\n"
+  },
+  {
+    "seed": 1042,
+    "modes": [
+      "box:float"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0671\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='box'\nname='b0'\ncenter=[0.421751,0.328014,0.39518978903162316]\nrotation=[90.0,90.0,0.0]\nsurface_model='insulator'\nsize=[0.2508,0.4489,0.3561]\n"
+  },
+  {
+    "seed": 1045,
+    "modes": [
+      "sphere:free"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0698\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='sphere'\nname='b0'\ncenter=[0.585696,0.674137,0.4644405767197769]\nrotation=[0.0,0.0,0.0]\nsurface_model='insulator'\nradius=0.1874\n"
+  },
+  {
+    "seed": 1048,
+    "modes": [
+      "sphere:hover",
+      "sphere:hover"
+    ],
+    "generator": "gmsh",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0689\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='sphere'\nname='b0'\ncenter=[0.226622,0.198829,0.08980178499387455]\nrotation=[0.0,0.0,0.0]\nsurface_model='insulator'\nradius=0.0817\n[[mesh.parts]]\nkind='sphere'\nname='b1'\ncenter=[0.833162,0.249618,0.12527324067037848]\nrotation=[0.0,0.0,0.0]\nsurface_model='insulator'\nradius=0.0976\n",
+    "reason": "b0: ground gap below half the local surface_size"
+  },
+  {
+    "seed": 1049,
+    "modes": [
+      "sphere:free"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0664\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='sphere'\nname='b0'\ncenter=[0.383902,0.535178,0.5554882014187511]\nrotation=[0.0,0.0,0.0]\nsurface_model='insulator'\nradius=0.0900\n"
+  },
+  {
+    "seed": 1056,
+    "modes": [
+      "ellipsoid:float"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0607\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='ellipsoid'\nname='b0'\ncenter=[0.772907,0.458703,0.42666232163223383]\nrotation=[54.3,6.1,0.0]\nsurface_model='conductor'\nradii=[0.1039,0.2045,0.2040]\n"
+  },
+  {
+    "seed": 1058,
+    "modes": [
+      "cylinder:rest",
+      "sphere:hover"
+    ],
+    "generator": "gmsh",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0638\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='cylinder'\nname='b0'\ncenter=[0.152201,0.843015,0.0375]\nrotation=[0.0,0.0,0.0]\nsurface_model='insulator'\nradius=0.0611\nheight=0.0750\n[[mesh.parts]]\nkind='sphere'\nname='b1'\ncenter=[0.692938,0.539667,0.12833445481570088]\nrotation=[0.0,0.0,0.0]\nsurface_model='insulator'\nradius=0.1056\n",
+    "reason": "b1: ground gap below half the local surface_size"
+  },
+  {
+    "seed": 1062,
+    "modes": [
+      "sphere:float"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0571\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='sphere'\nname='b0'\ncenter=[0.682866,0.247169,0.23486535018907678]\nrotation=[0.0,0.0,0.0]\nsurface_model='insulator'\nradius=0.1561\n"
+  },
+  {
+    "seed": 1065,
+    "modes": [
+      "box:free",
+      "ellipsoid:free"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0625\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='box'\nname='b0'\ncenter=[0.153046,0.397303,0.34831358571856313]\nrotation=[90.0,0.0,90.0]\nsurface_model='insulator'\nsize=[0.3313,0.2452,0.1132]\n[[mesh.parts]]\nkind='ellipsoid'\nname='b1'\ncenter=[0.703149,0.510499,0.24068615103033403]\nrotation=[0.0,51.3,53.2]\nsurface_model='conductor'\nradii=[0.0624,0.0605,0.1185]\n"
+  },
+  {
+    "seed": 1071,
+    "modes": [
+      "sphere:rest"
+    ],
+    "generator": "gmsh",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0608\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='sphere'\nname='b0'\ncenter=[0.663936,0.468144,0.1668]\nrotation=[0.0,0.0,0.0]\nsurface_model='insulator'\nradius=0.1668\n",
+    "reason": "b0: curved point/line contact with ground requires gmsh"
+  },
+  {
+    "seed": 1078,
+    "modes": [
+      "sphere:float"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0587\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='sphere'\nname='b0'\ncenter=[0.622057,0.443794,0.3181739034861394]\nrotation=[0.0,0.0,0.0]\nsurface_model='insulator'\nradius=0.0936\n"
+  },
+  {
+    "seed": 1079,
+    "modes": [
+      "ellipsoid:free"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0657\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ellipsoid'\nname='b0'\ncenter=[0.535957,0.425192,0.36758108877346785]\nrotation=[72.9,30.6,41.7]\nsurface_model='insulator'\nradii=[0.2041,0.1951,0.1520]\n"
+  },
+  {
+    "seed": 1083,
+    "modes": [
+      "ellipsoid:float"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0598\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='ellipsoid'\nname='b0'\ncenter=[0.593392,0.610734,0.44387409931641264]\nrotation=[87.8,6.8,86.9]\nsurface_model='insulator'\nradii=[0.0702,0.1628,0.1593]\n"
+  },
+  {
+    "seed": 1087,
+    "modes": [
+      "box:hover"
+    ],
+    "generator": "gmsh",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0603\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='box'\nname='b0'\ncenter=[0.688064,0.385280,0.19698918224994727]\nrotation=[90.0,0.0,0.0]\nsurface_model='insulator'\nsize=[0.3688,0.3624,0.3827]\n",
+    "reason": "b0: ground gap below half the local surface_size"
+  },
+  {
+    "seed": 1093,
+    "modes": [
+      "box:rest"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0572\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='box'\nname='b0'\ncenter=[0.497244,0.727722,0.0305]\nrotation=[0.0,0.0,0.0]\nsurface_model='conductor'\nsize=[0.4394,0.2362,0.0610]\n"
+  },
+  {
+    "seed": 1097,
+    "modes": [
+      "cylinder:free",
+      "box:free"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0643\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='cylinder'\nname='b0'\ncenter=[0.254118,0.774772,0.7796124542233749]\nrotation=[0.0,90.0,0.0]\nsurface_model='conductor'\nradius=0.1549\nheight=0.2589\n[[mesh.parts]]\nkind='box'\nname='b1'\ncenter=[0.782260,0.521405,0.17508419454141852]\nrotation=[0.0,90.0,0.0]\nsurface_model='insulator'\nsize=[0.1780,0.3172,0.1031]\n"
+  },
+  {
+    "seed": 1099,
+    "modes": [
+      "ellipsoid:free",
+      "ellipsoid:free"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0599\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ellipsoid'\nname='b0'\ncenter=[0.214151,0.241442,0.392561878918404]\nrotation=[0.0,26.4,0.0]\nsurface_model='conductor'\nradii=[0.1080,0.0556,0.0450]\n[[mesh.parts]]\nkind='ellipsoid'\nname='b1'\ncenter=[0.633398,0.846122,0.13965483214631977]\nrotation=[0.0,0.0,73.2]\nsurface_model='conductor'\nradii=[0.0781,0.0647,0.0665]\n"
+  },
+  {
+    "seed": 1102,
+    "modes": [
+      "cylinder:free",
+      "cylinder:free"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0560\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='cylinder'\nname='b0'\ncenter=[0.292473,0.250273,0.612320907225903]\nrotation=[90.0,0.0,0.0]\nsurface_model='conductor'\nradius=0.0990\nheight=0.1263\n[[mesh.parts]]\nkind='cylinder'\nname='b1'\ncenter=[0.788885,0.678740,0.6823857330327593]\nrotation=[0.0,0.0,0.0]\nsurface_model='insulator'\nradius=0.1409\nheight=0.3444\n"
+  },
+  {
+    "seed": 1011,
+    "modes": [
+      "cylinder:float",
+      "cylinder:float"
+    ],
+    "generator": "gmsh",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0330\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='cylinder'\nname='b0'\ncenter=[0.228705,0.237528,0.21995264624551436]\nrotation=[0.0,90.0,0.0]\nsurface_model='conductor'\nradius=0.0958\nheight=0.2920\n[[mesh.parts]]\nkind='cylinder'\nname='b1'\ncenter=[0.737843,0.466350,0.3064024413270694]\nrotation=[90.0,0.0,0.0]\nsurface_model='insulator'\nradius=0.1689\nheight=0.3988\n",
+    "reason": "cylinder cap extension intersects another body's cutting support"
+  },
+  {
+    "seed": 1060,
+    "modes": [
+      "ellipsoid:float",
+      "cylinder:float"
+    ],
+    "generator": "gmsh",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0545\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='ellipsoid'\nname='b0'\ncenter=[0.260975,0.280919,0.2303509289131332]\nrotation=[0.0,0.0,0.0]\nsurface_model='insulator'\nradii=[0.0598,0.0521,0.1238]\n[[mesh.parts]]\nkind='cylinder'\nname='b1'\ncenter=[0.730702,0.411609,0.3901990850193755]\nrotation=[0.0,90.0,0.0]\nsurface_model='insulator'\nradius=0.1726\nheight=0.2812\n",
+    "reason": "cylinder cap extension intersects another body's cutting support"
+  },
+  {
+    "seed": 1193,
+    "modes": [
+      "box:rest"
+    ],
+    "generator": "builtin",
+    "toml": "[domain]\nbox_min=[0.0,0.0,-0.3]\nbox_max=[1.0,1.0,1.0]\nperiodic_axes=['x','y']\n[mesh]\nsurface_size=0.0428\nbulk_size=0.18\nmax_tets=20000000\n[[mesh.parts]]\nkind='ground'\nname='ground'\n[[mesh.parts]]\nkind='box'\nname='b0'\ncenter=[0.366762,0.267422,0.07655000000000002]\nrotation=[0.0,90.0,90.0]\nsurface_model='insulator'\nsize=[0.1531,0.3714,0.2470]\n"
+  }
+]
