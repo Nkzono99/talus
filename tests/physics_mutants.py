@@ -131,3 +131,6 @@ one("I103", "unknown TOML key ignored", "src/case.cpp", 'require(spec,"Unknown c
 one("I104", "top surface maps to bottom tag", "src/case_mesh.cpp", 'boundary=="open"?50:11', 'boundary=="open"?50:10', "case")
 one("I105", "amu mass factor off by 10", "src/case.cpp", 'return me/1.66053906660e-27;', 'return me/1.66053906660e-26;', "case")
 one("I106", "solver.petsc passthrough dropped", "src/case.cpp", 'set_option(c,"-"+name,petsc_value(*node,spec,1,key),key);continue;', 'continue;', "case")
+one("I201", "builtin snapping disabled", "src/case_builtin.cpp", 'alpha_long=.21509, alpha_short=.35900', 'alpha_long=0, alpha_short=0', "builtin")
+one("I202", "builtin interface tag dropped", "src/case_builtin.cpp", 'raw.faces[f]=tag(a==0?b:b==0?a:material(a)==0?a:b);', 'raw.faces[f]=20;', "builtin")
+one("I203", "builtin sphere inside test reversed", "src/case_builtin.cpp", 'return norm(q)-1;', 'return 1-norm(q);', "builtin")

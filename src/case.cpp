@@ -302,12 +302,13 @@ CaseConfig CaseConfig::read(const std::string &filename) {
   // a referenced surface or the physical length scale invalidates its cache.
   std::string external;
   if(auto parts=mesh["parts"].as_array())for(auto &p:*parts)if(auto file=(*p.as_table())["path"].value<std::string>())external+=file_sha256(resolve_path(c.path,*file));
-  if(c.mesh_mode=="kuhn")c.make_mesh(true);
-  c.cache_key=sha256("plasmasim-mesh-v1\n"+canonical(*c.data->scene["domain"].node())+canonical(mesh)+external);
+  if(c.mesh_mode=="kuhn"||c.mesh_mode=="builtin")c.make_mesh(true);
+  c.cache_key=sha256((c.mesh_mode=="builtin"?"plasmasim-builtin-v1\n":"plasmasim-mesh-v1\n")+canonical(*c.data->scene["domain"].node())+canonical(mesh)+external);
   return c;
 }
-bool CaseConfig::generates_mesh()const {return data&&mesh_mode=="kuhn"&&!options.count("-mesh")&&!options.count("-mesh_state");}
+bool CaseConfig::generates_mesh()const {return data&&(mesh_mode=="kuhn"||mesh_mode=="builtin")&&!options.count("-mesh")&&!options.count("-mesh_state");}
 RawMesh CaseConfig::make_mesh(bool validate_only)const {
+  if(mesh_mode=="builtin")return case_builtin(data->scene,validate_only);
   if(!data->scene["mesh"]["grid_in_metres"].value_or(false))return case_kuhn(data->scene,validate_only);
   require(units.density_m3>0,"grid_in_metres requires normalization and physical length keys");
   const auto check_lengths=[&](auto &&self,const toml::table &table,const std::string &path)->void {
@@ -352,6 +353,7 @@ std::string CaseConfig::json()const {
   for(auto &[k,v]:units.scales)scales.insert(k,v);
   result.insert("options",opts);result.insert("sources",sources_table);result.insert("surfaces",surface_table);result.insert("scales",scales);
   result.insert("scene",data->scene);result.insert("case_sha256",case_sha256);result.insert("cache_key",cache_key);result.insert("mesh_mode",mesh_mode);
+  result.insert("generator_used",mesh_mode);result.insert("generator_reason",generator_reason);
   std::ostringstream out;out<<toml::json_formatter(result);return out.str();
 }
 CaseArguments::CaseArguments(int argc,char **argv) {
@@ -396,8 +398,11 @@ void CaseArguments::apply() {
 }
 void CaseConfig::write_resolved(const std::string &output,const std::map<std::string,std::string> &final,const std::map<std::string,std::string> &origins)const {
   toml::table result;
-  result.insert("case_sha256",case_sha256);result.insert("mesh_sha256",mesh_sha256);result.insert("mesh_cache_key",cache_key);result.insert("generator_version","plasmasim-mesh-v1");
+  const auto supplied=[&](const char *key){auto it=final.find(key);return it!=final.end()&&!it->second.empty();};
+  const bool external=supplied("-mesh_state")||supplied("-restart")||(supplied("-mesh")&&(!origins.count("-mesh")||origins.at("-mesh")!="case:mesh cache"));
+  result.insert("case_sha256",case_sha256);result.insert("mesh_sha256",mesh_sha256);result.insert("mesh_cache_key",cache_key);result.insert("generator_version",!external&&mesh_mode=="builtin"?"plasmasim-builtin-v1":"plasmasim-mesh-v1");
   result.insert("mesh_hash_kind",mesh_hash_kind);
+  result.insert("generator_used",external?"external":mesh_mode);result.insert("generator_reason",external?"mesh/restart input overrides case generation":generator_reason);
   result.insert("input",data?data->input:toml::table{});
   if(data) {
     result.insert("geometry_normalized",data->scene);

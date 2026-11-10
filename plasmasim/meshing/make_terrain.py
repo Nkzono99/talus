@@ -260,8 +260,14 @@ def _normalize_scene(path, raw):
             raise ValueError('Kuhn mode supports only rectangular_pit, trench and step without rim rounding')
         normalized.append(item)
         names[name] = item
-    return {'domain': domain, 'ground': ground, 'mesh': mesh, 'features': normalized,
-            'units': {'length_unit': unit, 'lambda_D_m': ld, 'input_to_normalized': factor}}
+    result = {'domain': domain, 'ground': ground, 'mesh': mesh, 'features': normalized,
+              'units': {'length_unit': unit, 'lambda_D_m': ld, 'input_to_normalized': factor}}
+    if raw.get('bodies'):
+        from .make_geometry import _normalize_scene as normalize_bodies
+        result['bodies']=normalize_bodies(path,{'domain':{'min':[domain['x'][0],domain['y'][0],domain['z_bottom']],
+            'max':[domain['x'][1],domain['y'][1],domain['z_top']]},
+            'mesh':{k:mesh[k] for k in ('surface_size','bulk_size','distance_min','distance_max')},'objects':raw['bodies']})['objects']
+    return result
 
 
 def volumes(entities):
@@ -346,6 +352,14 @@ def build_occ(scene):
             ground = _round_rim(ground, f, tolerance)
             info.pop('analytic_excavation_volume', None)
         details.append(info)
+    for obj in scene.get('bodies',[]):
+        tags,info=_object_volumes(obj)
+        for v in tags:
+            bounds=occ.getBoundingBox(3,v)
+            if bounds[0]<=x0 or bounds[1]<=y0 or bounds[2]<=bottom or bounds[3]>=x1 or bounds[4]>=y1 or bounds[5]>=top:
+                raise ValueError(f"{obj['name']}: body must be inside terrain domain")
+        feature=dict(obj,material='dielectric' if obj.get('surface_model','insulator')=='insulator' else 'hole',boundary_tag=obj.get('boundary_tag',30))
+        objects.append((feature,[(3,v) for v in tags]));details.append({**obj,**info})
     # Fragment all sources together. Overlap with the ground is intentional;
     # all interfaces are shared, and holes take precedence in buried portions.
     domain = (3, occ.addBox(x0, y0, bottom, x1-x0, y1-y0, top-bottom))
