@@ -1,3 +1,4 @@
+#include "plasmasim/options.hpp"
 #include "plasmasim/field.hpp"
 #include "plasmasim/exterior.hpp"
 #include "plasmasim/distributed.hpp"
@@ -12,7 +13,7 @@ void configure_initial_guess(KSP solver, bool production_default) {
   PS_PETSC(KSPGetType(solver, &type));
   const std::string option = "-" + std::string(prefix ? prefix : "") + "ksp_initial_guess_nonzero";
   PetscBool set = PETSC_FALSE, value = PETSC_FALSE;
-  PS_PETSC(PetscOptionsGetBool(nullptr, nullptr, option.c_str(), &value, &set));
+  PS_PETSC(ps::OptionsGetBool(nullptr, nullptr, option.c_str(), &value, &set));
   const bool uses_guess = std::string(type) != KSPPREONLY;
   require(!(set && value && !uses_guess), option + " true is incompatible with preonly; use false or an iterative KSP");
   if (!set && production_default)
@@ -256,7 +257,14 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
   PS_PETSC(PCSetType(pc, PCGAMG));
   PS_PETSC(PCSetCoordinates(pc, 3, algebra_owned, coordinates.data()));
   PS_PETSC(KSPSetFromOptions(ksp));
+  PetscInt direct_max_dofs=0;
+  PS_PETSC(ps::OptionsGetInt(nullptr,nullptr,"-direct_max_dofs",&direct_max_dofs,nullptr));
+  require(direct_max_dofs>=0,"-direct_max_dofs must be nonnegative");
+  const char *pc_type=nullptr;PS_PETSC(PCGetType(pc,&pc_type));
+  PetscInt direct_rows=0;PS_PETSC(MatGetSize(system,&direct_rows,nullptr));
+  require(direct_max_dofs==0||(std::string(pc_type)!=PCLU&&std::string(pc_type)!=PCCHOLESKY)||direct_rows<=direct_max_dofs,"Direct solver exceeds -direct_max_dofs");
   configure_initial_guess(ksp, options.warm_start);
+  record_solver_options(ksp);
   PS_PETSC(KSPSetErrorIfNotConverged(ksp, PETSC_TRUE));
   refresh_mesh();
   clear_load();

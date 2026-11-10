@@ -1,0 +1,84 @@
+#:schema ../schemas/plasmasim.schema.json
+# 旧 .opts と同じ規格化値。物理単位の例は cavity_*.toml を参照。
+[mesh]
+
+[[mesh.parts]]
+kind = "slab"
+name = "interface"
+generator = "auto"
+n = 8
+surface_amplitude = 0.06
+grading = 1.5
+
+[run]
+steps = 200
+dt = 0.002
+
+[fields]
+epsilon_r = 4.0
+magnetic = [0.0, 0.0, 0.5]
+
+[particles]
+
+[[particles.species]]
+name = "electron"
+charge_e = -1.0
+mass_me = 1.0
+
+[particles.species.distribution]
+density = 1.0
+temperature = [0.5, 0.5, 1.0]
+drift_velocity = [0.1, 0.0, -0.2]
+
+[particles.species.sampling]
+ppc = 8
+weight = 2e-05
+
+[particles.species.inflow]
+surfaces = ["top"]
+
+[[particles.species]]
+name = "ion"
+charge_e = 1.0
+mass_me = 1836.0
+
+[particles.species.distribution]
+density = 1.0
+temperature = [0.1, 0.1, 0.2]
+drift_velocity = [0.02, 0.0, -0.02]
+
+[particles.species.sampling]
+ppc = 8
+weight = 2e-05
+
+[particles.species.inflow]
+surfaces = ["top"]
+
+[surfaces]
+
+[surfaces.interface]
+specular = 0.1
+diffuse = 0.1
+backscatter = 0.05
+energy_loss = 0.2
+
+[surfaces.interface.emission]
+species = "electron"
+photo_flux = 0.05
+photo_temperature = 0.2
+thermal_flux = 0.01
+thermal_temperature = 0.1
+sun_direction = [0.0, 0.0, -1.0]
+yield_max = 0.5
+yield_peak_energy = 2.0
+yield_threshold = 0.1
+secondary_temperature = 0.1
+
+[balance]
+every = 20
+
+[output]
+format = "hdf5"
+every = 50
+checkpoint_every = 20
+dir = "runs/driven_charging"

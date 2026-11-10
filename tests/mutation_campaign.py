@@ -19,6 +19,7 @@ import time
 from physics_mutants import MUTANTS
 
 SUITES = {
+    "case": ("-verify_case", "CASE VERIFICATIONS PASSED"),
     "averages": ("-verify_averages", "EMA VERIFICATIONS PASSED"),
     "physics": ("-verify_physics", "PASS analytic_physics"),
     "verify": ("-verify", "ALL VERIFICATIONS PASSED"),
@@ -78,7 +79,7 @@ def main():
     private.mkdir()
     # Never copy .git, builds, outputs or another session's manuscript. These
     # sources are frozen before any mutant; the user's working tree is read-only.
-    for name in ("src", "include", "third_party", "scripts", "tests", "plasmasim", "tools", "cases"):
+    for name in ("src", "include", "third_party", "scripts", "tests", "plasmasim", "tools", "cases", "schemas", "docs"):
         shutil.copytree(source / name, private / name,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".git"))
     for name in ("CMakeLists.txt", "pyproject.toml"):
@@ -105,6 +106,7 @@ def main():
         begin = time.monotonic()
         env = dict(os.environ, OMP_NUM_THREADS=str(threads), PYTHONDONTWRITEBYTECODE="1")
         env["PYTHONPATH"] = str(private) + os.pathsep + env.get("PYTHONPATH", "")
+        env["PLASMASIM_CASE_TOOL"] = str(build / "plasmasim-case")  # Python suites resolve cases with this build
         with (directory / "log.txt").open("w") as stream:
             result = subprocess.run(cmd, cwd=directory, env=env, stdout=stream, stderr=subprocess.STDOUT)
         log = (directory / "log.txt").read_text()
@@ -122,7 +124,7 @@ def main():
                              threads=args.jobs)
             if record["returncode"]:
                 raise RuntimeError("Configure failed: " + record["log"])
-        record, log = run(name + "-build", ["cmake", "--build", build, "--target", "plasmasim", "-j", args.jobs], threads=args.jobs)
+        record, log = run(name + "-build", ["cmake", "--build", build, "--target", "plasmasim", "plasmasim-case", "-j", args.jobs], threads=args.jobs)
         if record["returncode"]:
             raise RuntimeError("Build failed (not a kill): " + record["log"])
 

@@ -8,10 +8,11 @@ version = "0.1.0"
 description = "Lazy readers, exact tetrahedral sampling and plots for plasmasim"
 readme = "docs/python_package.md"
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.22", "h5py>=3.7", "matplotlib>=3.5", "Pillow>=9"]
+dependencies = ["numpy>=1.22", "h5py>=3.7", "matplotlib>=3.5", "Pillow>=9", "jsonschema>=4", "tomli>=2; python_version < '3.11'"]
 
 [project.optional-dependencies]
 pyvista = ["pyvista>=0.42"]
+mesh = ["gmsh>=4.11"]
 
 [project.scripts]
 plasmasimx = "plasmasim.cli:main"
@@ -19,3 +20,6 @@ plasmasimx = "plasmasim.cli:main"
 [tool.setuptools.packages.find]
 include = ["plasmasim*"]
 
+
+[tool.setuptools.package-data]
+plasmasim = ["data/*.json", "data/*.toml"]

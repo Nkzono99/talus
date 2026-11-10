@@ -63,8 +63,8 @@ one("N24", "B SEE parent order depends on resident ordering", "src/particles.cpp
 one("N25", "F4 split loses remaining kick", "src/weights.cpp", "child.end_kick = parent.end_kick;", "child.end_kick = 0;", "weights")
 one("N26", "F4 restart starts averaging in the past", "src/surface.cpp", "window_start = std::max(time, std::max(0., next.average_start));", "window_start = std::max(0., next.average_start);", "extensions")
 one("N27", "F4 restart discards lifetime events", "src/surface.cpp", "options = next;", "for (auto &e : faces) for (auto &s : e.second.species) s.count = {};\n  options = next;", "extensions")
-one("N28", "F3 terrain plasma/solid materials interchanged", "scripts/terrain_mesh.py", "materials = np.tile(mat.ravel()[keep], 6)", "materials = 3 - np.tile(mat.ravel()[keep], 6)", "terrain")
-one("N29", "F3 dielectric interface tagged as absorbing wall", "scripts/terrain_mesh.py", "quad(axis, plane, interface, 30)", "quad(axis, plane, interface, 20)", "terrain")
+one("N28", "F3 terrain plasma/solid materials interchanged", "plasmasim/meshing/terrain_mesh.py", "materials = np.tile(mat.ravel()[keep], 6)", "materials = 3 - np.tile(mat.ravel()[keep], 6)", "terrain")
+one("N29", "F3 dielectric interface tagged as absorbing wall", "plasmasim/meshing/terrain_mesh.py", "quad(axis, plane, interface, 30)", "quad(axis, plane, interface, 20)", "terrain")
 one("E01", "EMA linear instead of exponential alpha", "src/averages.cpp", "return -std::expm1(-interval / tau);", "return interval / tau;", "averages")
 one("E02", "EMA missing decay of past samples", "src/averages.cpp", "sum = (1 - a) * sum + a * input;", "sum = sum + a * input;", "averages")
 one("E03", "EMA bias correction omitted", "include/plasmasim/averages.hpp", "weight > 0 ? sum / weight : 0", "weight > 0 ? sum : 0", "averages")
@@ -124,3 +124,10 @@ one("P209", "P2 source finalization reverses external charge", "src/sources.cpp"
     "external_charge += birth.charge;", "external_charge -= birth.charge;", "hybrid")
 one("P210", "P2 source finalization reverses floating emission charge", "src/sources.cpp",
     "floating_charge.at(tag) += -birth.charge;", "floating_charge.at(tag) -= -birth.charge;", "physics")
+
+one("I101", "case physical time factor doubled", "src/case.cpp", '{"time",time}', '{"time",2*time}', "case")
+one("I102", "case file overrides the command line", "src/case.cpp", 'final[k]=v;origins[k]="command line";', 'if(!final.count(k))final[k]=v;origins[k]="command line";', "case")
+one("I103", "unknown TOML key ignored", "src/case.cpp", 'require(spec,"Unknown case key: "+key);', 'if(!spec)continue;', "case")
+one("I104", "top surface maps to bottom tag", "src/case_mesh.cpp", 'boundary=="open"?50:11', 'boundary=="open"?50:10', "case")
+one("I105", "amu mass factor off by 10", "src/case.cpp", 'return me/1.66053906660e-27;', 'return me/1.66053906660e-26;', "case")
+one("I106", "solver.petsc passthrough dropped", "src/case.cpp", 'set_option(c,"-"+name,petsc_value(*node,spec,1,key),key);continue;', 'continue;', "case")

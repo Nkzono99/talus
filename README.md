@@ -46,7 +46,7 @@ MPI 領域分割と rank 内 OpenMP に対応し、組込メッシュは初期�
 
 ## ビルド
 
-依存は CMake >= 3.16、C/C++17、MPI、**real double PETSc >= 3.22**、
+依存は CMake >= 3.16、C/C++17、MPI、OpenSSL Crypto（SHA256）、**real double PETSc >= 3.22**、
 **parallel HDF5 C library >= 1.10**、OpenMP 対応 C++ compiler と pkg-config。
 OpenMP は既定で有効。MPI のみでビルドする場合は `-DPLASMASIM_OPENMP=OFF`。
 Python はメッシュ生成・境界の前処理・比較・図の作成に使う。
@@ -61,7 +61,7 @@ cmake --build build -j4
 PETSc が見つからない場合は、インストール先の `lib/pkgconfig` を
 `PKG_CONFIG_PATH` に追加する。PETSc、HDF5、C/C++ の MPI 実装を合わせる。
 HDF5 が見つからない場合は `-DHDF5_ROOT=/path/to/parallel-hdf5` を指定する。
-PCGは本家ヘッダーをcommit固定で同梱しており、追加インストールやビルド時の通信は不要。
+PCG と TOML parser toml++ 3.4.0 はライセンス付きヘッダーを固定版で同梱しており、追加インストールやビルド時の通信は不要。
 IntelLLVMでは本体とコアライブラリに `-fp-model=precise` を指定し、NaN/Inf入力を拒否する。
 custom PETScは `-DPETSC_DIR=PREFIX` / `-DPETSC_ARCH=ARCH` または
 `-DPETSC_PKGCONFIG_DIR=DIR` で選べる。`-DPLASMASIM_XHOST=ON` はIntel CPU最適化の
@@ -69,33 +69,32 @@ custom PETScは `-DPETSC_DIR=PREFIX` / `-DPETSC_ARCH=ARCH` または
 [性能設定](docs/performance.md)を参照。
 
 KUDPC ではログインノードからコンパイル・テスト・解析を直接実行しない。
-この checkout で確認した環境は SysC、PrgEnvIntel/2023、PETSc 3.22.4、parallel HDF5 1.12.2。
-`scripts/kudpc_env.sh` はその環境を設定する。
+この変更で確認した環境は SysB gr20001b、PrgEnvIntel/2023、PETSc 3.22.4、parallel HDF5 1.12.2。
+`scripts/kudpc_check_job.py` は SysB に sbatch で投入し、計算ノードで環境を設定して `srun --mpi=pmi2` を実行する。
 
 ```bash
 export PLASMASIM_ROOT="$PWD"
-source scripts/kudpc_env.sh
 hostname
+module switch SysG SysB # 現在 SysG の場合
 module list
 spartition
 qgroup
-# gr20001c が現在も利用可能であることを上の出力で確認する。
-tssrun -p gr20001c -t 0:10:00 --rsc p=1:t=4:c=4 \
-  bash -lc 'cd "$PLASMASIM_ROOT" && source scripts/kudpc_env.sh && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=mpiicc -DCMAKE_CXX_COMPILER=mpiicpx && cmake --build build -j4'
+python3 scripts/kudpc_check_job.py --threads 4 --minutes 10 --workdir "$PWD/runs/build-job" -- \
+  bash -c 'cmake -S "$PLASMASIM_ROOT" -B "$PLASMASIM_ROOT/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=mpiicc -DCMAKE_CXX_COMPILER=mpiicpx && cmake --build "$PLASMASIM_ROOT/build" -j4'
 ```
 
 ## 誘電体表面の帯電を計算する
 
 ```bash
 # 通常の MPI 環境 / 計算ノード
-mpiexec -n 4 ./build/plasmasim -options_file cases/dielectric.opts
+mpiexec -n 4 ./build/plasmasim -case cases/dielectric.toml
 # MPI 2 ranks × OpenMP 4 threads。launcher 側でも各 rank に 4 cores を割り当てる。
 OMP_NUM_THREADS=4 OMP_PLACES=cores OMP_PROC_BIND=close \
-  mpiexec -n 2 ./build/plasmasim -options_file cases/dielectric.opts -output runs/hybrid
+  mpiexec -n 2 ./build/plasmasim -case cases/dielectric.toml -o runs/hybrid
 
-# KUDPC: tssrun 自体が MPI rank を起動する。
-tssrun -p gr20001c -t 0:10:00 --rsc p=4:t=1:c=1 \
-  bash -lc 'cd "$PLASMASIM_ROOT" && source scripts/kudpc_env.sh && ./build/plasmasim -options_file cases/dielectric.opts'
+# KUDPC: foreground controller が各 MPI 実行を独立した batch step へ送る。
+python3 scripts/kudpc_check_job.py --ranks 4 --threads 1 --minutes 10 --workdir "$PWD/runs/dielectric-job" -- \
+  "$PWD/build/plasmasim" -case "$PWD/cases/dielectric.toml" -o "$PWD/runs/dielectric"
 ```
 
 既定の例は [0,1]³ の箱で、下側に誘電体、上側に有限の電子・イオン集団を置く。
@@ -115,45 +114,11 @@ cell index・通常粒子のrouting・出生確定をOpenMPで処理し、診断
 自由空間境界は既定の密行列方式と `-bem_matrix_free true` の省メモリ方式を選べる。
 後者でも面対積分の計算量 O(Nboundary²) は残るため、大規模化には高速化が必要。
 
-主要なオプション:
-
-| オプション | 既定値 | 意味 |
-|---|---:|---|
-| `-mesh` | 省略 | 外部 Gmsh 2.2 ASCII。省略時は組込 slab |
-| `-distributed_mesh` | true | 組込 slab を root に集めず分散生成 |
-| `-mesh_state` | 省略 | HDF5 の幾何・材料・境界を分散読込し、新規粒子で開始 |
-| `-n` | 8 | slab の各方向の分割数。2 以上の偶数 |
-| `-surface_amplitude` | 0.06 | slab 界面の高さ変化 |
-| `-grading` | 1.5 | 界面近傍への mesh 集中。1 は各材料内で等間隔 |
-| `-epsilon` | 4 | 誘電体の相対誘電率 |
-| `-ppc` | 8 | 初期 plasma tetra 当たり・species 当たりの粒子数 |
-| `-density` | 1 | n/n0 |
-| `-weight_control` | `none` | `split` / `split_merge` で細分化セルの重みを制御。同雑音費用の測定から既定は無効を維持。 [設定・保存則・測定結果](docs/weight_control.md) |
-| `-weight_target_ppc` / `-weight_every` | 8 / 1 | 基準密度での目標占有数 / drift後の制御周期 |
-| `-ion_mass` | 1836 | mi/me |
-| `-ion_temperature` | 0.1 | Ti/T0 |
-| `-dt` / `-steps` | 0.005 / 20 | 規格化時間刻み / step 数 |
-| `-seed` | 42 | rank 数に依存しない初期乱数 seed |
-| `-voltage_bottom` / `-voltage_top` | 0 / 0 | tag 10 / 11 の固定電位 |
-| `-output` | `runs/demo` | 出力先。ケースごとに別ディレクトリを指定 |
-| `-output_every` | 0 | 0 は最終 step のみ。正なら指定間隔も出力 |
-| `-output_format` | `hdf5` | collective HDF5 + XDMF。`vtk` / `both` も可 |
-| `-checkpoint_every` | 0 | 正なら追加の HDF5 保存間隔 |
-| `-ema_tau` / `-ema_start` / `-ema_every` | 0 / 0 / 1 | 指数平均の時定数 / 開始時刻 / 更新step間隔。tau=0は無効。[平均量・再開・Python](docs/averaging.md) |
-| `-restart` | 省略 | 完了した `.h5` から再開。`-steps` は絶対最終 step |
-| `-periodic` | `0,0,0` | x/y/z の対応面を周期化 |
-| `-free_space` | false | 外側の閉境界で外部 Laplace 問題を結合。内部の穴の導体タグ・電位は維持 |
-| `-floating_tags` | なし | 浮遊導体の面タグ（例 `12,13`）、1タグにつき1電位 |
-| `-floating_<tag>_charge` | 0 | 導体の初期全自由電荷。吸収・放出で更新 |
-| `-allow_unused_options` | false | trueなら未使用・モード不適合オプションを警告にして続行 |
-| `-bem_matrix_free` | false | 境界行列を保存せず、rank 間の巡回データから演算 |
-| `-balance_initial` | true | 初期粒子数に応じて担当要素を調整 |
-| `-balance_every` | 20 | 実行途中の負荷確認間隔。0 で無効 |
-| `-balance_threshold` | 1.15 | 最大 rank / 平均のコスト不均衡の下限 |
-| `-balance_walk_weight` | 1 | 直前のセル訪問数による粒子コスト。0 で従来の粒子数モデル |
-
-すべて規格化単位。[SI との対応](docs/design.md#物理モデルと単位)を確認してから
-物理的な長さ・温度・密度を設定する。dt、局所格子幅、粒子数の収束は別々に調べる。
+ケースは [物理単位 TOML](docs/cases.md) で記述する。全キー・既定値・単位・モードは
+[生成されたパラメータ一覧](docs/reference/Parameters.md) と `plasmasim -help` を参照。
+最初に使う option は `-case CASE.toml`、`-o OUTPUT`、`-steps N`、`-restart FILE`、
+solver の一時上書き `-ksp_rtol VALUE`。`plasmasim case.toml` と `--version` も使える。
+既存 `.opts` と CLI の規格化値は引き続き有効。
 
 負荷分散は要素数と粒子数を重み付けした Morton 分割を使い、帯電した面も要素と
 一緒に移す。場の行列と AMG は再利用する。重み・移送抑制条件・比較用の無効化は

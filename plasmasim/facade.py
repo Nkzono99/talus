@@ -323,6 +323,18 @@ class Run:
         self.summaries = tuple(io.read_key_values(path / "summary.txt") for path in self.paths)
         self.summary = self.summaries[-1]
         self.states = States(self.paths, self.configs)
+        for directory in self.paths:
+            resolved = directory / "case.resolved.toml"
+            if resolved.exists():
+                try:
+                    import tomllib
+                except ImportError:
+                    import tomli as tomllib
+                normalization = tomllib.loads(resolved.read_text()).get("normalization", {})
+                if density_m3 is None:
+                    density_m3 = normalization.get("number_density_m3")
+                if electron_temperature_eV is None:
+                    electron_temperature_eV = normalization.get("temperature_ev")
         if lambda_D_m is None:
             for directory, config in zip(self.paths, self.configs):
                 source = config.get("input_mesh")
