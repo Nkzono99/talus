@@ -15,6 +15,7 @@ struct CaseConfig {
   std::shared_ptr<Data> data;
   CaseUnits units;
   std::string path, input_text, case_sha256, mesh_sha256, mesh_hash_kind, cache_key, mesh_mode;
+  std::string generator_reason;
   std::map<std::string,std::string> options, sources;
   std::map<std::string,int> surfaces;
   static CaseConfig read(const std::string &path);

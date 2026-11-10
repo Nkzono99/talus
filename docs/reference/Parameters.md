@@ -249,7 +249,7 @@
 | — | mesh.boundaries.sides | string | sides | none | case | 側面の表面名 |
 | — | mesh.parts.<i>.name | string | part<i> | none | case | 表面・形状の名前 |
 | — | mesh.parts.<i>.kind | string | required | none | case | ground/slab/rectangular_pit/trench/step/crater/boulder/obj/sphere/ellipsoid/cylinder/box |
-| — | mesh.parts.<i>.generator | string | auto | none | case | auto/gmsh/builtin（現版の単純物体は gmsh） |
+| — | mesh.parts.<i>.generator | string | auto | none | case | auto/gmsh/builtin（単純物体と平坦地表は builtin、複雑地形は gmsh） |
 | — | mesh.parts.<i>.surface_model | string | insulator | none | case | insulator / conductor / wall |
 | — | mesh.parts.<i>.material | string | unset | none | case | materials の名前 |
 | — | mesh.parts.<i>.center / mesh.parts.<i>.center_m | reals | 0,0,0 | length | case | 中心座標（地形は x,y; 単純物体は x,y,z） |

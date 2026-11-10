@@ -125,9 +125,16 @@ TOML 内の mesh/OBJ/restart/cache の相対パスはケース相対。CLI パ�
 
 全ての部品は `[[mesh.parts]]` で指定する。
 共通キーは `name`, `kind`, `generator`, `surface_model`, `material`。
-`generator="auto"|"gmsh"|"builtin"` は将来の I2 でも同じキーを使う。
-現版の sphere/ellipsoid/cylinder/box は auto でも gmsh。builtin の明示指定は未実装エラー。
-I2 で builtin を追加した後は auto の選択だけを変更できる。
+`generator="auto"|"gmsh"|"builtin"` を指定する。`mesh.mode="auto"` では、
+sphere/ellipsoid/cylinder/box と平坦な ground の組合せを C++ 内の builtin で生成する。
+OBJ、boulder、曲面地形、または pit/trench/step/crater と単純物体の併用は gmsh。
+`mesh.mode="gmsh"` またはいずれかの部品の `generator="gmsh"` は gmsh を選ぶ。
+この場合に別の部品で builtin を強制すると矛盾エラーになる。
+auto で builtin を選んだ場面でも、builtin が事前検査で受け付けない場合（bounding box の重なり、背景格子が `max_tets` を超えるなど）は gmsh に切り替え、理由を記録する。
+部品で `generator="builtin"` を明示した場合は切り替えずにエラーで止まる。
+物体なしの既存 slab/Kuhn 選択は変わらない。実際の方式と選択理由は
+`case.resolved.toml` の `generator_used`, `generator_reason` に記録する。
+CLI/ケースの mesh ファイルや restart による上書きも記録する。
 
 | kind | 主要キー | 現版の方式 |
 |---|---|---|
@@ -138,15 +145,45 @@ I2 で builtin を追加した後は auto の選択だけを変更できる。
 | crater | center[_m], radius[_m], depth[_m], rim_height[_m], rim_width[_m] | Gmsh |
 | cylindrical_pit | center[_m], radius[_m], depth[_m], rim_radius[_m] | Gmsh |
 | boulder | center[_m] 2成分, radius[_m] または radii[_m], burial_fraction, contact_depth[_m], on | Gmsh 地形 |
-| sphere | center[_m] 3成分, radius[_m] | Gmsh |
-| ellipsoid | center[_m] 3成分, radii[_m] | Gmsh |
-| cylinder | center[_m] 3成分, radius[_m], height[_m] | Gmsh |
-| box | center[_m] 3成分, size[_m] 3成分 | Gmsh |
+| sphere | center[_m] 3成分, radius[_m] | builtin / Gmsh |
+| ellipsoid | center[_m] 3成分, radii[_m] | builtin / Gmsh |
+| cylinder | center[_m] 3成分, radius[_m], height[_m] | builtin / Gmsh |
+| box | center[_m] 3成分, size[_m] 3成分 | builtin / Gmsh |
 | obj | path, center[_m], scale, rotation | Gmsh |
 
 単純物体の `rotation=[rx,ry,rz]` は度、x→y→z の順。`scale` は3成分。
-物体別 `surface_size[_m]` も使える。単純物体は互いに離れた insulator を箱内に配置する。
-地形との併用には boulder / obj と `on` を使う。円形・OBJ の Boolean 接触制約は従来の generator と同じ。
+物体別 `surface_size[_m]` も使える。insulator は両側を共有面で接続し、
+conductor/wall の内部は穴にする。誘電体の material=2 / 界面 tag=30 と導体の名前・タグは共通スキーマ通り。
+地形への埋設・接続には boulder / obj と `on` も使える。
+
+### builtin の保証と制限
+
+rank 0 で BCC 背景格子を生成し、解析形状と辺の交点を二分法で求め、
+近すぎる交点へ格子点を移動してから両側を同じ面対角線で分割する。
+全 tetra の正体積、全内部面の2個共有、全二面角 **5度以上175度以下** を出力前に検査する。
+これは生成ごとの実測保証であり、原論文の一様 BCC に対する角度定理を
+粗密格子へ流用した主張ではない。不合格なら停止して格子幅の縮小か gmsh を案内する。
+生成順は rank 数に依存せず、既存の distribute を使う。箱面と z=0 の地面は厳密に平面。
+周期 x/y の相対する面は同じ三角形分割を持つ。
+
+`surface_size` は物体近傍の背景格子幅、`bulk_size` は遠方の上限。
+`distance_min/max` の距離範囲で幅を増加させ、`growth` で増加を制限する。
+暫定実装は八分木ではなく、各軸に投影した物体範囲を細分化する。
+したがって物体から遠くても細かい帯が領域を横切って残り、gmsh より要素数が大幅に増える。
+例：16×16×160 m の箱、平坦地面、半径 1 m の球（球面 0.1 m、地面 0.5 m）で、
+builtin は遠方 0.5 m で 2412 万要素、1 m で 1287 万要素、gmsh は同じ設定（球面 0.1 m）で 168 万要素、28 万要素だった。
+小さな箱の中の物体には向くが、大きな領域では gmsh を使う（既定の `max_tets` を超えると auto は gmsh に切り替わる）。
+flat ground がある場合は接線方向も細かくする。`growth=1` は一様幅になる。
+`dx`, `z_grading`, `solid_growth`, `grid_in_metres` は Kuhn 用で、builtin の調整には使わない。
+`max_tets` は背景格子と切断後の双方に適用し、既定500万。
+
+物体は箱内に収まり、互いの軸平行 bounding box に隙間を持つ必要がある。
+平坦地面の上・接地は対応するが、埋設、多物体接触、交差する bounding box は gmsh を使う。
+球・楕円体面も三角形による近似である。box の稜線と cylinder の縁は、回転の有無にかかわらず格子幅程度に丸まり、
+表面積の誤差は格子幅に比例して減る（回転なしの box 0.4×0.3×0.35 で、h=0.05, 0.025, 0.0125 のとき −7.9%, −4.0%, −2.0%）。
+稜線を正確に保存したい場合は gmsh を選ぶ。
+接地面は同一の切断を地下側にも適用して適合性を保つ。接地導体の下面の相手材質は誘電体でもよい。
+分解能不足で消える物体、近接面、品質不合格は成功として返さない。
 
 Kuhn は **rank 0 で RawMesh を生成し、既存 distribute に渡す**。
 `dx[_m]`, `bulk_size[_m]`, `z_grading`, `fine_height[_m]`, `growth`, `solid_growth` を指定する。

@@ -45,7 +45,7 @@ void validate_case_geometry(CaseConfig &c) {
     if(!model.empty())c.surfaces[name]=model=="open"?50:model=="wall"?20:std::string(side)=="bottom"?10:11;
   }
   require(c.surfaces.size()==3,"Boundary surface names must be unique");
-  bool terrain=false,bodies=false,slab=false,ground=false,gmsh=false;
+  bool terrain=false,bodies=false,slab=false,ground=false,gmsh=false,features=false,explicit_builtin=false;
   auto parts=m["parts"].as_array();require(!m.contains("parts")||parts,"mesh.parts must be an array of tables");
   std::set<std::string> names;
   int conductor=100;
@@ -57,12 +57,14 @@ void validate_case_geometry(CaseConfig &c) {
     const std::set<std::string> kinds{"slab","ground","rectangular_pit","trench","step","crater","cylindrical_pit","boulder","obj","sphere","ellipsoid","cylinder","box"};
     require(kinds.count(kind),"Unknown mesh part kind: "+kind);
     const bool feature=kind=="rectangular_pit"||kind=="trench"||kind=="step"||kind=="crater"||kind=="cylindrical_pit"||kind=="boulder";
+    features=features||feature||kind=="obj";
     ground=ground||kind=="ground";terrain=terrain||kind=="ground"||feature;slab=slab||kind=="slab";
     bodies=bodies||kind=="sphere"||kind=="ellipsoid"||kind=="cylinder"||kind=="box";
     auto generator=(*p)["generator"].value_or(std::string("auto"));
     require(generator=="auto"||generator=="gmsh"||generator=="builtin","part.generator must be auto/gmsh/builtin");
     if(generator=="gmsh")gmsh=true;
-    const bool supported=kind=="ground"||kind=="slab"||kind=="rectangular_pit"||kind=="trench"||kind=="step";
+    const bool supported=kind=="ground"||kind=="slab"||kind=="rectangular_pit"||kind=="trench"||kind=="step"||kind=="sphere"||kind=="ellipsoid"||kind=="cylinder"||kind=="box";
+    explicit_builtin=explicit_builtin||generator=="builtin";
     require(generator!="builtin"||supported,"builtin generator is not available for "+kind+"; select auto or gmsh");
     if(!supported||get(*p,"rim_radius",0)>0)gmsh=true;
     auto model=(*p)["surface_model"].value_or(std::string("insulator"));
@@ -91,11 +93,13 @@ void validate_case_geometry(CaseConfig &c) {
     }
   }
   require(!(slab&&(terrain||bodies||parts->size()>1)),"slab must be the only mesh part");
-  require(!(terrain&&bodies),"Simple bodies and terrain cannot be mixed yet; terrain accepts attached boulder/obj parts");
   require(!terrain||ground,"Terrain features require a ground part");
   auto mode=m["mode"].value_or(std::string("auto"));
   require(mode=="auto"||mode=="slab"||mode=="kuhn"||mode=="gmsh","mesh.mode must be auto/slab/kuhn/gmsh");
-  if(mode=="auto")mode=gmsh||bodies?"gmsh":terrain?"kuhn":"slab";
+  const bool automatic=mode=="auto";
+  if(mode=="auto")mode=gmsh||(bodies&&features)?"gmsh":bodies?"builtin":terrain?"kuhn":"slab";
+  require(!explicit_builtin||mode!="gmsh","Explicit builtin part conflicts with gmsh scene; use generator=auto for fallback");
+  c.generator_reason=!automatic?"explicit mesh.mode":gmsh?"part requests gmsh or has unsupported curved/imported geometry":bodies&&features?"terrain features with bodies require gmsh":bodies?"simple bodies with optional flat ground supported by builtin":terrain?"rectangular terrain supported by Kuhn":"slab/default scene";
   require(mode!="kuhn"||(!gmsh&&!bodies&&ground),"Kuhn supports ground, rectangular_pit/trench/step without curved geometry");
   require(mode!="slab"||(!parts||parts->empty()||slab),"slab mode requires a slab part");
   c.mesh_mode=mode;
