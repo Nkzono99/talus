@@ -151,3 +151,6 @@ one("I2C03", "builtin quality smoothing disabled", "src/case_builtin.cpp", 'pass
 one("I2C04", "builtin automatic support check bypassed", "src/case.cpp", 'case_builtin_auto_scope(c.data->scene);', '', "builtin")
 one("I2C05", "builtin artificial plane extensions locked", "src/case_builtin.cpp", 'fixed[a]=fixed[a]||near;', 'fixed[a]=true;', "builtin")
 one("I2C06", "builtin ground contact roundoff not merged", "src/case_builtin.cpp", 'if(ground&&a==2)for(auto &x:planes)if(std::abs(x)<tolerance)x=0;', '', "builtin")
+one("Z29", "builtin smoothing moves interface points", "src/case_builtin.cpp", 'if(a<0||(reference_points[v][a]>=b.lower[a]&&reference_points[v][a]<=b.upper[a]))continue;', 'if(a<0||(reference_points[v][a]>=b.lower[a]&&reference_points[v][a]<=b.upper[a])){}', "builtin")
+one("Z30", "builtin smoothing ignores fixed planes", "src/case_builtin.cpp", 'for(int a=0;a<3;++a)if(fixed[a])p[a]=start[a];raw.points[v]=p;', 'raw.points[v]=p;', "builtin")
+one("Z31", "builtin smoothing accepts non-improving moves", "src/case_builtin.cpp", 'if(score>best+1e-10){best=score;selected=p;changed=true;}', 'if(score>0){best=score;selected=p;changed=true;}', "builtin")
