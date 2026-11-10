@@ -102,6 +102,47 @@ class BuiltinTests(unittest.TestCase):
                 mesh,r=generate(self.directory,scene(shape));q=metrics(mesh);conformity(mesh)
                 self.assertEqual(r['generator_used'],'builtin');self.assertGreaterEqual(q['minimum'],5);self.assertLessEqual(q['maximum'],175)
                 self.assertGreater(q['volume'],.01)
+    def test_reduced_robustness_sweep(self):
+        # Fixed seeds from the independent review sweep, including free/float/
+        # hover/rest, all four shapes, two bodies, and both material models.
+        fixtures=json.loads((Path(__file__).parent/'fixtures/builtin_sweep.json').read_text())
+        angles=[];fallback=0
+        for case in fixtures:
+            with self.subTest(seed=case['seed'],modes=case['modes']):
+                path=self.directory/f"seed-{case['seed']}.toml";path.write_text(case['toml'])
+                r=subprocess.run([os.environ['PLASMASIM_CASE_TOOL'],str(path)],capture_output=True,text=True)
+                self.assertEqual(r.returncode,0,r.stderr);resolved=json.loads(r.stdout)
+                self.assertEqual(resolved['generator_used'],case['generator'])
+                if case['generator']=='gmsh':
+                    fallback+=1;self.assertIn(case['reason'],resolved['generator_reason']);continue
+                mesh,_=generate(self.directory,case['toml'],f"seed-{case['seed']}")
+                q=metrics(mesh);angles.append(q['minimum']);self.assertGreaterEqual(q['minimum'],5)
+                self.assertLessEqual(q['maximum'],175);periodic_match(mesh[0])
+        self.assertEqual(len(angles)+fallback,30);self.assertGreaterEqual(len(angles),20)
+        self.assertGreaterEqual(np.percentile(angles,10),12,angles)
+        self.assertGreaterEqual(np.median(angles),14,angles)
+
+    def test_growth_cap_is_opt_in(self):
+        text=scene(h=.04,model='conductor',rotation=(0.,0.,0.))
+        default,_=generate(self.directory,text,'default')
+        capped,_=generate(self.directory,text.replace('[mesh]','[mesh]\ngrowth=1.1'),'capped')
+        steep,_=generate(self.directory,text.replace('[mesh]','[mesh]\ngrowth=2.0'),'steep')
+        self.assertEqual((self.directory/'default.msh').read_bytes(),(self.directory/'steep.msh').read_bytes())
+        self.assertGreater(len(capped[1]),1.3*len(default[1]))
+
+    def test_review_multi_body(self):
+        text=(Path(__file__).parent/'fixtures/builtin_multi.toml').read_text()
+        mesh,resolved=generate(self.directory,text)
+        self.assertEqual(resolved['generator_used'],'builtin')
+        # The aggregate sweep can conceal one poor multi-body mesh. Preserve
+        # the measured improvement at intersecting feature-plane extensions.
+        q=metrics(mesh);self.assertGreaterEqual(q['minimum'],12);self.assertLessEqual(q['maximum'],175)
+        p,_,faces=mesh
+        for tag,kind,center,dims,rotation in ((100,'sphere',[.25,.25,.35],.12,(0.,0.,0.)),
+                                           (30,'ellipsoid',[.75,.25,.35],[.13,.08,.11],(20.,35.,10.))):
+            ids=sorted({v for f,t in faces.items() if t==tag and np.mean(p[list(f),1])<.5 for v in f})
+            self.assertGreater(len(ids),50)
+            self.assertLess(np.abs(shape_value(kind,center,dims,rotation)(p[ids])).max(),1e-9)
     def test_sphere_convergence(self):
         errors=[]
         for h in (.1,.065,.04):

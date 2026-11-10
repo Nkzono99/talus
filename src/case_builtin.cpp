@@ -16,7 +16,7 @@ using Tri=std::array<PetscInt,3>;
 using Tet=std::array<PetscInt,4>;
 constexpr double pi=3.14159265358979323846;
 // Initial snapping thresholds from Labelle & Shewchuk (2007), Table 1.
-// The Kuhn/transition/BCC-contact variants are checked explicitly; the paper's
+// The graded BCC/Kuhn/transition variants are checked explicitly; the paper's
 // uniform BCC angle proof does not apply to this implementation.
 constexpr double alpha_long=.21509, alpha_short=.35900;
 constexpr double angle_floor=5., angle_ceiling=175.;
@@ -169,14 +169,30 @@ struct Grid {
 Grid background(V3 lo,V3 hi,const std::vector<Body>&bodies,double small,double bulk,double dmin,double dmax,double growth,bool ground,const toml::table&domain,double max_tets) {
   Grid g;
   if(auto axes=domain["periodic_axes"].as_array())for(auto &v:*axes)g.periodic[std::string("xyz").find(v.value_or(std::string{}))]=true;
+  std::array<std::vector<double>,3> constraints;
+  double root_size=1.45*bulk;
+  // Choose a common spacing that fits the domain without rounding a bulk cell
+  // upward and consequently subdividing the entire far field once more.
+  for(int a=0;a<3;++a){const double length=hi[a]-lo[a];root_size=std::min(root_size,length/std::ceil(length/(1.45*bulk)));}
+  const double tolerance=1e-12*std::min(hi[0]-lo[0],hi[1]-lo[1]);
+  // Explicit curved contacts retain the previously tested root layout. Auto
+  // rejects these zero-width wedges before building the background.
+  const bool curved_contact=ground&&std::any_of(bodies.begin(),bodies.end(),[&](const Body &b){return !b.aligned_box&&b.cylinder_axis!=2&&std::abs(b.lower[2])<tolerance;});
   for(int a=0;a<3;++a) {
-    std::vector<double> planes{lo[a],hi[a]};if(ground&&a==2)planes.push_back(0);
+    auto &planes=constraints[a];planes={lo[a],hi[a]};if(ground&&a==2)planes.push_back(0);
     for(auto &b:bodies)if(b.aligned_box||b.cylinder_axis==a){planes.push_back(b.lower[a]);planes.push_back(b.upper[a]);}
+    if(ground&&a==2)for(auto &x:planes)if(std::abs(x)<tolerance)x=0;
     std::sort(planes.begin(),planes.end());planes.erase(std::unique(planes.begin(),planes.end()),planes.end());
+    for(std::size_t i=0;i+1<planes.size();++i)root_size=std::min(root_size,planes[i+1]-planes[i]);
+  }
+  for(int a=0;a<3;++a) {
+    const auto &planes=constraints[a];
     for(std::size_t i=0;i+1<planes.size();++i) {
       g.planes[a].insert(int(g.axes[a].size())*Grid::unit);
-      const int n=std::max(1,int(std::ceil((planes[i+1]-planes[i])/(1.45*bulk))));
-      require(n<1000000,"builtin background axis exceeds limit");
+      const double length=planes[i+1]-planes[i];
+      const double divisions=curved_contact?std::ceil(length/(1.45*bulk)):std::round(length/root_size);
+      require(divisions<8192,"builtin background axis exceeds integer topology limit");
+      const int n=std::max(1,int(divisions));
       for(int j=0;j<n;++j)g.axes[a].push_back(planes[i]+(planes[i+1]-planes[i])*j/n);
     }
     g.planes[a].insert(int(g.axes[a].size())*Grid::unit);g.axes[a].push_back(hi[a]);g.extent[a]=(g.axes[a].size()-1)*Grid::unit;
@@ -336,11 +352,47 @@ bool case_builtin_rounded_features(const toml::table &scene) {
   }return false;
 }
 
+void case_builtin_auto_scope(const toml::table &scene) {
+  const auto &d=*scene["domain"].as_table(),&m=*scene["mesh"].as_table();
+  const auto lo=vector(d,"box_min",{}),hi=vector(d,"box_max",{1,1,1});
+  const double span=std::min(hi[0]-lo[0],hi[1]-lo[1]),small=number(m,"surface_size",.08*span),tol=1e-12*span;
+  std::vector<Body> bodies;bool ground=false;
+  for(const auto &n:*m["parts"].as_array()) {
+    const auto &p=*n.as_table();if(p["kind"]=="ground")ground=true;
+    else bodies.push_back(body(p,small,30));
+  }
+  for(const auto &b:bodies)if(ground) {
+    const double gap=b.lower[2];
+    require(!(gap>tol&&gap<.5*std::min(small,b.size)),b.name+": ground gap below half the local surface_size");
+    require(!(std::abs(gap)<=tol&&!b.aligned_box&&b.cylinder_axis!=2),b.name+": curved point/line contact with ground requires gmsh");
+  }
+  for(std::size_t i=0;i<bodies.size();++i)if(bodies[i].cylinder_axis>=0)for(std::size_t j=0;j<bodies.size();++j)if(i!=j) {
+    bool separate=false;
+    for(int a=0;a<3;++a)if(a!=bodies[i].cylinder_axis) {
+      const double margin=std::max(bodies[i].size,bodies[j].size);
+      separate=separate||bodies[i].upper[a]+margin<bodies[j].lower[a]||bodies[j].upper[a]+margin<bodies[i].lower[a];
+    }
+    require(separate,"cylinder cap extension intersects another body's cutting support");
+  }
+  for(int a=0;a<3;++a) {
+    std::vector<std::pair<double,double>> planes{{lo[a],small},{hi[a],small}};
+    if(ground&&a==2)planes.push_back({0,small});
+    for(const auto &b:bodies)if(b.aligned_box||b.cylinder_axis==a) {
+      planes.push_back({b.lower[a],b.size});planes.push_back({b.upper[a],b.size});
+    }
+    std::sort(planes.begin(),planes.end());
+    for(std::size_t i=1;i<planes.size();++i) {
+      const double gap=planes[i].first-planes[i-1].first;
+      require(!(gap>tol&&gap<.5*std::min(planes[i].second,planes[i-1].second)),"constraint planes closer than half the local surface_size");
+    }
+  }
+}
+
 RawMesh case_builtin(const toml::table &scene,bool validate_only) {
   const auto &d=*scene["domain"].as_table(),&m=*scene["mesh"].as_table();
   const auto lo=vector(d,"box_min",{0,0,0}),hi=vector(d,"box_max",{1,1,1});
   const double span=std::min(hi[0]-lo[0],hi[1]-lo[1]),small=number(m,"surface_size",.08*span),bulk=number(m,"bulk_size",.25*span);
-  const double max_tets=number(m,"max_tets",5000000),growth=number(m,"growth",1.1);
+  const double max_tets=number(m,"max_tets",5000000),growth=number(m,"growth",std::numeric_limits<double>::infinity());
   const double dmin=number(m,"distance_min",0),dmax=number(m,"distance_max",.4*span);
   std::vector<Body>bodies;bool ground=false;int groundmat=2,groundtag=30,conductor=100;
   for(const auto &n:*m["parts"].as_array()) {
@@ -366,7 +418,20 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
   if(validate_only)return {};
   RawMesh raw;std::vector<int> color;std::vector<bool> locked;
   auto addpoint=[&](V3 p,int c,bool lock){raw.points.push_back(p);color.push_back(c);locked.push_back(lock);return PetscInt(raw.points.size()-1);};
-  auto constrained=[&](Key k){for(int a=0;a<3;++a)if(grid.planes[a].count(k[a]))return true;return false;};
+  // Root planes extend across the box to define topology, but only their local
+  // feature footprint constrains coordinates. A distant box cap must not pin
+  // an unrelated curved interface to its artificial plane extension.
+  auto fixed_planes=[&](V3 p) {
+    std::array<bool,3> fixed{};
+    for(int a=0;a<3;++a) {
+      fixed[a]=p[a]==lo[a]||p[a]==hi[a]||(ground&&a==2&&p[a]==0);
+      for(const auto &b:bodies)if((b.aligned_box||b.cylinder_axis==a)&&(p[a]==b.lower[a]||p[a]==b.upper[a])) {
+        bool near=true;for(int j=0;j<3;++j)if(j!=a)near=near&&p[j]>=b.lower[j]-2*b.size&&p[j]<=b.upper[j]+2*b.size;
+        fixed[a]=fixed[a]||near;
+      }
+    }return fixed;
+  };
+  auto constrained=[&](Key k){const auto fixed=fixed_planes(grid.point(k));return fixed[0]||fixed[1]||fixed[2];};
   std::map<Key,PetscInt> vertices,centres,face_centres;
   const auto bricks=grid.ordered();
   for(auto b:bricks)for(int i=0;i<8;++i){auto k=b.key;for(int a=0;a<3;++a)k[a]+=(i>>a&1)*b.width;vertices.emplace(k,0);}
@@ -374,9 +439,11 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
   for(auto b:bricks){auto k=b.key;for(int a=0;a<3;++a)k[a]+=b.width/2;centres[b.key]=addpoint(grid.point(k),1,false);}
   std::vector<int> regions;
   auto addtet=[&](Tet t){if(determinant(t,raw.points)<0)std::swap(t[2],t[3]);V3 p{};for(auto v:t)p=p+.25*raw.points[v];raw.cells.push_back({t,1});regions.push_back(ground&&p[2]<0?-1:0);};
-  // A point contact with the ground needs the double-sided BCC cap stencil;
-  // Kuhn's fixed body diagonal creates a <5 degree wedge at a tangent sphere.
-  const bool bcc=ground&&std::any_of(bodies.begin(),bodies.end(),[&](const Body &b){return (b.kind=="sphere"||b.kind=="ellipsoid")&&std::abs(b.lower[2])<1e-12*span;});
+  // Curved interfaces use BCC's short/long edge cut stencils. Pure aligned
+  // boxes need no cuts and keep Kuhn cells. Explicit line contacts retain the
+  // legacy Kuhn layout; automatic selection routes them to gmsh.
+  const bool line_contact=ground&&std::any_of(bodies.begin(),bodies.end(),[&](const Body &b){return b.cylinder_axis>=0&&b.cylinder_axis!=2&&std::abs(b.lower[2])<1e-12*span;});
+  const bool bcc=!line_contact&&std::any_of(bodies.begin(),bodies.end(),[&](const Body &b){return !b.aligned_box;});
   if(bcc) {
   for(auto b:bricks)for(int a=0;a<3;++a)for(int side:{0,1}) {
     int u=(a+1)%3,v=(a+2)%3;Key probe=b.key;for(int k=0;k<3;++k)probe[k]+=b.width/2;probe[a]=b.key[a]+(side?b.width:-1);
@@ -461,8 +528,8 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
         auto &c=intersections.at(e);const double t=PetscInt(i)==e[0]?c.t:1-c.t;
         if(locked[i]) {
           bool allowed=true;
-          for(int a=0;a<3;++a)for(int plane:grid.planes[a])if(original[i][a]==grid.axes[a][plane/Grid::unit])
-            allowed=allowed&&c.p[a]==original[i][a];
+          const auto fixed=fixed_planes(original[i]);
+          for(int a=0;a<3;++a)if(fixed[a])allowed=allowed&&c.p[a]==original[i][a];
           if(!allowed)continue;
         }
         const double alpha=color[e[0]]==color[e[1]]?alpha_long:alpha_short;
@@ -472,7 +539,7 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
     }
     for(std::size_t i=0;i<original.size();++i)if(signs[i]==0)vertex_body[i]=int(bi);
     std::map<Edge,PetscInt> cuts;
-    for(auto &[e,c]:intersections)if(signs[e[0]]*signs[e[1]]<0){cuts[e]=raw.points.size();raw.points.push_back(c.p);signs.push_back(0);}
+    for(auto &[e,c]:intersections)if(signs[e[0]]*signs[e[1]]<0){cuts[e]=raw.points.size();raw.points.push_back(c.p);signs.push_back(0);vertex_body.push_back(int(bi));}
     Cutter cutter{{},original,color,raw.points,signs,cuts,bcc};
     std::vector<RawCell> cells;std::vector<int> nextregions;cells.reserve(raw.cells.size()+4*cuts.size());nextregions.reserve(cells.capacity());
     for(std::size_t ci=0;ci<raw.cells.size();++ci) {
@@ -490,6 +557,49 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
   auto tag=[&](int region){return region==-1?groundtag:bodies[region-1].tag;};
   for(std::size_t i=0;i<bodies.size();++i)
     require(std::find(regions.begin(),regions.end(),int(i)+1)!=regions.end(),bodies[i].name+": body unresolved; reduce surface_size");
+  // Deterministic max-min smoothing. Interface points remain on their analytic
+  // surface; plane points move tangentially, and the outer box is fixed (also
+  // preserving periodic pairing). Every accepted move improves the worst
+  // incident dihedral, including cells inside conductor holes.
+  auto quality=[&](const Tet &t) {
+    if(determinant(t,raw.points)<=0)return -1.;
+    std::array<V3,4> n{};
+    for(int i=0;i<4;++i){int a=(i+1)%4,b=(i+2)%4,c=(i+3)%4;n[i]=cross(raw.points[t[b]]-raw.points[t[a]],raw.points[t[c]]-raw.points[t[a]]);const double len=norm(n[i]);if(len==0)return -1.;n[i]=(1/len)*n[i];}
+    double worst=0;for(int i=0;i<4;++i)for(int j=0;j<i;++j)worst=std::max(worst,std::abs(dot(n[i],n[j])));
+    return 1-worst;
+  };
+  const auto reference_points=raw.points;
+  std::vector<std::vector<std::size_t>> star(raw.points.size());
+  std::vector<double> scores(raw.cells.size());
+  for(std::size_t i=0;i<raw.cells.size();++i){scores[i]=quality(raw.cells[i].v);for(auto v:raw.cells[i].v)if(v<PetscInt(star.size()))star[v].push_back(i);}
+  const double target=1-std::cos(16*ps::pi/180);
+  for(int pass=0;pass<8;++pass) {
+    bool changed=false;
+    for(std::size_t v=0;v<reference_points.size();++v) {
+      if(star[v].empty())continue;
+      if(vertex_body[v]>=0) {
+        const auto &b=bodies[vertex_body[v]];int a=b.cylinder_axis;
+        if(a<0||(reference_points[v][a]>=b.lower[a]&&reference_points[v][a]<=b.upper[a]))continue;
+      }
+      bool outer=false;const auto fixed=fixed_planes(reference_points[v]);
+      for(int a=0;a<3;++a)outer=outer||reference_points[v][a]==lo[a]||reference_points[v][a]==hi[a];
+      if(outer)continue;
+      double best=1;for(auto i:star[v])best=std::min(best,scores[i]);if(best>=target)continue;
+      const auto start=raw.points[v];V3 mean{};double length=std::numeric_limits<double>::infinity();int count=0;
+      for(auto i:star[v])for(auto u:raw.cells[i].v)if(u!=PetscInt(v)){mean=mean+raw.points[u];++count;length=std::min(length,norm(raw.points[u]-start));}
+      mean=(1./count)*mean;V3 selected=start;
+      for(int candidate=0;candidate<7;++candidate) {
+        V3 p=start;
+        if(candidate==0)p=.5*(start+mean);
+        else p[(candidate-1)/2]+=(candidate%2?1:-1)*length*(pass<4?.15:.075);
+        for(int a=0;a<3;++a)if(fixed[a])p[a]=start[a];raw.points[v]=p;
+        double score=1;for(auto i:star[v]){score=std::min(score,quality(raw.cells[i].v));if(score<=best+1e-10)break;}
+        if(score>best+1e-10){best=score;selected=p;changed=true;}
+      }
+      raw.points[v]=selected;for(auto i:star[v])scores[i]=quality(raw.cells[i].v);
+    }
+    if(!changed)break;
+  }
   // Sort all faces once. This independently checks stencil conformity, handles
   // conductor holes, and only publishes tags where material regions differ.
   struct Record {Tri f;std::size_t cell;};std::vector<Record> records;records.reserve(4*raw.cells.size());

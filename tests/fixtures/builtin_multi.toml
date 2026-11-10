@@ -1,0 +1,33 @@
+[domain]
+box_min = [0.0, 0.0, 0.0]
+box_max = [1.0, 1.0, 1.0]
+boundary = "electrodes"
+[mesh]
+surface_size = 0.04
+bulk_size = 0.14
+[[mesh.parts]]
+name = "ball"
+kind = "sphere"
+center = [0.25, 0.25, 0.35]
+radius = 0.12
+surface_model = "conductor"
+[[mesh.parts]]
+name = "egg"
+kind = "ellipsoid"
+radii = [0.13, 0.08, 0.11]
+center = [0.75, 0.25, 0.35]
+rotation = [20.0, 35.0, 10.0]
+[[mesh.parts]]
+name = "post"
+kind = "cylinder"
+radius = 0.07
+height = 0.25
+center = [0.25, 0.75, 0.35]
+[[mesh.parts]]
+name = "crate"
+kind = "box"
+size = [0.18, 0.16, 0.2]
+center = [0.75, 0.75, 0.35]
+rotation = [0.0, 0.0, 90.0]
+[fields]
+floating_surfaces = ["ball"]

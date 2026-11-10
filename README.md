@@ -121,6 +121,8 @@ solver の一時上書き `-ksp_rtol VALUE`。`plasmasim case.toml` と `--versi
 球・楕円体と軸平行の円柱・箱は `mesh.mode="auto"` で C++ 内蔵 mesher を使い、
 Python/gmsh の事前実行なしで計算できる。3次元局所細分化、誘電体界面、導体の穴、平坦地面に対応する。
 軸平行の箱の稜線と円柱の rim を保持する。回転した箱・円柱は auto で gmsh を選ぶ。
+曲面には BCC 格子と品質改善を使い、狭い隙間・点/線接地・干渉する制約面も理由付きで gmsh へ送る。
+builtin のサイズ場は既定で gmsh と同じ Threshold とし、`mesh.growth` の追加勾配制限は明示時だけ適用する。
 品質検査・粗密幅・適用範囲は [builtin の説明](docs/cases.md#builtin-の保証と制限) を参照。
 既存 `.opts` と CLI の規格化値は引き続き有効。
 
