@@ -12,7 +12,7 @@ from test_cases import read_msh
 SHAPES={'sphere':'radius=0.2', 'ellipsoid':'radii=[0.22,0.16,0.2]',
         'box':'size=[0.4,0.3,0.35]', 'cylinder':'radius=0.18\nheight=0.4'}
 
-def scene(kind='sphere',h=.08,model='insulator',ground=False,rotation=(15.,20.,30.),z=.5):
+def scene(kind='sphere',h=.08,model='insulator',ground=False,rotation=(15.,20.,30.),z=.5,generator="builtin"):
     return f'''[domain]
 box_min=[0.0,0.0,{'-0.3' if ground else '0.0'}]
 box_max=[1.0,1.0,1.0]
@@ -26,6 +26,7 @@ name='ground'
 ''' if ground else '') + f'''[[mesh.parts]]
 kind='{kind}'
 name='body'
+generator='{generator}'
 center=[0.5,0.5,{z}]
 rotation={list(rotation)}
 surface_model='{model}'
@@ -121,8 +122,8 @@ class BuiltinTests(unittest.TestCase):
     def test_selection(self):
         from plasmasim.case import resolve
         path=self.directory/'case.toml'
-        path.write_text(scene().replace('[mesh]','[mesh]\nmode="gmsh"'));self.assertEqual(resolve(path)['generator_used'],'gmsh')
-        path.write_text(scene(ground=True)+'''[[mesh.parts]]
+        path.write_text(scene(generator='auto').replace('[mesh]','[mesh]\nmode="gmsh"'));self.assertEqual(resolve(path)['generator_used'],'gmsh')
+        path.write_text(scene(ground=True,generator='auto')+'''[[mesh.parts]]
 kind='rectangular_pit'
 name='pit'
 center=[0.2,0.2]
@@ -139,7 +140,7 @@ depth=0.1
         source=Path(__file__).resolve().parents[1]/'cases/geometry/objects.toml'
         text=source.read_text().split('[[mesh.parts]]\nname = "imported_pyramid"')[0]
         text=text.replace('mode = "gmsh"','mode = "auto"').replace('surface_size = 0.03','surface_size = 0.05').replace('surface_size = 0.02','surface_size = 0.04')
-        mesh,resolved=generate(self.directory,text+"\nsurface_model='conductor'\n")
+        mesh,resolved=generate(self.directory,text+"\nsurface_model='conductor'\ngenerator='builtin'\n")
         conformity(mesh,periodic=False);q=metrics(mesh)
         self.assertGreaterEqual(q['minimum'],5);self.assertEqual(resolved['surfaces']['box'],100)
         self.assertIn(100,mesh[2].values());self.assertIn(30,mesh[2].values())
@@ -147,15 +148,15 @@ depth=0.1
     def test_auto_falls_back_when_builtin_rejects(self):
         from plasmasim.case import resolve
         path=self.directory/'case.toml'
-        path.write_text(scene().replace('bulk_size=0.18','bulk_size=0.18\nmax_tets=1000'))
+        path.write_text(scene(generator='auto').replace('bulk_size=0.18','bulk_size=0.18\nmax_tets=1000'))
         r=resolve(path);self.assertEqual(r['generator_used'],'gmsh');self.assertIn('max_tets',r['generator_reason'])
-        path.write_text(scene().replace('bulk_size=0.18','bulk_size=0.18\nmax_tets=1000').replace("name='body'","name='body'\ngenerator='builtin'"))
+        path.write_text(scene(generator='auto').replace('bulk_size=0.18','bulk_size=0.18\nmax_tets=1000').replace("generator='auto'","generator='builtin'"))
         with self.assertRaises(Exception) as caught:resolve(path)
         self.assertIn('max_tets',str(caught.exception))
     def test_gmsh_terrain_keeps_body_surface_size(self):
         from plasmasim.case import mesh as build
         path=self.directory/'case.toml'
-        text=scene(ground=True).replace('surface_size=0.08','mode="gmsh"\nsurface_size=0.12').replace("name='body'","name='body'\nsurface_size=0.04")
+        text=scene(ground=True,generator='auto').replace('surface_size=0.08','mode="gmsh"\nsurface_size=0.12').replace("name='body'","name='body'\nsurface_size=0.04")
         path.write_text(text);p,_,faces=read_msh(build(path))
         tri=np.array([f for f,t in faces.items() if t==30]);x=p[tri];centre=x.mean(1)
         on=np.abs(np.linalg.norm(centre-[.5,.5,.5],axis=1)-.2)<.02;self.assertGreater(on.sum(),100)
@@ -205,6 +206,58 @@ surface_model='conductor'
         for tag,center in ((100,[.25,.5,.5]),(101,[.75,.5,.5])):
             ids=sorted({v for f,t in faces.items() if t==tag for v in f});self.assertGreater(len(ids),50,tag)
             self.assertLess(float(np.abs(shape_value('sphere',center,.12)(p[ids])).max()),1e-9,tag)
+    def test_axis_aligned_features(self):
+        for rotation in ((0.,0.,0.),(90.,0.,90.)):
+            mesh,_=generate(self.directory,scene('box',h=.065,rotation=rotation))
+            q=metrics(mesh);conformity(mesh);periodic_match(mesh[0])
+            self.assertAlmostEqual(q['volume'],.4*.3*.35,places=13)
+            self.assertAlmostEqual(q['area'],2*(.4*.3+.3*.35+.35*.4),places=13)
+            p,_,faces=mesh
+            r=np.array([.2,.15,.175]) if rotation==(0.,0.,0.) else np.array([.175,.2,.15])
+            for f,t in faces.items():
+                if t==30:self.assertTrue(any(np.all(np.abs(p[list(f),a]-.5-s*r[a])<1e-13) for a in range(3) for s in (-1,1)))
+            for corner in np.array(np.meshgrid(*[[-x,x] for x in r])).reshape(3,-1).T+.5:
+                self.assertLess(np.linalg.norm(p-corner,axis=1).min(),1e-13)
+        errors=[]
+        for h in (.08,.04,.02):
+            mesh,_=generate(self.directory,scene('cylinder',h=h,rotation=(0.,0.,0.)))
+            q=metrics(mesh);p,_,faces=mesh
+            errors.append([abs(q['volume']/(math.pi*.18**2*.4)-1),abs(q['area']/(2*math.pi*.18*(.18+.4))-1)])
+            for f,t in faces.items():
+                if t==30:
+                    x=p[list(f)];cap=any(np.all(np.abs(x[:,2]-z)<1e-13) for z in (.3,.7))
+                    self.assertTrue(cap or np.max(np.abs(np.linalg.norm(x[:,:2]-.5,axis=1)-.18))<1e-12)
+        self.assertTrue(np.all(np.array(errors[-1])<.12*np.array(errors[0])),errors)
+    def test_rotated_feature_selection(self):
+        from plasmasim.case import resolve
+        path=self.directory/'case.toml'
+        for kind in ('box','cylinder'):
+            path.write_text(scene(kind,generator='auto'));r=resolve(path)
+            self.assertEqual(r['generator_used'],'gmsh');self.assertIn('sharp edges',r['generator_reason'])
+            path.write_text(scene(kind));r=resolve(path)
+            self.assertEqual(r['generator_used'],'builtin');self.assertIn('rounded',r['generator_reason'])
+            path.write_text(scene(kind,rotation=(.00001,0.,0.),generator='auto'));r=resolve(path)
+            self.assertEqual(r['generator_used'],'gmsh')
+    def test_horizontal_cylinder_contact(self):
+        for rotation in ((90.,0.,0.),(0.,90.,0.)):
+            mesh,_=generate(self.directory,scene('cylinder',h=.05,ground=True,rotation=rotation,z=.18))
+            p,_,faces=mesh;value=shape_value('cylinder',[.5,.5,.18],[.18,.4],rotation)
+            for f,t in faces.items():
+                if t==30:
+                    x=p[list(f)]
+                    self.assertTrue(np.all(x[:,2]==0) or np.abs(value(x)).max()<1e-12)
+            conformity(mesh);periodic_match(p)
+    def test_refinement_is_local_in_three_dimensions(self):
+        text=scene(h=.05,rotation=(0.,0.,0.)).replace("periodic_axes=['x','y']",'').replace('box_max=[1.0,1.0,1.0]','box_max=[3.0,3.0,3.0]').replace('bulk_size=0.18','bulk_size=0.5\ndistance_max=0.4\ngrowth=1.5')
+        mesh,_=generate(self.directory,text);p,c,_=mesh;x=p[c[:,:4]];centre=x.mean(1)
+        lengths=np.max([np.linalg.norm(x[:,a]-x[:,b],axis=1) for a in range(4) for b in range(a)],axis=0)
+        near=np.abs(np.linalg.norm(centre-.5,axis=1)-.2)<.08
+        # Same z band as the body, but far away in x/y: tensor-product bands fail.
+        far=(centre[:,0]>1.5)&(centre[:,1]>1.5)&(np.abs(centre[:,2]-.5)<.2)
+        self.assertGreater(np.median(lengths[far]),3*np.median(lengths[near]))
+        self.assertLess(np.median(lengths[near]),.14)
+        self.assertLess(len(c),80000)
+        conformity(mesh)
     def test_ground_stays_planar_at_contact(self):
         for shape,z,dims in (('sphere',.2,.2),('cylinder',.2,[.18,.4]),('box',.175,[.4,.3,.35])):
             for model in ('insulator','conductor'):

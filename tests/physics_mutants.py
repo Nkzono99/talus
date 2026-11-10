@@ -139,3 +139,7 @@ one("Z22", "builtin rotation order reversed", "src/case_builtin.cpp", 'for(int j
 one("Z23", "builtin part scale ignored", "src/case_builtin.cpp", 'b.r[a]*=scale[a];', ';', "builtin")
 one("Z24", "builtin conductor tags not numbered", "src/case_builtin.cpp", 'const int tag=model=="conductor"?conductor++:', 'const int tag=model=="conductor"?conductor:', "builtin")
 one("Z25", "builtin locked plane vertices snap off-plane", "src/case_builtin.cpp", 'if(!allowed)continue;', 'if(!allowed){}', "builtin")
+
+one("I2B01", "builtin local refinement uses bulk size", "src/case_builtin.cpp", '})>1.45*h*(1+1e-12)', '})>1.45*bulk*(1+1e-12)', "builtin")
+one("I2B02", "builtin coarse-fine face subdivision disabled", "src/case_builtin.cpp", 'const int parts=neighbor.width&&neighbor.width<b.width?2:1,w=b.width/parts;', 'const int parts=1,w=b.width/parts;', "builtin")
+one("I2B03", "builtin feature plane constraints disabled", "src/case_builtin.cpp", 'if(b.aligned_box||b.cylinder_axis==a){planes.push_back', 'if(false){planes.push_back', "builtin")

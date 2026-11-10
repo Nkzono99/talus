@@ -7,6 +7,7 @@
 #include <numeric>
 #include <set>
 #include <sstream>
+#include <unordered_map>
 
 namespace ps {
 namespace {
@@ -14,9 +15,9 @@ using Edge=std::array<PetscInt,2>;
 using Tri=std::array<PetscInt,3>;
 using Tet=std::array<PetscInt,4>;
 constexpr double pi=3.14159265358979323846;
-// Double-sided safe warping parameters of Labelle & Shewchuk (2007), Table 1.
-// The graded/capped grid below is checked explicitly; we do NOT transfer the
-// paper's uniform BCC proof to this variant.
+// Initial snapping thresholds from Labelle & Shewchuk (2007), Table 1.
+// The Kuhn/transition/BCC-contact variants are checked explicitly; the paper's
+// uniform BCC angle proof does not apply to this implementation.
 constexpr double alpha_long=.21509, alpha_short=.35900;
 constexpr double angle_floor=5., angle_ceiling=175.;
 double number(const toml::table &t,const char *k,double d) {return t[k].value_or(d);}
@@ -32,6 +33,8 @@ struct Body {
   double size=0;
   int material=2,tag=30;
   bool extend_ground=false;
+  bool aligned_box=false;
+  int cylinder_axis=-1;
   double value(V3 p)const {
     // For a planar body/ground contact, continue the footprint through the
     // ground. Both sides of z=0 then receive identical cuts; ground cells keep
@@ -40,9 +43,12 @@ struct Body {
     p=p-center;V3 q{};
     for(int a=0;a<3;++a)q[a]=dot(rotation[a],p)/r[a];
     if(kind=="box")return std::max({std::abs(q[0]),std::abs(q[1]),std::abs(q[2])})-1;
-    if(kind=="cylinder")return std::max(std::hypot(q[0],q[1]),std::abs(q[2]))-1;
+    // Cut the side on both sides of the constrained cap planes. Classification
+    // below clips the material to the cap slab, preserving identical rim faces.
+    if(kind=="cylinder")return (cylinder_axis>=0?std::hypot(q[0],q[1]):std::max(std::hypot(q[0],q[1]),std::abs(q[2])))-1;
     return norm(q)-1;
   }
+  double distance(V3 p)const;
 };
 Body body(const toml::table &p,double size,int tag) {
   Body b;b.kind=p["kind"].value_or(std::string{});b.name=p["name"].value_or(std::string{});
@@ -61,6 +67,12 @@ Body body(const toml::table &p,double size,int tag) {
     for(int j=0;j<3;++j){const double c=std::cos(angles[j]*pi/180),s=std::sin(angles[j]*pi/180);const int u=(j+1)%3,v=(j+2)%3;const double x=axis[u];axis[u]=c*x-s*axis[v];axis[v]=s*x+c*axis[v];}
     b.rotation[a]=axis;
   }
+  b.aligned_box=b.kind=="box";
+  for(auto axis:b.rotation)for(double x:axis)b.aligned_box=b.aligned_box&&(std::abs(x)<1e-12||std::abs(std::abs(x)-1)<1e-12);
+  if(b.kind=="cylinder")for(int a=0;a<3;++a)if(std::abs(std::abs(b.rotation[2][a])-1)<1e-12&&std::abs(b.rotation[2][(a+1)%3])<1e-12&&std::abs(b.rotation[2][(a+2)%3])<1e-12)b.cylinder_axis=a;
+  if(b.aligned_box||b.cylinder_axis>=0)for(auto &axis:b.rotation)for(auto &x:axis) {
+    if(std::abs(x)<1e-12)x=0;else if(std::abs(std::abs(x)-1)<1e-12)x=std::copysign(1.,x);
+  }
   for(int a=0;a<3;++a) {
     V3 v{b.r[0]*b.rotation[0][a],b.r[1]*b.rotation[1][a],b.r[2]*b.rotation[2][a]};
     const double extent=b.kind=="box"?std::abs(v[0])+std::abs(v[1])+std::abs(v[2]):b.kind=="cylinder"?std::hypot(v[0],v[1])+std::abs(v[2]):norm(v);
@@ -68,36 +80,132 @@ Body body(const toml::table &p,double size,int tag) {
   }
   return b;
 }
-// Equidistribute the integral of 1/h along each axis. The sizing function is
-// Lipschitz-limited by log(growth), preventing abrupt transitions. Projected
-// body bands deliberately over-refine: no octree hanging-node machinery.
-std::vector<double> axis(double lo,double hi,int a,const std::vector<Body>& bodies,
-                         double small,double bulk,double dmin,double dmax,double growth,bool ground) {
-  auto h=[&](double x) {
-    double result=bulk;
-    for(const auto &b:bodies) {
-      const double distance=std::max({b.lower[a]-x,x-b.upper[a],0.});
-      const double slope=std::min((bulk-b.size)/(dmax-dmin),.8*std::log(growth));
-      result=std::min(result,b.size+slope*std::max(0.,distance-dmin));
-    }
-    if(ground) {
-      // Ground requires a fine tangential grid as well as fine z layers.
-      const double slope=std::min((bulk-small)/(dmax-dmin),.8*std::log(growth));
-      result=std::min(result,a<2?small:small+slope*std::max(0.,std::abs(x)-dmin));
-    }
-    return std::min(bulk,result);
-  };
-  double finest=small;for(auto &b:bodies)finest=std::min(finest,b.size);
-  require((hi-lo)/finest<1e6,"builtin axis too large for surface_size");
-  const int samples=std::max(16,int(std::ceil(16*(hi-lo)/finest)));
-  std::vector<double> metric(samples+1);const double dx=(hi-lo)/samples;
-  for(int i=1;i<=samples;++i)metric[i]=metric[i-1]+dx/h(lo+(i-.5)*dx);
-  const int n=std::max(1,int(std::ceil(metric.back())));std::vector<double> out(n+1);out.front()=lo;out.back()=hi;
-  for(int i=1;i<n;++i) {
-    const double target=metric.back()*i/n;auto it=std::lower_bound(metric.begin(),metric.end(),target);const int j=it-metric.begin();
-    out[i]=lo+dx*(j-1+(target-metric[j-1])/(metric[j]-metric[j-1]));
+// Euclidean distance to an ellipse/ellipsoid, including the singular interior
+// solution on the shortest semi-axis. The monotone secular equation is solved
+// in physical coordinates, independently of the implicit sign function.
+double ellipsoid_distance(V3 p,V3 r,int dimensions=3) {
+  double rmin=r[0],scaled=0;
+  for(int a=0;a<dimensions;++a){p[a]=std::abs(p[a]);rmin=std::min(rmin,r[a]);scaled+=p[a]*p[a]/(r[a]*r[a]);}
+  if(std::abs(scaled-1)<1e-14)return 0;
+  double low=scaled<1?-rmin*rmin:0,high=scaled<1?0:norm(p)*norm(r);
+  auto f=[&](double l){double sum=0;for(int a=0;a<dimensions;++a){double q=r[a]*p[a]/(r[a]*r[a]+l);sum+=q*q;}return sum;};
+  double singular=0;bool can_singular=scaled<1;
+  for(int a=0;a<dimensions;++a)if(r[a]==rmin){if(p[a]>0)can_singular=false;}else{double q=r[a]*p[a]/(r[a]*r[a]-rmin*rmin);singular+=q*q;}
+  if(can_singular&&singular<=1) {
+    double d2=rmin*rmin*(1-singular);
+    for(int a=0;a<dimensions;++a)if(r[a]!=rmin){double q=r[a]*r[a]*p[a]/(r[a]*r[a]-rmin*rmin);d2+=(q-p[a])*(q-p[a]);}
+    return std::sqrt(d2);
   }
-  return out;
+  for(int i=0;i<48;++i){double mid=.5*(low+high);if(f(mid)>1)low=mid;else high=mid;}
+  double d2=0,l=.5*(low+high);
+  for(int a=0;a<dimensions;++a){double q=r[a]*r[a]*p[a]/(r[a]*r[a]+l);d2+=(q-p[a])*(q-p[a]);}return std::sqrt(d2);
+}
+double Body::distance(V3 p)const {
+  p=p-center;V3 q{};for(int a=0;a<3;++a)q[a]=dot(rotation[a],p);
+  if(kind=="box") {
+    V3 delta{};double maximum=-std::numeric_limits<double>::infinity();
+    for(int a=0;a<3;++a){double d=std::abs(q[a])-r[a];maximum=std::max(maximum,d);delta[a]=std::max(0.,d);}
+    return std::abs(norm(delta)+std::min(0.,maximum));
+  }
+  if(kind=="cylinder") {
+    double radial=ellipsoid_distance({q[0],q[1],0},r,2);
+    if(q[0]*q[0]/(r[0]*r[0])+q[1]*q[1]/(r[1]*r[1])<1)radial=-radial;
+    double axial=std::abs(q[2])-r[2];
+    return std::abs(std::hypot(std::max(0.,radial),std::max(0.,axial))+std::min(0.,std::max(radial,axial)));
+  }
+  if(r[0]==r[1]&&r[1]==r[2])return std::abs(norm(q)-r[0]);
+  return ellipsoid_distance(q,r);
+}
+// Integer topology, physical coordinates: each root brick can be bisected in
+// all three directions. All hanging edges are explicitly subdivided before a
+// shared face is coned to cell centres. No independent face triangulations.
+using Key=std::array<int,3>;
+struct KeyHash {std::size_t operator()(const Key &k)const {std::size_t h=0;for(int x:k)h=h*1000003u+std::hash<int>{}(x);return h;}};
+struct Brick {Key key;int width;};
+struct Grid {
+  static constexpr int unit=1<<18;
+  std::array<std::vector<double>,3> axes;
+  std::array<std::set<int>,3> planes;
+  std::array<bool,3> periodic{};
+  std::unordered_map<Key,int,KeyHash> leaves;
+  Key extent{};
+  V3 point(Key k)const {
+    V3 p{};for(int a=0;a<3;++a){int i=std::min(k[a]/unit,int(axes[a].size())-2);p[a]=k[a]%unit==0?axes[a][k[a]/unit]:axes[a][i]+double(k[a]-i*unit)/unit*(axes[a][i+1]-axes[a][i]);}return p;
+  }
+  Brick locate(Key p)const {
+    for(int a=0;a<3;++a)if(p[a]<0||p[a]>=extent[a]){if(!periodic[a])return {{},0};p[a]=(p[a]%extent[a]+extent[a])%extent[a];}
+    for(int w=unit;w;w/=2){Key k{};for(int a=0;a<3;++a)k[a]=p[a]/w*w;auto it=leaves.find(k);if(it!=leaves.end()&&it->second==w)return {k,w};}
+    throw std::runtime_error("builtin missing background brick");
+  }
+  void split(Brick b) {
+    require(b.width>=4,"builtin refinement depth exceeded");leaves.erase(b.key);
+    for(int i=0;i<8;++i){auto k=b.key;for(int a=0;a<3;++a)k[a]+=(i>>a&1)*(b.width/2);leaves.emplace(k,b.width/2);}
+  }
+  std::vector<Brick> ordered()const {
+    std::vector<Brick> v;v.reserve(leaves.size());for(auto [k,w]:leaves)v.push_back({k,w});std::sort(v.begin(),v.end(),[](auto a,auto b){return a.key<b.key;});return v;
+  }
+  void balance(double max_tets) {
+    for(;;) {
+      std::map<Key,int> refine;
+      for(auto [key,width]:leaves) {
+        for(int i=-1;i<=1;++i)for(int j=-1;j<=1;++j)for(int k=-1;k<=1;++k) {
+          if(i==0&&j==0&&k==0)continue;Key p{};int offset[3]={i,j,k};
+          for(int a=0;a<3;++a)p[a]=key[a]+(offset[a]<0?-1:offset[a]>0?width:width/2);
+          auto neighbor=locate(p);if(neighbor.width>2*width)refine[neighbor.key]=neighbor.width;
+        }
+        // Paired periodic faces use identical quad subdivisions, including
+        // reflected corner/edge closure. Balance alone only ensures a 2:1 ratio.
+        for(int a=0;a<3;++a)if(periodic[a]&&(key[a]==0||key[a]+width==extent[a])) {
+          Key p=key;for(int b=0;b<3;++b)p[b]+=width/2;p[a]=key[a]==0?extent[a]-1:0;
+          auto n=locate(p);if(n.width>width)refine[n.key]=n.width;
+        }
+      }
+      if(refine.empty())break;
+      for(auto [k,w]:refine)split({k,w});
+      require(12.*leaves.size()<=max_tets,"builtin background exceeds mesh.max_tets");
+    }
+  }
+};
+Grid background(V3 lo,V3 hi,const std::vector<Body>&bodies,double small,double bulk,double dmin,double dmax,double growth,bool ground,const toml::table&domain,double max_tets) {
+  Grid g;
+  if(auto axes=domain["periodic_axes"].as_array())for(auto &v:*axes)g.periodic[std::string("xyz").find(v.value_or(std::string{}))]=true;
+  for(int a=0;a<3;++a) {
+    std::vector<double> planes{lo[a],hi[a]};if(ground&&a==2)planes.push_back(0);
+    for(auto &b:bodies)if(b.aligned_box||b.cylinder_axis==a){planes.push_back(b.lower[a]);planes.push_back(b.upper[a]);}
+    std::sort(planes.begin(),planes.end());planes.erase(std::unique(planes.begin(),planes.end()),planes.end());
+    for(std::size_t i=0;i+1<planes.size();++i) {
+      g.planes[a].insert(int(g.axes[a].size())*Grid::unit);
+      const int n=std::max(1,int(std::ceil((planes[i+1]-planes[i])/(1.45*bulk))));
+      require(n<1000000,"builtin background axis exceeds limit");
+      for(int j=0;j<n;++j)g.axes[a].push_back(planes[i]+(planes[i+1]-planes[i])*j/n);
+    }
+    g.planes[a].insert(int(g.axes[a].size())*Grid::unit);g.axes[a].push_back(hi[a]);g.extent[a]=(g.axes[a].size()-1)*Grid::unit;
+    require(g.axes[a].size()<8192,"builtin background axis exceeds integer topology limit");
+  }
+  auto threshold=[&](double distance,double h){double slope=std::min((bulk-h)/(dmax-dmin),growth-1);return std::min(bulk,h+slope*std::max(0.,distance-dmin));};
+  auto size=[&](V3 p,double radius) {
+    double h=bulk;if(ground)h=std::min(h,threshold(std::max(0.,std::abs(p[2])-radius),small));
+    for(const auto &b:bodies) {
+      double distance=b.distance(p);
+      // Periodic copies affect refinement only, never duplicate materials.
+      for(int a=0;a<3;++a)if(g.periodic[a])for(int sign:{-1,1}){auto q=p;q[a]+=sign*(hi[a]-lo[a]);distance=std::min(distance,b.distance(q));}
+      h=std::min(h,threshold(std::max(0.,distance-radius),b.size));
+    }return h;
+  };
+  require(12.*(g.axes[0].size()-1)*(g.axes[1].size()-1)*(g.axes[2].size()-1)<=max_tets,"builtin background exceeds mesh.max_tets");
+  std::vector<Brick> pending;
+  for(int i=0;i<g.extent[0];i+=Grid::unit)for(int j=0;j<g.extent[1];j+=Grid::unit)for(int k=0;k<g.extent[2];k+=Grid::unit)pending.push_back({{i,j,k},Grid::unit});
+  while(!pending.empty()) {
+    auto b=pending.back();pending.pop_back();Key end=b.key;for(int a=0;a<3;++a)end[a]+=b.width;
+    auto lower=g.point(b.key),upper=g.point(end),delta=upper-lower;double h=size(.5*(lower+upper),.5*norm(delta));
+    if(std::max({delta[0],delta[1],delta[2]})>1.45*h*(1+1e-12)) {
+      require(b.width>=4,"builtin refinement depth exceeded");
+      for(int i=0;i<8;++i){auto k=b.key;for(int a=0;a<3;++a)k[a]+=(i>>a&1)*(b.width/2);pending.push_back({k,b.width/2});}
+    }else g.leaves.emplace(b.key,b.width);
+    require(12.*(g.leaves.size()+pending.size())<=max_tets,"builtin background exceeds mesh.max_tets");
+  }
+  g.balance(max_tets);
+return g;
 }
 double determinant(const Tet&t,const std::vector<V3>&p) {return dot(p[t[1]]-p[t[0]],cross(p[t[2]]-p[t[0]],p[t[3]]-p[t[0]]));}
 std::pair<double,double> angles(const Tet&t,const std::vector<V3>&p) {
@@ -109,7 +217,7 @@ Tri face(const Tet&t,int i) {Tri f{};int k=0;for(int j=0;j<4;++j)if(j!=i)f[k++]=
 Edge edge(PetscInt a,PetscInt b){return {std::min(a,b),std::max(a,b)};}
 
 // Small combinatorial triangulation compiler. Boundary diagonals determine the
-// BCC stencils; enumerate up to three tetrahedra once per sign/diagonal pattern.
+// cut stencils; enumerate up to three tetrahedra once per sign/diagonal pattern.
 // Local vertices 0..3 are lattice points, 4..9 are edge midpoints. Exact integer
 // support masks reject illegal diagonals without floating geometric predicates.
 using LocalTet=std::array<int,4>;
@@ -144,6 +252,7 @@ struct Cutter {
   std::vector<V3>& points;
   std::vector<int>& signs;
   const std::map<Edge,PetscInt>& cuts;
+  bool bcc;
   std::vector<LocalTri> polygon(std::vector<int> p,bool diagonal) {
     std::vector<LocalTri> out;
     if(p.size()==3)out.push_back({p[0],p[1],p[2]});
@@ -172,6 +281,7 @@ struct Cutter {
           for(int j=0;j<3;++j) {const int a=f[j],b=f[(j+1)%3];if(side*signs[t[a]]>=0)poly.push_back(a);if(signs[t[a]]*signs[t[b]]<0)poly.push_back(cut(a,b));}
           bool choice=false;
           if(poly.size()==4) {
+            if(bcc) {
             // On a truncated black edge choose the diagonal incident on its cut.
             // Otherwise use the BCC parity rule on the whole black edge.
             int black=-1;for(int j=0;j<3;++j)if(color[t[f[j]]]==color[t[f[(j+1)%3]]])black=j;
@@ -187,6 +297,9 @@ struct Cutter {
                 const bool take=(parity%2)==(color[t[a]]==0?1:0);choice=take?at%2:!(at%2);
               }
             }else {choice=(std::min_element(poly.begin(),poly.end(),[&](int a,int b){return id[a]<id[b];})-poly.begin())%2;}
+            }else {
+            choice=(std::min_element(poly.begin(),poly.end(),[&](int a,int b){return id[a]<id[b];})-poly.begin())%2;
+            }
           }
           auto triangles=polygon(poly,choice);boundary.insert(boundary.end(),triangles.begin(),triangles.end());
         }
@@ -215,6 +328,14 @@ struct Cutter {
 };
 } // namespace
 
+bool case_builtin_rounded_features(const toml::table &scene) {
+  for(const auto &n:*scene["mesh"]["parts"].as_array()) {
+    const auto &p=*n.as_table();auto kind=p["kind"].value_or(std::string{});
+    if(kind!="box"&&kind!="cylinder")continue;
+    auto b=body(p,1,30);if((kind=="box"&&!b.aligned_box)||(kind=="cylinder"&&b.cylinder_axis<0))return true;
+  }return false;
+}
+
 RawMesh case_builtin(const toml::table &scene,bool validate_only) {
   const auto &d=*scene["domain"].as_table(),&m=*scene["mesh"].as_table();
   const auto lo=vector(d,"box_min",{0,0,0}),hi=vector(d,"box_max",{1,1,1});
@@ -233,7 +354,7 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
   }
   for(auto &b:bodies)if(ground) {
     require(b.lower[2]>=-1e-12*span,b.name+": builtin bodies must rest on or above ground z=0");
-    b.extend_ground=std::abs(b.lower[2])<1e-12*span&&(b.kind=="box"||b.kind=="cylinder");
+    b.extend_ground=std::abs(b.lower[2])<1e-12*span&&(b.kind=="box"||(b.kind=="cylinder"&&b.cylinder_axis!=0&&b.cylinder_axis!=1));
   }
   // Conservative support contract avoids unresolved multi-body junctions. Bounds
   // may overlap for separated rotated bodies; those scenes should use gmsh.
@@ -241,40 +362,83 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
     bool separate=false;for(int a=0;a<3;++a)separate=separate||bodies[i].upper[a]<bodies[j].lower[a]||bodies[j].upper[a]<bodies[i].lower[a];
     require(separate,"builtin body bounding boxes overlap/touch; use gmsh or separate bodies");
   }
-  std::array<std::vector<double>,3> coordinates;
-  for(int a=0;a<3;++a) {
-    if(a==2&&ground) {
-      coordinates[a]=axis(lo[a],0,a,bodies,small,bulk,dmin,dmax,growth,ground);
-      auto upper=axis(0,hi[a],a,bodies,small,bulk,dmin,dmax,growth,ground);coordinates[a].insert(coordinates[a].end(),upper.begin()+1,upper.end());
-    }else coordinates[a]=axis(lo[a],hi[a],a,bodies,small,bulk,dmin,dmax,growth,ground);
-  }
-  std::array<std::size_t,3> n{};for(int a=0;a<3;++a)n[a]=coordinates[a].size()-1;
-  const double estimate=12.*n[0]*n[1]*n[2]+4.*(n[0]*n[1]+n[0]*n[2]+n[1]*n[2])+(ground?4.*n[0]*n[1]:0.);
-  require(is_finite(estimate)&&estimate<=max_tets,"builtin background exceeds mesh.max_tets; increase sizes or limit");
+  auto grid=background(lo,hi,bodies,small,bulk,dmin,dmax,growth,ground,d,max_tets);
   if(validate_only)return {};
   RawMesh raw;std::vector<int> color;std::vector<bool> locked;
   auto addpoint=[&](V3 p,int c,bool lock){raw.points.push_back(p);color.push_back(c);locked.push_back(lock);return PetscInt(raw.points.size()-1);};
-  auto vertex=[&](std::size_t i,std::size_t j,std::size_t k){return PetscInt(i+(n[0]+1)*(j+(n[1]+1)*k));};
-  for(std::size_t k=0;k<=n[2];++k)for(std::size_t j=0;j<=n[1];++j)for(std::size_t i=0;i<=n[0];++i)
-    addpoint({coordinates[0][i],coordinates[1][j],coordinates[2][k]},0,i==0||j==0||k==0||i==n[0]||j==n[1]||k==n[2]||(ground&&coordinates[2][k]==0));
-  const PetscInt offset=raw.points.size();auto center=[&](std::size_t i,std::size_t j,std::size_t k){return offset+PetscInt(i+n[0]*(j+n[1]*k));};
-  for(std::size_t k=0;k<n[2];++k)for(std::size_t j=0;j<n[1];++j)for(std::size_t i=0;i<n[0];++i)
-    addpoint({.5*(coordinates[0][i]+coordinates[0][i+1]),.5*(coordinates[1][j]+coordinates[1][j+1]),.5*(coordinates[2][k]+coordinates[2][k+1])},1,false);
+  auto constrained=[&](Key k){for(int a=0;a<3;++a)if(grid.planes[a].count(k[a]))return true;return false;};
+  std::map<Key,PetscInt> vertices,centres,face_centres;
+  const auto bricks=grid.ordered();
+  for(auto b:bricks)for(int i=0;i<8;++i){auto k=b.key;for(int a=0;a<3;++a)k[a]+=(i>>a&1)*b.width;vertices.emplace(k,0);}
+  for(auto &[k,id]:vertices)id=addpoint(grid.point(k),0,constrained(k));
+  for(auto b:bricks){auto k=b.key;for(int a=0;a<3;++a)k[a]+=b.width/2;centres[b.key]=addpoint(grid.point(k),1,false);}
   std::vector<int> regions;
   auto addtet=[&](Tet t){if(determinant(t,raw.points)<0)std::swap(t[2],t[3]);V3 p{};for(auto v:t)p=p+.25*raw.points[v];raw.cells.push_back({t,1});regions.push_back(ground&&p[2]<0?-1:0);};
-  for(int a=0;a<3;++a) {
-    const int u=(a+1)%3,v=(a+2)%3;
-    for(std::size_t plane=0;plane<=n[a];++plane)for(std::size_t j=0;j<n[u];++j)for(std::size_t k=0;k<n[v];++k) {
-      std::array<std::size_t,3> q{};q[a]=plane;q[u]=j;q[v]=k;std::array<PetscInt,4> corners{};
-      for(int c=0;c<4;++c){auto r=q;r[u]+=(c==1||c==2);r[v]+=(c>=2);corners[c]=vertex(r[0],r[1],r[2]);}
-      auto l=q,r=q;if(plane)l[a]=plane-1;
-      const bool cap=plane==0||plane==n[a]||(ground&&a==2&&coordinates[a][plane]==0);
-      if(cap) {
-        V3 p{};for(auto c:corners)p=p+.25*raw.points[c];p[a]=coordinates[a][plane];const auto mid=addpoint(p,2,true);
-        for(int e=0;e<4;++e){if(plane)addtet({center(l[0],l[1],l[2]),mid,corners[e],corners[(e+1)%4]});if(plane<n[a])addtet({center(r[0],r[1],r[2]),mid,corners[e],corners[(e+1)%4]});}
-      }else for(int e=0;e<4;++e)addtet({center(l[0],l[1],l[2]),center(r[0],r[1],r[2]),corners[e],corners[(e+1)%4]});
+  // A point contact with the ground needs the double-sided BCC cap stencil;
+  // Kuhn's fixed body diagonal creates a <5 degree wedge at a tangent sphere.
+  const bool bcc=ground&&std::any_of(bodies.begin(),bodies.end(),[&](const Body &b){return (b.kind=="sphere"||b.kind=="ellipsoid")&&std::abs(b.lower[2])<1e-12*span;});
+  if(bcc) {
+  for(auto b:bricks)for(int a=0;a<3;++a)for(int side:{0,1}) {
+    int u=(a+1)%3,v=(a+2)%3;Key probe=b.key;for(int k=0;k<3;++k)probe[k]+=b.width/2;probe[a]=b.key[a]+(side?b.width:-1);
+    const bool outer=probe[a]<0||probe[a]>=grid.extent[a];auto neighbor=outer?Brick{{},0}:grid.locate(probe);
+    if(neighbor.width&&(neighbor.width<b.width||(neighbor.width==b.width&&side==0)))continue;
+    std::array<Key,4> keys;std::array<PetscInt,4> corners;
+    for(int i=0;i<4;++i){auto k=b.key;k[a]+=side*b.width;k[u]+=(i==1||i==2)*b.width;k[v]+=(i>=2)*b.width;keys[i]=k;corners[i]=vertices.at(k);}
+    const bool cap=outer||grid.planes[a].count(keys[0][a])||neighbor.width!=b.width;
+    PetscInt mid=-1;
+    if(cap){auto k=keys[0];k[u]+=b.width/2;k[v]+=b.width/2;auto it=vertices.find(k);mid=it==vertices.end()?addpoint(grid.point(k),2,constrained(k)):it->second;}
+    for(int e=0;e<4;++e) {
+      Key k{};for(int j=0;j<3;++j)k[j]=(keys[e][j]+keys[(e+1)%4][j])/2;
+      std::vector<PetscInt> edgepoints{corners[e]};auto it=vertices.find(k);if(it!=vertices.end())edgepoints.push_back(it->second);edgepoints.push_back(corners[(e+1)%4]);
+      for(std::size_t j=1;j<edgepoints.size();++j) {
+        if(cap){addtet({centres.at(b.key),mid,edgepoints[j-1],edgepoints[j]});if(neighbor.width)addtet({centres.at(neighbor.key),mid,edgepoints[j-1],edgepoints[j]});}
+        else addtet({centres.at(b.key),centres.at(neighbor.key),edgepoints[j-1],edgepoints[j]});
+      }
     }
   }
+  }else {
+  // Regular bricks use six Kuhn tetrahedra. Only bricks with hanging face or
+  // edge vertices need a centre and coned transition faces. Each shared quad
+  // uses its lexicographically smallest vertex as diagonal endpoint.
+  for(auto b:bricks) {
+    bool regular=true;
+    for(int a=0;a<3;++a)for(int side:{0,1}) {
+      Key probe=b.key;for(int k=0;k<3;++k)probe[k]+=b.width/2;probe[a]=b.key[a]+(side?b.width:-1);
+      if(probe[a]>=0&&probe[a]<grid.extent[a]&&grid.locate(probe).width<b.width)regular=false;
+      int u=(a+1)%3,v=(a+2)%3;
+      for(int e=0;e<4;++e){Key k=b.key;k[a]+=side*b.width;k[u]+=(e%2?b.width/2:(e==2?b.width:0));k[v]+=(e%2?(e==3?b.width:0):b.width/2);if(vertices.count(k))regular=false;}
+    }
+    if(regular) {
+      std::array<int,3> order{0,1,2};
+      do {auto k=b.key;Tet t{};t[0]=vertices.at(k);for(int j=0;j<3;++j){k[order[j]]+=b.width;t[j+1]=vertices.at(k);}addtet(t);}while(std::next_permutation(order.begin(),order.end()));
+      continue;
+    }
+    for(int a=0;a<3;++a)for(int side:{0,1}) {
+      int u=(a+1)%3,v=(a+2)%3;Key probe=b.key;for(int k=0;k<3;++k)probe[k]+=b.width/2;probe[a]=b.key[a]+(side?b.width:-1);
+      const bool outer=probe[a]<0||probe[a]>=grid.extent[a];auto neighbor=outer?Brick{{},0}:grid.locate(probe);
+      const int parts=neighbor.width&&neighbor.width<b.width?2:1,w=b.width/parts;
+      for(int i=0;i<parts;++i)for(int j=0;j<parts;++j) {
+        Key base=b.key;base[a]+=side*b.width;base[u]+=i*w;base[v]+=j*w;
+        std::array<Key,4> keys;std::array<PetscInt,4> corners;
+        for(int e=0;e<4;++e){auto k=base;k[u]+=(e==1||e==2)*w;k[v]+=(e>=2)*w;keys[e]=k;corners[e]=vertices.at(k);}
+        std::vector<PetscInt> polygon;
+        for(int e=0;e<4;++e){polygon.push_back(corners[e]);Key k{};for(int d=0;d<3;++d)k[d]=(keys[e][d]+keys[(e+1)%4][d])/2;auto it=vertices.find(k);if(it!=vertices.end())polygon.push_back(it->second);}
+        auto centre=centres.at(b.key);
+        if(polygon.size()==4) {
+          auto start=std::min_element(polygon.begin(),polygon.end());std::rotate(polygon.begin(),start,polygon.end());
+          addtet({centre,polygon[0],polygon[1],polygon[2]});addtet({centre,polygon[0],polygon[2],polygon[3]});
+        }else {
+          auto k=base;k[u]+=w/2;k[v]+=w/2;auto it=vertices.find(k);
+          PetscInt mid;
+          if(it!=vertices.end())mid=it->second;
+          else {auto f=face_centres.find(k);if(f!=face_centres.end())mid=f->second;else {mid=addpoint(grid.point(k),2,constrained(k));face_centres.emplace(k,mid);}}
+          for(std::size_t e=0;e<polygon.size();++e)addtet({centre,mid,polygon[e],polygon[(e+1)%polygon.size()]});
+        }
+      }
+    }
+  }
+  }
+  require(raw.cells.size()<=max_tets,"builtin background exceeds mesh.max_tets");
   const auto original=raw.points;
   std::vector<int> vertex_body(original.size(),-1);
   for(std::size_t bi=0;bi<bodies.size();++bi) {
@@ -297,7 +461,7 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
         auto &c=intersections.at(e);const double t=PetscInt(i)==e[0]?c.t:1-c.t;
         if(locked[i]) {
           bool allowed=true;
-          for(int a=0;a<3;++a)if(original[i][a]==lo[a]||original[i][a]==hi[a]||(ground&&a==2&&original[i][a]==0))
+          for(int a=0;a<3;++a)for(int plane:grid.planes[a])if(original[i][a]==grid.axes[a][plane/Grid::unit])
             allowed=allowed&&c.p[a]==original[i][a];
           if(!allowed)continue;
         }
@@ -309,12 +473,13 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
     for(std::size_t i=0;i<original.size();++i)if(signs[i]==0)vertex_body[i]=int(bi);
     std::map<Edge,PetscInt> cuts;
     for(auto &[e,c]:intersections)if(signs[e[0]]*signs[e[1]]<0){cuts[e]=raw.points.size();raw.points.push_back(c.p);signs.push_back(0);}
-    Cutter cutter{{},original,color,raw.points,signs,cuts};
+    Cutter cutter{{},original,color,raw.points,signs,cuts,bcc};
     std::vector<RawCell> cells;std::vector<int> nextregions;cells.reserve(raw.cells.size()+4*cuts.size());nextregions.reserve(cells.capacity());
     for(std::size_t ci=0;ci<raw.cells.size();++ci) {
       const auto t=raw.cells[ci].v;bool positive=false,negative=false;for(auto v:t){positive=positive||signs[v]>0;negative=negative||signs[v]<0;}
       auto emit=[&](const Tet &tet){bool inside=false,outside=false;for(auto v:tet){inside=inside||signs[v]<0;outside=outside||signs[v]>0;}if(!inside&&!outside){V3 p{};for(auto v:tet)p=p+.25*raw.points[v];inside=b.value(p)<0;}
         require(!inside||regions[ci]==0||regions[ci]==-1,"builtin bodies overlap");
+        if(b.cylinder_axis>=0){double x=0;for(auto v:tet)x+=.25*raw.points[v][b.cylinder_axis];inside=inside&&x>b.lower[b.cylinder_axis]&&x<b.upper[b.cylinder_axis];}
         const int region=regions[ci]==-1?-1:inside?int(bi)+1:regions[ci];cells.push_back({tet,1});nextregions.push_back(region);};
       if(positive&&negative){require(regions[ci]<=0,"builtin cannot cut a previously cut body; refine or use gmsh");for(auto out:cutter.split(t))emit(out);}else emit(t);
     }

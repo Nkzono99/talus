@@ -118,8 +118,9 @@ cell index・通常粒子のrouting・出生確定をOpenMPで処理し、診断
 [生成されたパラメータ一覧](docs/reference/Parameters.md) と `plasmasim -help` を参照。
 最初に使う option は `-case CASE.toml`、`-o OUTPUT`、`-steps N`、`-restart FILE`、
 solver の一時上書き `-ksp_rtol VALUE`。`plasmasim case.toml` と `--version` も使える。
-単純な球・楕円体・円柱・箱は `mesh.mode="auto"` で C++ 内蔵 mesher を使い、
-Python/gmsh の事前実行なしで計算できる。回転、誘電体界面、導体の穴、平坦地面に対応する。
+球・楕円体と軸平行の円柱・箱は `mesh.mode="auto"` で C++ 内蔵 mesher を使い、
+Python/gmsh の事前実行なしで計算できる。3次元局所細分化、誘電体界面、導体の穴、平坦地面に対応する。
+軸平行の箱の稜線と円柱の rim を保持する。回転した箱・円柱は auto で gmsh を選ぶ。
 品質検査・粗密幅・適用範囲は [builtin の説明](docs/cases.md#builtin-の保証と制限) を参照。
 既存 `.opts` と CLI の規格化値は引き続き有効。
 
