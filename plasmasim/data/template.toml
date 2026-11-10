@@ -1,0 +1,44 @@
+#:schema https://raw.githubusercontent.com/Nkzono99/plasmasim/main/schemas/plasmasim.schema.json
+# 参照密度・電子温度を一度だけ宣言。無接尾辞の長さと時間は規格化単位。
+[normalization]
+number_density_cm3 = 5.0
+temperature_ev = 10.0
+[run]
+steps = 20
+dt = 0.005 # dt_s と排他
+[[mesh.parts]]
+kind = "slab"
+name = "regolith"
+generator = "auto"
+n = 8
+[fields]
+epsilon_r = 4.0
+[[particles.species]]
+name = "electron"
+charge_e = -1.0
+mass_me = 1.0
+[particles.species.distribution]
+number_density_cm3 = 5.0
+temperature_ev = 10.0
+drift_velocity_m_s = [0.0, 0.0, 0.0]
+[particles.species.sampling]
+ppc = 8
+[[particles.species]]
+name = "ion"
+charge_e = 1.0
+mass_me = 1836.0
+[particles.species.distribution]
+number_density_cm3 = 5.0
+temperature_ev = 1.0
+[particles.species.sampling]
+ppc = 8
+[solver]
+ksp_type = "cg"
+pc_type = "gamg"
+ksp_rtol = 1e-11
+# [solver.petsc] は PETSc の任意 scalar option を受け付ける。
+[output]
+dir = "runs/example"
+format = "hdf5"
+[memo]
+purpose = "有限のプラズマによる誘電体帯電"

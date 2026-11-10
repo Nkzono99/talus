@@ -1,0 +1,12 @@
+#:schema ../schemas/plasmasim.schema.json
+# 旧 .opts と同じ規格化値。物理単位の例は cavity_*.toml を参照。
+[solver]
+ksp_initial_guess_nonzero = true
+ksp_rtol = 1e-08
+
+[mesh]
+
+[[mesh.parts]]
+kind = "slab"
+name = "interface"
+generator = "auto"

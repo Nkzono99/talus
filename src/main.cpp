@@ -1,3 +1,6 @@
+#include "plasmasim/case.hpp"
+#include "case_internal.hpp"
+#include "plasmasim/options.hpp"
 #include "plasmasim/balance.hpp"
 #include "plasmasim/output.hpp"
 #include "plasmasim/parallel.hpp"
@@ -9,36 +12,38 @@
 #include <set>
 #include <sstream>
 
+namespace ps {void verify_case(MPI_Comm);}
 namespace {
 int int_option(const char *name, int value) {
   PetscInt x = value;
-  PS_PETSC(PetscOptionsGetInt(nullptr, nullptr, name, &x, nullptr));
+  PS_PETSC(ps::OptionsGetInt(nullptr, nullptr, name, &x, nullptr));
   ps::require(x >= std::numeric_limits<int>::min() && x <= std::numeric_limits<int>::max(),
               "Integer option out of range");
   return static_cast<int>(x);
 }
 double real_option(const char *name, double x) {
-  PS_PETSC(PetscOptionsGetReal(nullptr, nullptr, name, &x, nullptr));
+  PS_PETSC(ps::OptionsGetReal(nullptr, nullptr, name, &x, nullptr));
   ps::require(ps::is_finite(x), std::string("Nonfinite option ") + name);
   return x;
 }
 std::string string_option(const char *name, const std::string &value) {
   char text[4096];
   PetscBool set = PETSC_FALSE;
-  PS_PETSC(PetscOptionsGetString(nullptr, nullptr, name, text, sizeof(text), &set));
+  PS_PETSC(ps::OptionsGetString(nullptr, nullptr, name, text, sizeof(text), &set));
+  ps::observed_options()[name] = set ? text : value;
   return set ? text : value;
 }
 bool flag(const char *name, bool default_value = false) {
   PetscBool value = default_value ? PETSC_TRUE : PETSC_FALSE;
-  PS_PETSC(PetscOptionsGetBool(nullptr, nullptr, name, &value, nullptr));
+  PS_PETSC(ps::OptionsGetBool(nullptr, nullptr, name, &value, nullptr));
   return value;
 }
 void validate_unused_options(bool allow, const std::vector<std::string> &ignored = {}) {
   // PETSc consumes these reporting options in PetscFinalize, after our audit.
   // Register them without changing the database or suppressing that report.
   PetscBool reporting = PETSC_FALSE;
-  PS_PETSC(PetscOptionsGetBool(nullptr, nullptr, "-options_left", &reporting, nullptr));
-  PS_PETSC(PetscOptionsHasName(nullptr, nullptr, "-options_view", &reporting));
+  PS_PETSC(ps::OptionsGetBool(nullptr, nullptr, "-options_left", &reporting, nullptr));
+  PS_PETSC(ps::OptionsHasName(nullptr, nullptr, "-options_view", &reporting));
   PetscInt count = 0;
   char **names = nullptr, **values = nullptr;
   PS_PETSC(PetscOptionsLeftGet(nullptr, &count, &names, &values));
@@ -48,7 +53,7 @@ void validate_unused_options(bool allow, const std::vector<std::string> &ignored
   PS_PETSC(PetscOptionsLeftRestore(nullptr, &count, &names, &values));
   for (const auto &name : ignored) {
     PetscBool present = PETSC_FALSE;
-    PS_PETSC(PetscOptionsHasName(nullptr, nullptr, name.c_str(), &present));
+    PS_PETSC(ps::OptionsHasName(nullptr, nullptr, name.c_str(), &present));
     if (present)
       message << ' ' << name << " (ignored by selected mode)";
   }
@@ -179,7 +184,7 @@ std::string validate_restart_options() {
     if (diagnostic.count(token)) {
       overrides << "restart_override " << token;
       char value[4096] = "";
-      PS_PETSC(PetscOptionsGetString(nullptr, nullptr, token.c_str(), value, sizeof(value), nullptr));
+      PS_PETSC(ps::OptionsGetString(nullptr, nullptr, token.c_str(), value, sizeof(value), nullptr));
       overrides << ' ' << value << '\n';
       continue;
     }
@@ -193,49 +198,32 @@ std::string validate_restart_options() {
 } // namespace
 int main(int argc, char **argv) {
   ps::MpiRuntime runtime(argc, argv);
-  const char help[] =
-      "plasmasim: 3D electrostatic tetrahedral PIC with dielectric charging.\n"
-      "-verify : numerical/MPI verification suite\n"
-      "-verify_physics : analytic particle/surface/source regression checks\n"
-      "-mesh FILE : Gmsh 2.2 ASCII; otherwise generate a slab\n"
-      "-distributed_mesh true -mesh_state FILE : reuse HDF5 mesh with fresh particles\n"
-      "-n 8 -surface_amplitude 0.06 -grading 1.5 : generated slab mesh\n"
-      "-write_mesh FILE -mesh_only : export generated/input mesh and exit\n"
-      "-steps 20 -dt 0.005 -ppc 8 -density 1 -epsilon 4\n"
-      "-init_weight equal|volume : initial macro weights (default equal)\n"
-      "-surface_average_start t0 -surface_average_reset_every period -surface_flux_filter true\n"
-      "-ema_tau T -ema_start t0 -ema_every K : bias-corrected exponential averages (T=0 disables)\n"
-      "-ion_mass 1836 -ion_temperature 0.1 -seed 42\n"
-      "-nspecies 2 -species_0_temperature 1,1,1 -species_0_drift 0,0,0\n"
-      "-species_0_inflow_tags 11 -magnetic_field 0,0,0\n"
-      "-species_0_inflow_density n -species_0_inflow_drift ux,uy,uz -species_0_inflow_temperature Tx,Ty,Tz\n"
-      "-reservoir_11_potential V -reservoir_11_mode fixed_flux|density_matched\n"
-      "-reservoir_11_layer_width 1 -reservoir_11_layer_offset 0 -reservoir_11_tau 100\n"
-      "-periodic 0,0,0 -dielectric true -neutralizing_background false\n"
-      "-free_space false -bem_max_faces 8192 -bem_matrix_free false\n"
-      "-floating_tags 12,13 -floating_12_charge 0 : one unknown potential per body\n"
-      "-voltage_bottom 0 -voltage_top 0 -output runs/demo -output_every 0\n"
-      "-output_format hdf5|vtk|both -checkpoint_every 0 -restart FILE\n"
-      "-weight_control none|split|split_merge -weight_target_ppc 8 -weight_every 1\n"
-      "-weight_reference_density n[,n...] -weight_max_ppc 32 -weight_split_factor 2\n"
-      "-weight_jitter .1 -weight_surface_tags tags -weight_surface_distance distance\n"
-      "-weight_merge_velocity_width 1 : fixed velocity-bin width in thermal standard deviations\n"
-      "-weight_merge_max_ratio 1 : merged/birth weight cap (0 disables)\n"
-      "-balance_initial true -balance_every 20 -balance_threshold 1.15\n"
-      "-balance_cell_weight 4 -balance_particle_weight 1 -balance_min_improvement 0.05\n"
-      "-balance_walk_weight 1 (previous-step visits; 0 restores particle counts)\n"
-      "-particle_sort_every 0 : stable cell sort interval (0 disables)\n"
-      "-options_file cases/dielectric.opts : load a PETSc options file\n"
-      "-allow_unused_options false : reject unknown or mode-inapplicable options at startup\n"
-      "All physical input/output uses normalized units; see docs/design.md.\n";
-  if (PetscInitialize(&argc, &argv, nullptr, help))
-    return 1;
   int rank = 0;
-  MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   try {
+    for (int i=1;i<argc;++i) {
+      const std::string arg=argv[i];
+      if (arg=="-help"||arg=="--help"||arg=="--version"||arg=="-version") {
+        if (rank==0) {
+          if(arg=="--version"||arg=="-version")std::cout << "plasmasim " << PLASMASIM_VERSION << '\n';
+          else std::cout << ps::option_help(i+1<argc&&argv[i+1][0]!='-'?argv[i+1]:"");
+        }
+        return 0;
+      }
+    }
+    ps::CaseArguments case_args(argc,argv);
+    int option_argc=static_cast<int>(case_args.arguments.size());
+    char **option_argv=case_args.pointers.data();
+    if(PetscInitialize(&option_argc,&option_argv,nullptr,nullptr))return 1;
+    case_args.apply();
+    if(flag("-check_case")) {
+      ps::require(case_args.active,"-check_case requires a case TOML");
+      if(rank==0)std::cout<<case_args.config.json()<<'\n';
+      PetscFinalize();return 0;
+    }
     const bool allow_unused = flag("-allow_unused_options");
     PetscBool helping = PETSC_FALSE;
-    PS_PETSC(PetscOptionsHasName(nullptr, nullptr, "-help", &helping));
+    PS_PETSC(ps::OptionsHasName(nullptr, nullptr, "-help", &helping));
     if (helping) {
       PetscFinalize();
       return 0;
@@ -245,6 +233,9 @@ int main(int argc, char **argv) {
       std::cerr << "Performance warning: linked PETSc is a debug build; see "
                    "docs/performance.md for an optimized build.\n";
 #endif
+    if (flag("-verify_case")) {
+      ps::verify_case(PETSC_COMM_WORLD);PetscFinalize();return 0;
+    }
     if (flag("-verify_physics")) {
       verification_options(allow_unused, true, false);
       ps::verify_physics(PETSC_COMM_WORLD);
@@ -360,7 +351,7 @@ int main(int argc, char **argv) {
     ps::MeshOptions mesh_options;
     PetscInt periodic[3] = {0, 0, 0}, np = 3;
     PetscBool periodic_set = PETSC_FALSE;
-    PS_PETSC(PetscOptionsGetIntArray(nullptr, nullptr, "-periodic", periodic, &np, &periodic_set));
+    PS_PETSC(ps::OptionsGetIntArray(nullptr, nullptr, "-periodic", periodic, &np, &periodic_set));
     ps::require(!periodic_set || np == 3, "-periodic needs three flags");
     for (int d = 0; d < 3; ++d) {
       ps::require(periodic[d] == 0 || periodic[d] == 1, "Periodic flags must be 0 or 1");
@@ -381,7 +372,8 @@ int main(int argc, char **argv) {
     ps::require(input.empty() || mesh_state.empty(), "Choose -mesh or -mesh_state");
     ps::require(mesh_state.empty() || (meshout.empty() && !flag("-mesh_only")),
                 "HDF5 mesh reuse cannot be combined with Gmsh export");
-    const bool distributed_mesh = restart.empty() && flag("-distributed_mesh", true) &&
+    const bool case_mesh = case_args.active && case_args.config.generates_mesh() && input.empty() && mesh_state.empty() && restart.empty();
+    const bool distributed_mesh = !case_mesh && restart.empty() && flag("-distributed_mesh", true) &&
                                   input.empty() && mesh_state.empty() && meshout.empty() &&
                                   !flag("-mesh_only");
     std::vector<std::string> ignored_options;
@@ -430,7 +422,7 @@ int main(int argc, char **argv) {
         const auto option = entry.first == 10 ? "-voltage_bottom" : "-voltage_top";
         auto &voltage = entry.first == 10 ? bottom : top;
         PetscBool set = PETSC_FALSE;
-        PS_PETSC(PetscOptionsHasName(nullptr, nullptr, option, &set));
+        PS_PETSC(ps::OptionsHasName(nullptr, nullptr, option, &set));
         ps::require(!set || voltage == *r.potential,
                     std::string("Conflicting reservoir potential and ") + option);
         voltage = *r.potential;
@@ -449,7 +441,9 @@ int main(int argc, char **argv) {
     double start = MPI_Wtime();
     ps::RawMesh raw;
     if (rank == 0 && restart.empty() && mesh_state.empty() && !distributed_mesh) {
-      raw = input.empty() ? ps::make_slab(n, amplitude, grading, dielectric) : ps::read_gmsh(input);
+      raw = !input.empty() ? ps::read_gmsh(input) : case_mesh ? case_args.config.make_mesh() : ps::make_slab(n, amplitude, grading, dielectric);
+      case_args.config.mesh_sha256 = ps::mesh_digest(raw);
+      case_args.config.mesh_hash_kind = "raw-mesh-v1";
       if (field_options.free_space)
         ps::mark_free_space_boundary(raw);
       if (!meshout.empty())
@@ -485,6 +479,10 @@ int main(int argc, char **argv) {
                       ? ps::distribute_slab(n, amplitude, grading, dielectric, PETSC_COMM_WORLD,
                                             mesh_options, field_options.free_space)
                       : ps::distribute(std::move(raw), PETSC_COMM_WORLD, mesh_options);
+      if(distributed_mesh && restart.empty() && mesh_state.empty()) {
+        case_args.config.mesh_sha256=ps::distributed_mesh_digest(mesh);
+        case_args.config.mesh_hash_kind="distributed-cells-v1";
+      }
       if (!mesh_state.empty()) {
         if (periodic_set)
           ps::require(mesh.options.periodic == mesh_options.periodic,
@@ -617,6 +615,14 @@ int main(int argc, char **argv) {
         std::ofstream physics_config(output + "/physics.opts");
         physics_config << particles.physics.options();
         physics_config.close();
+        // Persist actual species defaults and automatic macro weights as read by the run.
+        std::istringstream resolved_physics(particles.physics.options());
+        std::string resolved_line;
+        while(std::getline(resolved_physics,resolved_line)) {
+          const auto space=resolved_line.find(' ');
+          if(space!=std::string::npos)ps::observed_options()[resolved_line.substr(0,space)]=resolved_line.substr(space+1);
+        }
+        case_args.write_resolved(output, !input.empty()?input:!mesh_state.empty()?mesh_state:restart);
         ps::require(bool(physics_config), "Physics configuration write failed");
         diagnostic.open(output + "/diagnostics.csv");
         if (!particles.reservoir_feedback.empty()) {

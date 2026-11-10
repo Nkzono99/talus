@@ -21,7 +21,7 @@ class Units:
                    electric_field="V/m", charge="C", surface_charge_density="C/m²",
                    current="A", current_density="A/m²", energy="J", temperature="eV",
                    particle_energy="J", density="m⁻³", number_flux="m⁻² s⁻¹",
-                   weight="particles", species_charge="C", mass="kg")
+                   weight="particles", species_charge="C", mass="kg", magnetic="T")
 
     def __init__(self, density_m3=None, electron_temperature_eV=None, lambda_D_m=None):
         for name, value in (("density_m3", density_m3),
@@ -53,7 +53,7 @@ class Units:
                                 current=charge / time,
                                 current_density=charge / (time * length**2),
                                 energy=n * length**3 * QE * t, particle_energy=QE * t,
-                                density=n, number_flux=n * velocity, weight=n * length**3)
+                                density=n, number_flux=n * velocity, weight=n * length**3, magnetic=ME / (QE * time))
 
     def factor(self, quantity):
         if quantity not in self.symbols:

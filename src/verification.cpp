@@ -1,3 +1,4 @@
+#include "plasmasim/options.hpp"
 #include "plasmasim/balance.hpp"
 #include "plasmasim/output.hpp"
 #include <algorithm>
@@ -499,16 +500,16 @@ void verify(MPI_Comm comm) {
   MPI_Comm_rank(comm, &rank);
   char path[4096] = "runs/verification";
   PS_PETSC(
-      PetscOptionsGetString(nullptr, nullptr, "-verify_directory", path, sizeof(path), nullptr));
+      ps::OptionsGetString(nullptr, nullptr, "-verify_directory", path, sizeof(path), nullptr));
   const std::string directory = path;
   PetscBool balance_only = PETSC_FALSE;
-  PS_PETSC(PetscOptionsGetBool(nullptr, nullptr, "-verify_balance_only", &balance_only, nullptr));
+  PS_PETSC(ps::OptionsGetBool(nullptr, nullptr, "-verify_balance_only", &balance_only, nullptr));
   if (balance_only) {
     load_balancing(comm, directory);
     return;
   }
   PetscBool plasma_only = PETSC_FALSE;
-  PS_PETSC(PetscOptionsGetBool(nullptr, nullptr, "-verify_plasma_only", &plasma_only, nullptr));
+  PS_PETSC(ps::OptionsGetBool(nullptr, nullptr, "-verify_plasma_only", &plasma_only, nullptr));
   if (plasma_only) {
     if (rank == 0)
       std::filesystem::create_directories(directory);

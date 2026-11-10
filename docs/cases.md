@@ -1,0 +1,219 @@
+# 物理単位のケース TOML
+
+`plasmasim case.toml`（または `plasmasim -case case.toml`）が TOML を直接読む。
+BEACH の `[[mesh.parts]]`、粒子種の distribution/sampling/inflow、単位接尾辞を採用した。
+EMSES と同様に positional input、`-o` 出力先、自由記述 `[memo]` と入力コピーを使える。
+既存 `.opts` の既定値・物理モデル・時間積分は変えない。
+全パラメータは単一の C++ registry から生成した [Parameters](reference/Parameters.md) にある。
+
+```bash
+plasmasimx config init case.toml
+plasmasimx lint case.toml
+plasmasim case.toml -o runs/example
+plasmasimx inspect runs/example
+plasmasim -help solver
+plasmasim --version
+```
+
+Python CLI は `pip install -e .`（Gmsh 生成も使う場合 `pip install -e '.[mesh]'`）、C++ は通常の CMake build で導入する。
+`plasmasim-case` は MPI を初期化しない C++ preflight helper で、本体と同じ parser をリンクする。
+PATH 上に置くか `PLASMASIM_CASE_TOOL=/path/to/plasmasim-case` を指定する。
+CLI の `--binary` でも helper を選べる。`lint` は JSON Schema、C++ 型・単位・名前解決、
+Gmsh の形状制約を検査し、粒子数・メモリ・出力量の概算を表示する。
+概算は箱全体と最小格子幅から求める上限寄りの値で、流入・放出や前処理の fill-in を保証しない。
+`inspect case.toml` は入力の解決値、`inspect runs/example` は実行時に確定した値を表示する。
+`describe temperature_ev` は該当する registry 項目を表示する。
+
+## 単位と優先順位
+
+各ケースの先頭に `#:schema ../schemas/plasmasim.schema.json` を置く。
+密度・温度を一度だけ宣言する。
+
+```toml
+[normalization]
+number_density_cm3 = 5.0 # number_density_m3 と排他
+temperature_ev = 10.0
+[run]
+dt_s = 1.0e-7 # dt は 1/omega_pe 単位。両方の指定は禁止
+steps = 20    # end_time または end_time_s と排他
+```
+
+`L0 = sqrt(eps0*T0/(n0*e))`、`t0 = sqrt(eps0*me/(n0*e²))`、`v0 = L0/t0`。
+長さ `_m`、時間 `_s`、温度 `_ev`、密度 `_cm3` / `_m3`、速度 `_m_s`、
+電位 `_v`、磁場 `_t`、電流密度 `_a_m2`、電荷 `_c`、体積 `_m3` を使う。
+値に `"10 eV"` のような単位文字列は書かない。`number_density=5` のような未定義キーはエラー。
+無接尾辞の `dt`, `temperature`, `density`, `drift_velocity`, `photo_flux`, `weight` は
+明示的な規格化入力として残す。物理形と規格化形は同一ケースで併記できない。
+`mass_me` と `mass_amu` も排他。質量 amu は 1.66053906660e-27 kg。
+
+優先順位は **built-in default < case TOML < -options_file < CLI**。
+case を使うときはコマンドの並び順にかかわらず CLI が勝つ。複数 options file は後のものが勝つ。
+case を使わない旧 invocation は PETSc の従来の読み方を維持する。
+未知キーは `[memo]` と `[solver.petsc]` を除いて拒否する。
+solver passthrough の未知・モード不適合 option は従来の unused-option audit が拒否する。
+`run.allow_unused_options=true` はこの audit の従来の明示的な緩和であり、TOML の未知キーは緩和しない。
+
+`run.end_time[_s]` と `output.interval[_s]`, `output.checkpoint_interval[_s]`,
+`output.ema.interval[_s]` は case の dt の整数倍で指定する。
+それぞれ `steps`, `every`, `checkpoint_every`, `ema.every` に変換する。
+時間形式を使った case に CLI で dt を上書きする場合、step 数・周期も必要に応じて上書きする。
+`output.ema.tau[_s]` は連続時間の時定数、`start[_s]` は平均開始時刻。
+
+## 粒子・表面・reservoir
+
+```toml
+[[particles.species]]
+name = "electron"
+charge_e = -1.0
+mass_me = 1.0
+[particles.species.distribution]
+number_density_cm3 = 5.0
+temperature_ev = [10.0, 10.0, 10.0] # 等方なら scalar も可
+drift_velocity_m_s = [0.0, 0.0, -400000.0]
+[particles.species.sampling]
+ppc = 3
+particles_per_reference_volume = 64
+reference_volume_m3 = 1.0
+[particles.species.inflow]
+surfaces = ["top"]
+number_density_cm3 = 5.0
+[particles.reservoir.top]
+potential_v = 0.0
+mode = "fixed_flux"
+```
+
+`weight` は n0 L0³ 単位、`weight_particles` は代表する実粒子数。
+または基準密度での `particles_per_reference_volume` と `reference_volume[_m3]` を指定する。
+体積を省略すると L0³。導出重みは `Vref_normalized / particles_per_reference_volume`。
+この二方式は排他。`ppc` は既存の初期ロード方式の値であり、指定した非零 weight が優先する。
+
+表面名は mesh の境界名または部品名を使う。境界名の既定は `bottom`, `top`, `sides`。
+部品なしの旧 slab には `interface` がある。TOML には内部タグ番号を書かない。
+`mesh.boundaries` で境界名、`mesh.boundary_models` で `fixed` / `wall` / `open` を選ぶ。
+周期性は `domain.periodic_axes=["x","y"]`、または既存 `particles.boundary.periodic=[1,1,0]`。
+両方を指定しない。Kuhn と Gmsh の地形では x/y の周期を使う。
+
+```toml
+[materials.regolith.emission]
+species = "photoelectron"
+current_density_a_m2 = 4.5e-6
+temperature_ev = 2.2
+sun_direction = [0.0, 0.0, -1.0] # 光子の進行方向
+[surfaces]
+shadowing = true
+shadow_samples = 65
+[surfaces.ground.emission]
+current_density_a_m2 = 4.5e-6
+```
+
+部品の `material="regolith"` は named material の表面則を継承する。
+`surfaces.<部品名>` はその値を局所上書きする。emission の粒子種は `name` で参照する。
+すべての誘電体の比誘電率は `fields.epsilon_r` で共通。
+現行ソルバーの誘電体界面は共通 tag 30 なので、異なる名前の insulator に矛盾した表面則は指定できない。
+conductor のタグは部品順に 100 から割り当てる。`fields.floating_surfaces` に名前を指定する。
+`fields.floating.<name>.charge_c` が初期自由電荷。
+pit / trench / step / crater は ground を削る・盛る部品なので、その表面名も ground のタグを参照する。
+
+## mesh の共通スキーマ
+
+従来の terrain / objects の独立 TOML 入力はケースの `[domain]` / `[mesh]` に統合した。
+Python generator のスクリプト入口は残るが、読むファイルは同じケーススキーマである。
+`domain.box_min[_m]`, `box_max[_m]` は3成分。地形の地表は z=0。
+`mesh.mode` は `auto` / `slab` / `kuhn` / `gmsh`。
+`mesh.file` または CLI `-mesh FILE.msh` が生成を上書きする。
+TOML 内の mesh/OBJ/restart/cache の相対パスはケース相対。CLI パスと output.dir は実行ディレクトリ相対。
+
+全ての部品は `[[mesh.parts]]` で指定する。
+共通キーは `name`, `kind`, `generator`, `surface_model`, `material`。
+`generator="auto"|"gmsh"|"builtin"` は将来の I2 でも同じキーを使う。
+現版の sphere/ellipsoid/cylinder/box は auto でも gmsh。builtin の明示指定は未実装エラー。
+I2 で builtin を追加した後は auto の選択だけを変更できる。
+
+| kind | 主要キー | 現版の方式 |
+|---|---|---|
+| slab | n, surface_amplitude[_m], grading, dielectric | 既存分散 slab |
+| ground | surface_model | 地表 z=0、domain.box_min.z まで地下 |
+| rectangular_pit / trench | center[_m] 2成分, size[_m] 2成分, depth[_m] | Kuhn / Gmsh |
+| step | center[_m] 2成分, size[_m] 2成分, height[_m]（負も可） | Kuhn / Gmsh |
+| crater | center[_m], radius[_m], depth[_m], rim_height[_m], rim_width[_m] | Gmsh |
+| cylindrical_pit | center[_m], radius[_m], depth[_m], rim_radius[_m] | Gmsh |
+| boulder | center[_m] 2成分, radius[_m] または radii[_m], burial_fraction, contact_depth[_m], on | Gmsh 地形 |
+| sphere | center[_m] 3成分, radius[_m] | Gmsh |
+| ellipsoid | center[_m] 3成分, radii[_m] | Gmsh |
+| cylinder | center[_m] 3成分, radius[_m], height[_m] | Gmsh |
+| box | center[_m] 3成分, size[_m] 3成分 | Gmsh |
+| obj | path, center[_m], scale, rotation | Gmsh |
+
+単純物体の `rotation=[rx,ry,rz]` は度、x→y→z の順。`scale` は3成分。
+物体別 `surface_size[_m]` も使える。単純物体は互いに離れた insulator を箱内に配置する。
+地形との併用には boulder / obj と `on` を使う。円形・OBJ の Boolean 接触制約は従来の generator と同じ。
+
+Kuhn は **rank 0 で RawMesh を生成し、既存 distribute に渡す**。
+`dx[_m]`, `bulk_size[_m]`, `z_grading`, `fine_height[_m]`, `growth`, `solid_growth` を指定する。
+通常は feature wall を dx 格子点に合わせる。`insert_feature_nodes=true` は C3 の半格子壁を挿入する。
+`grid_in_metres=true` は C3 の生成順を再現する比較用指定。長さを `_m` で入力し、normalization を宣言する。
+`max_tets` の既定上限は500万。大規模な root 生成のメモリ上限は利用者側で見積もる。
+三角形の列挙順は map により変わるが節点・tet 順序・タグは Python の Kuhn と一致する。
+C3 ファイルで省略されていた界面 tag 30 は明示的に出力する（既存 reader の推論結果と同じ）。
+
+## Gmsh cache と KUDPC
+
+cache key は canonical な規格化 domain/mesh、generator version、参照 OBJ の内容から SHA256 を計算する。
+`mesh.cache` の既定はケース相対 `.plasmasim-mesh-cache`。
+MPI binary は `<cache>/<key>.msh` を読み、存在しなければ正確な `plasmasimx mesh '/absolute/case.toml'` を表示して停止する。
+MPI job 内から Python は呼ばない。`plasmasimx mesh` は既存 cache を再生成しない。
+
+通常の二段階実行:
+
+```bash
+plasmasimx mesh case.toml
+mpiexec -n 4 plasmasim case.toml
+```
+
+KUDPC では生成も計算ノードへ送る。SysB gr20001b の一例（入力・binary は共有ストレージ）:
+
+```bash
+# login: SLURM_CONF=/etc/slurm/sysB/slurm.conf sbatch case.batch.sh
+#!/bin/bash
+#SBATCH -p gr20001b
+#SBATCH -t 0:30:00
+#SBATCH --rsc p=1:t=4:c=4
+source /path/to/plasmasim/scripts/kudpc_env.sh
+export SLURM_CONF=/etc/slurm/slurm.conf
+# 同じケースを複数 rank から同時生成しない。生成と MPI 起動は別 step。
+srun --mpi=pmi2 plasmasimx mesh /shared/case.toml
+srun --mpi=pmi2 plasmasim /shared/case.toml -o /shared/runs/example
+```
+
+複数 MPI rank を使う場合は、1 process の生成 job を先に完了させ、別の `--rsc p=4:t=1:c=1` job で binary を起動する。
+Kuhn/slab は事前生成の行が不要。
+
+## solver と記録・restart
+
+`[solver]` は prefix なしの Poisson KSP/PC を設定する。
+`ksp_type`, `pc_type`, `ksp_rtol`, `ksp_atol`, `ksp_max_it`, `ksp_initial_guess_nonzero`,
+`pc_gamg_threshold`, `direct_max_dofs`, `bem_max_faces`, `bem_matrix_free` を型付きで指定できる。
+`direct_max_dofs=0` は従来と同じ無制限、正値は LU/Cholesky の自由度上限。
+`[solver.exterior]` は prefix `exterior_` の FEM-BEM 結合 KSP（既定 GMRES / PCNONE）を設定する。
+`solver.exterior.ksp_gmres_restart` も使える。
+`[solver.petsc]` は leading dash なしの PETSc option 名と string/number/bool の値を受け付ける。
+型付きキーと同一 option の重複指定はエラー。未使用 option の audit は維持する。
+
+毎回 `case.resolved.toml` に規格化値、変換可能な物理値、最終 source、case SHA256、mesh SHA256、名前とタグを出力する。
+case 使用時は元入力を `case.input.toml` にコピーする。`run_config.txt` と `physics.opts` は従来通り。
+生成 Kuhn は節点・tet・タグの canonical 内容 hash、外部 mesh はファイル内容 hash。
+分散 slab は各 rank の実際の cell 座標・接続・材料・境界タグを SHA256 にし、その列を再び hash にする。
+この hash は MPI 分割にも依存する。`mesh_hash_kind` で `raw-mesh-v1`、`distributed-cells-v1`、`file-sha256` を区別する。
+Python `plasmasim.open()` は resolved normalization から Units を復元する。
+
+restart の物理パラメータ凍結は維持する。元の完全なケースを再指定せず、`run.restart` と
+許可された output/EMA/solver の上書きだけを含む小さなケースを用意する。
+正規化情報だけの再指定は可能。元の normalization を使えば Python 解析も同じ単位になる。
+
+## 再現例
+
+`cases/cavity_paper.toml`: 16×16×128 m、regolith 30 m、PE なし。
+`cases/cavity_emses.toml`: 16×16×160 m、regolith 50 m、PE なし。
+`cases/cavity_emses_pe.toml`: EMSES 箱と 4.5 µA/m²、2.2 eV の光電子。
+基準は n0=5 cm⁻³、T0=10 eV。C3 の macro weight を比較のため明示する。
+既存 verification 用の `.opts` は保持する。

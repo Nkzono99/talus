@@ -1,0 +1,123 @@
+#:schema ../schemas/plasmasim.schema.json
+# C3 pe002.opts の物理単位版。macro weight は比較用の規格化値を保持。
+[particles]
+sort_every = 10
+
+[[particles.species]]
+name = "electron"
+charge_e = -1.0
+mass_me = 1.0
+
+[particles.species.distribution]
+number_density_cm3 = 5.0
+temperature_ev = [10.0, 10.0, 10.0]
+drift_velocity_m_s = [0.0, 0.0, -400000.0]
+
+[particles.species.sampling]
+ppc = 2
+weight = 8.964504080466618e-06
+
+[particles.species.inflow]
+surfaces = ["top"]
+
+[[particles.species]]
+name = "ion"
+charge_e = 1.0
+mass_me = 1836.15267
+
+[particles.species.distribution]
+number_density_cm3 = 5.0
+temperature_ev = [10.0, 10.0, 10.0]
+drift_velocity_m_s = [0.0, 0.0, -400000.0]
+
+[particles.species.sampling]
+ppc = 2
+weight = 8.964504080466618e-06
+
+[particles.species.inflow]
+surfaces = ["top"]
+
+[[particles.species]]
+name = "photoelectron"
+charge_e = -1.0
+mass_me = 1.0
+
+[particles.species.distribution]
+number_density_cm3 = 0.0
+temperature = [0.22, 0.22, 0.22] # C3 の未ロード PE 分布を bitwise に保持（2.2 eV）
+
+[particles.species.sampling]
+ppc = 0
+weight = 2.2411260201166546e-06
+
+[fields]
+epsilon_r = 1.0
+voltage_top = 0.0
+voltage_bottom = 0.0
+
+[run]
+seed = 1
+dt = 0.02
+steps = 20
+
+[balance]
+every = 20
+
+[output]
+format = "hdf5"
+dir = "runs/cavity_emses_pe"
+
+[output.ema]
+tau = 50.0
+every = 10
+
+[surfaces]
+shadowing = true
+shadow_samples = 65
+
+[surfaces.interface]
+
+[surfaces.interface.emission]
+species = "photoelectron"
+sun_direction = [0.0, 0.0, -1.0]
+current_density_a_m2 = 4.500000000000001e-6
+temperature_ev = 2.2
+
+[solver]
+ksp_rtol = 1e-08
+ksp_initial_guess_nonzero = true
+
+[normalization]
+number_density_cm3 = 5.0
+temperature_ev = 10.0
+
+[domain]
+box_min_m = [0.0, 0.0, -50.0]
+box_max_m = [16.0, 16.0, 110.0]
+periodic_axes = ["x", "y"]
+
+[mesh]
+mode = "kuhn"
+dx_m = 0.5
+surface_size_m = 0.5
+bulk_size_m = 2.0
+z_grading = true
+fine_height_m = 5.0
+growth = 1.1
+solid_growth = 1.2
+insert_feature_nodes = true
+grid_in_metres = true
+
+[[mesh.parts]]
+kind = "ground"
+name = "interface"
+surface_model = "insulator"
+generator = "builtin"
+
+[[mesh.parts]]
+kind = "rectangular_pit"
+name = "cavity"
+center_m = [8.0, 8.0]
+size_m = [5.0, 5.0]
+depth_m = 20.0
+generator = "builtin"

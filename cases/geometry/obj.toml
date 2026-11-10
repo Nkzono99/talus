@@ -1,16 +1,18 @@
-# Replace path/scale/position to use your own closed OBJ surface.
+#:schema ../../schemas/plasmasim.schema.json
 [domain]
-min = [0.0, 0.0, 0.0]
-max = [1.0, 1.0, 1.0]
+box_min = [0.0, 0.0, 0.0]
+box_max = [1.0, 1.0, 1.0]
+boundary = "electrodes"
 
 [mesh]
 surface_size = 0.05
 bulk_size = 0.15
+mode = "gmsh"
 
-[[objects]]
+[[mesh.parts]]
 name = "object"
-shape = "obj"
 path = "pyramid.obj"
-scale = 0.4
-rotation_deg = [0.0, 0.0, 25.0]
-position = [0.5, 0.5, 0.5]
+scale = [0.4, 0.4, 0.4]
+kind = "obj"
+center = [0.5, 0.5, 0.5]
+rotation = [0.0, 0.0, 25.0]

@@ -19,6 +19,7 @@ import time
 from physics_mutants import MUTANTS
 
 SUITES = {
+    "case": ("-verify_case", "CASE VERIFICATIONS PASSED"),
     "averages": ("-verify_averages", "EMA VERIFICATIONS PASSED"),
     "physics": ("-verify_physics", "PASS analytic_physics"),
     "verify": ("-verify", "ALL VERIFICATIONS PASSED"),
@@ -78,7 +79,7 @@ def main():
     private.mkdir()
     # Never copy .git, builds, outputs or another session's manuscript. These
     # sources are frozen before any mutant; the user's working tree is read-only.
-    for name in ("src", "include", "third_party", "scripts", "tests", "plasmasim", "tools", "cases"):
+    for name in ("src", "include", "third_party", "scripts", "tests", "plasmasim", "tools", "cases", "schemas", "docs"):
         shutil.copytree(source / name, private / name,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".git"))
     for name in ("CMakeLists.txt", "pyproject.toml"):

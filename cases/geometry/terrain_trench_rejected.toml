@@ -1,13 +1,23 @@
-# Deliberately invalid: the trench reaches the periodic y faces.
+#:schema ../../schemas/plasmasim.schema.json
 [domain]
-x = [-2.0, 2.0]
-y = [-2.0, 2.0]
-z_bottom = -1.5
-z_top = 3.0
+box_min = [-2.0, -2.0, -1.5]
+box_max = [2.0, 2.0, 3.0]
+periodic_axes = ["x", "y"]
 
-[[features]]
+[mesh]
+
+[[mesh.parts]]
+kind = "ground"
+name = "regolith"
+surface_model = "insulator"
+
+[[mesh.parts]]
 name = "crossing_trench"
-shape = "trench"
 center = [0.0, 0.0]
 size = [0.5, 4.5]
 depth = 0.75
+kind = "trench"
+surface_model = "insulator"
+
+[fields]
+epsilon_r = 1.0
