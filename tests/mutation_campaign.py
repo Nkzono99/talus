@@ -106,6 +106,7 @@ def main():
         begin = time.monotonic()
         env = dict(os.environ, OMP_NUM_THREADS=str(threads), PYTHONDONTWRITEBYTECODE="1")
         env["PYTHONPATH"] = str(private) + os.pathsep + env.get("PYTHONPATH", "")
+        env["PLASMASIM_CASE_TOOL"] = str(build / "plasmasim-case")  # Python suites resolve cases with this build
         with (directory / "log.txt").open("w") as stream:
             result = subprocess.run(cmd, cwd=directory, env=env, stdout=stream, stderr=subprocess.STDOUT)
         log = (directory / "log.txt").read_text()
@@ -123,7 +124,7 @@ def main():
                              threads=args.jobs)
             if record["returncode"]:
                 raise RuntimeError("Configure failed: " + record["log"])
-        record, log = run(name + "-build", ["cmake", "--build", build, "--target", "plasmasim", "-j", args.jobs], threads=args.jobs)
+        record, log = run(name + "-build", ["cmake", "--build", build, "--target", "plasmasim", "plasmasim-case", "-j", args.jobs], threads=args.jobs)
         if record["returncode"]:
             raise RuntimeError("Build failed (not a kill): " + record["log"])
 

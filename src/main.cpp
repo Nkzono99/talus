@@ -826,7 +826,10 @@ int main(int argc, char **argv) {
     return 0;
   } catch (const std::exception &e) {
     std::cerr << "plasmasim rank " << rank << ": " << e.what() << '\n';
-    MPI_Abort(PETSC_COMM_WORLD, 1);
+    // Case files are read before PetscInitialize; PETSC_COMM_WORLD is null then.
+    PetscBool petsc_ready = PETSC_FALSE;
+    PetscInitialized(&petsc_ready);
+    MPI_Abort(petsc_ready ? PETSC_COMM_WORLD : MPI_COMM_WORLD, 1);
     return 1;
   }
 }

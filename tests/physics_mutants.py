@@ -129,3 +129,5 @@ one("I101", "case physical time factor doubled", "src/case.cpp", '{"time",time}'
 one("I102", "case file overrides the command line", "src/case.cpp", 'final[k]=v;origins[k]="command line";', 'if(!final.count(k))final[k]=v;origins[k]="command line";', "case")
 one("I103", "unknown TOML key ignored", "src/case.cpp", 'require(spec,"Unknown case key: "+key);', 'if(!spec)continue;', "case")
 one("I104", "top surface maps to bottom tag", "src/case_mesh.cpp", 'boundary=="open"?50:11', 'boundary=="open"?50:10', "case")
+one("I105", "amu mass factor off by 10", "src/case.cpp", 'return me/1.66053906660e-27;', 'return me/1.66053906660e-26;', "case")
+one("I106", "solver.petsc passthrough dropped", "src/case.cpp", 'set_option(c,"-"+name,petsc_value(*node,spec,1,key),key);continue;', 'continue;', "case")

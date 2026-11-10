@@ -89,7 +89,7 @@ function(ps_check name ranks threads mpi)
     ${_mpi} -- ${ARGN})
   math(EXPR _processors "${ranks} * ${threads}")
   set_tests_properties(${name} PROPERTIES LABELS "fast" PROCESSORS ${_processors}
-    ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}:$ENV{PYTHONPATH};PLASMASIM_FIXTURES=${PLASMASIM_PYTHON_FIXTURES}")
+    ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}:$ENV{PYTHONPATH};PLASMASIM_FIXTURES=${PLASMASIM_PYTHON_FIXTURES};PLASMASIM_CASE_TOOL=$<TARGET_FILE:plasmasim-case>")
 endfunction()
 add_executable(floating_benchmark EXCLUDE_FROM_ALL tests/floating_benchmark.cpp src/floating_verification.cpp)
 target_link_libraries(floating_benchmark PRIVATE plasmasim_core)

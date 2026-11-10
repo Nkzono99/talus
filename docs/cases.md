@@ -170,23 +170,25 @@ plasmasimx mesh case.toml
 mpiexec -n 4 plasmasim case.toml
 ```
 
-KUDPC では生成も計算ノードへ送る。SysB gr20001b の一例（入力・binary は共有ストレージ）:
+KUDPC では、1 本の batch job の中で生成と計算を続けて行う。
+batch script 自体は計算ノード上の 1 process で動くので、`plasmasimx mesh` は `srun` を付けずに書く（生成は 1 回だけ）。
+MPI の実行だけを `srun` で起動する。SysB gr20001b の例（入力・binary・cache は共有ストレージ、
+`plasmasimx` は `pip install -e '.[mesh]'` した Python 環境のもの）:
 
 ```bash
 # login: SLURM_CONF=/etc/slurm/sysB/slurm.conf sbatch case.batch.sh
 #!/bin/bash
 #SBATCH -p gr20001b
-#SBATCH -t 0:30:00
-#SBATCH --rsc p=1:t=4:c=4
+#SBATCH -t 1:00:00
+#SBATCH --rsc p=56:t=1:c=1
 source /path/to/plasmasim/scripts/kudpc_env.sh
+source /path/to/venv/bin/activate
 export SLURM_CONF=/etc/slurm/slurm.conf
-# 同じケースを複数 rank から同時生成しない。生成と MPI 起動は別 step。
-srun --mpi=pmi2 plasmasimx mesh /shared/case.toml
+plasmasimx mesh /shared/case.toml   # cache にあれば何もしない
 srun --mpi=pmi2 plasmasim /shared/case.toml -o /shared/runs/example
 ```
 
-複数 MPI rank を使う場合は、1 process の生成 job を先に完了させ、別の `--rsc p=4:t=1:c=1` job で binary を起動する。
-Kuhn/slab は事前生成の行が不要。
+Kuhn/slab は本体の中で生成するので `plasmasimx mesh` の行は不要。
 
 ## solver と記録・restart
 

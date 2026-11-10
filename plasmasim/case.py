@@ -1,5 +1,6 @@
 """One case schema, resolved by the same C++ reader used by the MPI binary."""
 from __future__ import annotations
+import re
 import argparse
 import json
 import os
@@ -120,7 +121,13 @@ def main(argv):
             with path.open('w' if args.force else 'x') as out:out.write((DATA/'template.toml').read_text())
             print(path);return 0
         if args.command=='describe':
-            rows=json.loads((DATA/'options.json').read_text());matches=[r for r in rows if any(args.key in r[k] for k in ('key','physical','option','section'))]
+            rows=json.loads((DATA/'options.json').read_text())
+            # Accept keys as written in a case file: no <i>/<name>/<tag> placeholders, no array indices.
+            plain=lambda text:re.sub(r'\.(<[a-z]+>|\d+)(?=\.|$)','',text)
+            query=plain(args.key);matches=[r for r in rows if any(query in plain(r[k]) for k in ('key','physical','option','section'))]
+            if not matches and '.' in query:
+                # A user-chosen surface/material name sits in the path: fall back to the final key.
+                last=query.rsplit('.',1)[1];matches=[r for r in rows if any(x.endswith('.'+last) for k in ('key','physical') for x in plain(r[k]).split(','))]
             if not matches:raise ValueError('Unknown key: '+args.key)
             for row in matches:print(f"{row['key']} {row['physical']} ({row['option']})\n  {row['description']}\n  type={row['type']} default={row['default']} unit={row['unit']} modes={row['modes']}")
             return 0
@@ -136,7 +143,6 @@ def main(argv):
             (make_terrain if terrain else make_geometry).read_scene(path)
         result['estimates']=estimates(result)
         result['values']={}
-        import re
         for option,value in result['options'].items():
             row={'normalized':value,'source':result['sources'].get(option,'case')}
             for spec in json.loads((DATA/'options.json').read_text()):
