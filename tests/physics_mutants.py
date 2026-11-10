@@ -143,3 +143,5 @@ one("Z25", "builtin locked plane vertices snap off-plane", "src/case_builtin.cpp
 one("I2B01", "builtin local refinement uses bulk size", "src/case_builtin.cpp", '})>1.45*h*(1+1e-12)', '})>1.45*bulk*(1+1e-12)', "builtin")
 one("I2B02", "builtin coarse-fine face subdivision disabled", "src/case_builtin.cpp", 'const int parts=neighbor.width&&neighbor.width<b.width?2:1,w=b.width/parts;', 'const int parts=1,w=b.width/parts;', "builtin")
 one("I2B03", "builtin feature plane constraints disabled", "src/case_builtin.cpp", 'if(b.aligned_box||b.cylinder_axis==a){planes.push_back', 'if(false){planes.push_back', "builtin")
+one("Z27", "builtin periodic face refinement not paired", "src/case_builtin.cpp", 'for(int a=0;a<3;++a)if(periodic[a]&&(key[a]==0||key[a]+width==extent[a])) {', 'for(int a=0;a<3;++a)if(false&&periodic[a]&&(key[a]==0||key[a]+width==extent[a])) {', "builtin")
+one("Z28", "builtin BCC stencil for tangent ground contact disabled", "src/case_builtin.cpp", 'const bool bcc=ground&&std::any_of', 'const bool bcc=false&&std::any_of', "builtin")
