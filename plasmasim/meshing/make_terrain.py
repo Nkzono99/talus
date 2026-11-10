@@ -352,6 +352,7 @@ def build_occ(scene):
             ground = _round_rim(ground, f, tolerance)
             info.pop('analytic_excavation_volume', None)
         details.append(info)
+    body_sizes = {}
     for obj in scene.get('bodies',[]):
         tags,info=_object_volumes(obj)
         for v in tags:
@@ -360,6 +361,7 @@ def build_occ(scene):
                 raise ValueError(f"{obj['name']}: body must be inside terrain domain")
         feature=dict(obj,material='dielectric' if obj.get('surface_model','insulator')=='insulator' else 'hole',boundary_tag=obj.get('boundary_tag',30))
         objects.append((feature,[(3,v) for v in tags]));details.append({**obj,**info})
+        body_sizes[len(objects)-1] = obj['surface_size']
     # Fragment all sources together. Overlap with the ground is intentional;
     # all interfaces are shared, and holes take precedence in buried portions.
     domain = (3, occ.addBox(x0, y0, bottom, x1-x0, y1-y0, top-bottom))
@@ -382,9 +384,12 @@ def build_occ(scene):
 
     assign(set().union(*mapped[:len(ground)]), g['kind'], g['boundary_tag'])
     offset = len(ground)
-    for f, entities in objects:
+    body_surfaces = []
+    for index, (f, entities) in enumerate(objects):
         pieces = set().union(*mapped[offset:offset + len(entities)])
         assign(pieces, f['material'], f['boundary_tag'])
+        if index in body_sizes:
+            body_surfaces.append((sorted(_surfaces(pieces)), body_sizes[index]))
         offset += len(entities)
     solid -= holes
     plasma = domain_volumes - solid - holes
@@ -461,6 +466,17 @@ def build_occ(scene):
         gmsh.model.mesh.field.setNumber(distance, 'Sampling', 100)
         threshold = gmsh.model.mesh.field.add('Threshold')
         for key, value in (('InField', distance), ('SizeMin', sizing['surface_size']),
+                           ('SizeMax', sizing['bulk_size']), ('DistMin', sizing['distance_min']),
+                           ('DistMax', sizing['distance_max'])):
+            gmsh.model.mesh.field.setNumber(threshold, key, value)
+        fields.append(threshold)
+    # Simple bodies keep their own surface_size, as in make_geometry.py.
+    for surfaces, size in body_surfaces:
+        distance = gmsh.model.mesh.field.add('Distance')
+        gmsh.model.mesh.field.setNumbers(distance, 'SurfacesList', surfaces)
+        gmsh.model.mesh.field.setNumber(distance, 'Sampling', 100)
+        threshold = gmsh.model.mesh.field.add('Threshold')
+        for key, value in (('InField', distance), ('SizeMin', size),
                            ('SizeMax', sizing['bulk_size']), ('DistMin', sizing['distance_min']),
                            ('DistMax', sizing['distance_max'])):
             gmsh.model.mesh.field.setNumber(threshold, key, value)
@@ -583,7 +599,8 @@ def generate(config, output, *, force=False, quiet=False):
             for key, value in (('Mesh.MeshSizeExtendFromBoundary', 0), ('Mesh.MeshSizeFromPoints', 0),
                                ('Mesh.MeshSizeFromCurvature', 0), ('Mesh.ElementOrder', 1),
                                ('Mesh.Algorithm3D', 1), ('Mesh.MeshSizeMax', scene['mesh']['bulk_size']),
-                               ('Mesh.MeshSizeMin', scene['mesh']['surface_size'])):
+                               ('Mesh.MeshSizeMin', min([scene['mesh']['surface_size']] +
+                                                        [o['surface_size'] for o in scene.get('bodies', [])]))):
                 gmsh.option.setNumber(key, value)
             gmsh.model.mesh.generate(3)
             points, tets, mats, triangles, tags, periodic = extract_occ(materials, groups, lateral)

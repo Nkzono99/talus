@@ -67,6 +67,31 @@ def conformity(mesh,periodic=True):
             assert periodic and any(np.all(p[list(f),a]==s) for a in (0,1) for s in (0,1)),'interior crack'
     assert set(faces)<=set(owners),'orphan tagged face'
 
+def shape_value(kind,center,dims,rotation=(0.,0.,0.),scale=(1.,1.,1.)):
+    """Implicit function in the gmsh convention: dilate, rotate about x, then y, then z, translate.
+
+    Written independently of src/case_builtin.cpp so orientation, order and scale are checked.
+    """
+    def about(axis,degrees):
+        c,s=math.cos(math.radians(degrees)),math.sin(math.radians(degrees));m=np.eye(3);u,v=(axis+1)%3,(axis+2)%3
+        m[u,u]=c;m[u,v]=-s;m[v,u]=s;m[v,v]=c;return m
+    rot=about(2,rotation[2])@about(1,rotation[1])@about(0,rotation[0])
+    half={'sphere':lambda d:[d,d,d],'ellipsoid':lambda d:d,'box':lambda d:[x/2 for x in d],
+          'cylinder':lambda d:[d[0],d[0],d[1]/2]}[kind](dims)
+    radii=np.array(half,float)*np.array(scale,float)
+    def f(p):
+        q=((np.asarray(p)-np.array(center))@rot)/radii
+        if kind=='box':return np.abs(q).max(axis=1)-1
+        if kind=='cylinder':return np.maximum(np.hypot(q[:,0],q[:,1]),np.abs(q[:,2]))-1
+        return np.linalg.norm(q,axis=1)-1
+    return f
+
+def periodic_match(points,lo=(0.,0.),hi=(1.,1.)):
+    for a in (0,1):
+        others=[k for k in range(3) if k!=a]
+        low={tuple(p[others]) for p in points if p[a]==lo[a]};high={tuple(p[others]) for p in points if p[a]==hi[a]}
+        assert low and low==high,f'periodic faces differ on axis {a}'
+
 class BuiltinTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.directory=Path(self.temp.name)
@@ -118,5 +143,78 @@ depth=0.1
         conformity(mesh,periodic=False);q=metrics(mesh)
         self.assertGreaterEqual(q['minimum'],5);self.assertEqual(resolved['surfaces']['box'],100)
         self.assertIn(100,mesh[2].values());self.assertIn(30,mesh[2].values())
+
+    def test_auto_falls_back_when_builtin_rejects(self):
+        from plasmasim.case import resolve
+        path=self.directory/'case.toml'
+        path.write_text(scene().replace('bulk_size=0.18','bulk_size=0.18\nmax_tets=1000'))
+        r=resolve(path);self.assertEqual(r['generator_used'],'gmsh');self.assertIn('max_tets',r['generator_reason'])
+        path.write_text(scene().replace('bulk_size=0.18','bulk_size=0.18\nmax_tets=1000').replace("name='body'","name='body'\ngenerator='builtin'"))
+        with self.assertRaises(Exception) as caught:resolve(path)
+        self.assertIn('max_tets',str(caught.exception))
+    def test_gmsh_terrain_keeps_body_surface_size(self):
+        from plasmasim.case import mesh as build
+        path=self.directory/'case.toml'
+        text=scene(ground=True).replace('surface_size=0.08','mode="gmsh"\nsurface_size=0.12').replace("name='body'","name='body'\nsurface_size=0.04")
+        path.write_text(text);p,_,faces=read_msh(build(path))
+        tri=np.array([f for f,t in faces.items() if t==30]);x=p[tri];centre=x.mean(1)
+        on=np.abs(np.linalg.norm(centre-[.5,.5,.5],axis=1)-.2)<.02;self.assertGreater(on.sum(),100)
+        edge=np.linalg.norm(x[:,1]-x[:,0],axis=1)
+        self.assertLess(float(edge[on].mean()),.06);self.assertGreater(float(edge[~on].mean()),.08)
+    def test_orientation_scale_match_gmsh_convention(self):
+        cases=[('ellipsoid',[0.22,0.16,0.2],'radii=[0.22,0.16,0.2]',(1.,1.,1.)),
+               ('box',[0.4,0.3,0.35],'size=[0.4,0.3,0.35]',(1.,1.,1.)),
+               ('cylinder',[0.15,0.4],'radius=0.15\nheight=0.4\nscale=[1.3,0.8,1.0]',(1.3,0.8,1.0))]
+        rotation=(15.,20.,30.)
+        for kind,dims,keys,scale in cases:
+            with self.subTest(kind=kind):
+                text=scene(kind,h=.05,rotation=rotation).replace(SHAPES[kind],keys)
+                mesh,_=generate(self.directory,text);p,_,faces=mesh
+                ids=sorted({v for f,t in faces.items() if t==30 for v in f});self.assertGreater(len(ids),100)
+                value=shape_value(kind,[.5,.5,.5],dims,rotation,scale)(p[ids])
+                self.assertLess(float(np.abs(value).max()),1e-9,kind)
+                periodic_match(p)
+    def test_conductor_tags_follow_part_order(self):
+        text='''[domain]
+box_min=[0.0,0.0,0.0]
+box_max=[1.0,1.0,1.0]
+periodic_axes=['x','y']
+[mesh]
+surface_size=0.05
+bulk_size=0.12
+[[mesh.parts]]
+kind='sphere'
+name='left'
+center=[0.25,0.5,0.5]
+radius=0.12
+surface_model='conductor'
+[[mesh.parts]]
+kind='ellipsoid'
+name='middle'
+center=[0.5,0.5,0.85]
+radii=[0.08,0.08,0.06]
+[[mesh.parts]]
+kind='sphere'
+name='right'
+center=[0.75,0.5,0.5]
+radius=0.12
+surface_model='conductor'
+'''
+        mesh,resolved=generate(self.directory,text);p,_,faces=mesh
+        self.assertEqual((resolved['surfaces']['left'],resolved['surfaces']['right'],resolved['surfaces']['middle']),(100,101,30))
+        for tag,center in ((100,[.25,.5,.5]),(101,[.75,.5,.5])):
+            ids=sorted({v for f,t in faces.items() if t==tag for v in f});self.assertGreater(len(ids),50,tag)
+            self.assertLess(float(np.abs(shape_value('sphere',center,.12)(p[ids])).max()),1e-9,tag)
+    def test_ground_stays_planar_at_contact(self):
+        for shape,z,dims in (('sphere',.2,.2),('cylinder',.2,[.18,.4]),('box',.175,[.4,.3,.35])):
+            for model in ('insulator','conductor'):
+                with self.subTest(shape=shape,model=model):
+                    mesh,_=generate(self.directory,scene(shape,h=.05,model=model,ground=True,rotation=(0.,0.,0.),z=z))
+                    p,_,faces=mesh;f=shape_value(shape,[.5,.5,z],dims)
+                    for face,tag in faces.items():
+                        if tag not in (30,100):continue
+                        x=p[list(face)]
+                        self.assertTrue(np.all(x[:,2]==0) or np.abs(f(x)).max()<1e-9,(shape,model,x.tolist()))
+                    periodic_match(p)
 
 if __name__=='__main__':unittest.main(verbosity=2)

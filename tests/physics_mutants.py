@@ -134,3 +134,8 @@ one("I106", "solver.petsc passthrough dropped", "src/case.cpp", 'set_option(c,"-
 one("I201", "builtin snapping disabled", "src/case_builtin.cpp", 'alpha_long=.21509, alpha_short=.35900', 'alpha_long=0, alpha_short=0', "builtin")
 one("I202", "builtin interface tag dropped", "src/case_builtin.cpp", 'raw.faces[f]=tag(a==0?b:b==0?a:material(a)==0?a:b);', 'raw.faces[f]=20;', "builtin")
 one("I203", "builtin sphere inside test reversed", "src/case_builtin.cpp", 'return norm(q)-1;', 'return 1-norm(q);', "builtin")
+one("Z21", "builtin rotation sense flipped", "src/case_builtin.cpp", 'axis[u]=c*x-s*axis[v];axis[v]=s*x+c*axis[v];', 'axis[u]=c*x+s*axis[v];axis[v]=-s*x+c*axis[v];', "builtin")
+one("Z22", "builtin rotation order reversed", "src/case_builtin.cpp", 'for(int j=0;j<3;++j){const double c=std::cos(angles[j]*pi/180)', 'for(int j=2;j>=0;--j){const double c=std::cos(angles[j]*pi/180)', "builtin")
+one("Z23", "builtin part scale ignored", "src/case_builtin.cpp", 'b.r[a]*=scale[a];', ';', "builtin")
+one("Z24", "builtin conductor tags not numbered", "src/case_builtin.cpp", 'const int tag=model=="conductor"?conductor++:', 'const int tag=model=="conductor"?conductor:', "builtin")
+one("Z25", "builtin locked plane vertices snap off-plane", "src/case_builtin.cpp", 'if(!allowed)continue;', 'if(!allowed){}', "builtin")

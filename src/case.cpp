@@ -302,6 +302,14 @@ CaseConfig CaseConfig::read(const std::string &filename) {
   // a referenced surface or the physical length scale invalidates its cache.
   std::string external;
   if(auto parts=mesh["parts"].as_array())for(auto &p:*parts)if(auto file=(*p.as_table())["path"].value<std::string>())external+=file_sha256(resolve_path(c.path,*file));
+  // Under automatic selection a scene the builtin mesher rejects up front
+  // (overlapping bounds, background above max_tets, ...) goes to gmsh instead
+  // of stopping. An explicit mode or part generator keeps the error.
+  if(c.mesh_mode=="builtin"&&c.generator_reason!="explicit mesh.mode") {
+    bool forced=false;
+    if(auto parts=mesh["parts"].as_array())for(auto &p:*parts)forced=forced||(*p.as_table())["generator"].value_or(std::string{})=="builtin";
+    if(!forced)try{c.make_mesh(true);}catch(const std::exception &e){c.mesh_mode="gmsh";c.generator_reason=std::string("builtin rejected the scene (")+e.what()+"); auto fell back to gmsh";}
+  }
   if(c.mesh_mode=="kuhn"||c.mesh_mode=="builtin")c.make_mesh(true);
   c.cache_key=sha256((c.mesh_mode=="builtin"?"plasmasim-builtin-v1\n":"plasmasim-mesh-v1\n")+canonical(*c.data->scene["domain"].node())+canonical(mesh)+external);
   return c;
@@ -390,6 +398,14 @@ void CaseArguments::apply() {
   if(!active) {
     for(auto &[k,v]:base)if(!final.count(k)||final[k]!=v)origins[k]="PETSc initialization";
     return; // Keep legacy database values and used flags exactly as PETSc initialized them.
+  }
+  if(!final.count("-restart")) {
+    // A conductor part is a floating body; without the declaration the mesh
+    // loader only reports an undeclared exterior tag number.
+    std::set<std::string> floating;
+    if(final.count("-floating_tags"))for(auto &v:split(final.at("-floating_tags"),','))floating.insert(v);
+    for(auto &[name,tag]:config.surfaces)
+      require(tag<100||floating.count(std::to_string(tag)),"conductor part '"+name+"' (tag "+std::to_string(tag)+") must be listed in fields.floating_surfaces");
   }
   config.select_mesh(final.count("-mesh")||final.count("-mesh_state")||final.count("-restart")||final.count("-check_case"));
   if(config.options.count("-mesh")&&!final.count("-mesh")){final["-mesh"]=config.options.at("-mesh");origins["-mesh"]=config.sources.at("-mesh");}
