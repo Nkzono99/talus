@@ -1,0 +1,1431 @@
+{
+  "type": "object",
+  "properties": {
+    "solver": {
+      "type": "object",
+      "properties": {
+        "petsc": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        },
+        "bem_max_faces": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "密 BEM の面数上限; default=8192; normalized unit=none"
+        },
+        "bem_matrix_free": {
+          "type": "boolean",
+          "description": "BEM 行列を保持しない; default=false; normalized unit=none"
+        },
+        "ksp_rtol": {
+          "type": "number",
+          "description": "Poisson 相対残差; default=1e-11; normalized unit=none"
+        },
+        "ksp_type": {
+          "type": "string",
+          "description": "PETSc KSP 法; default=cg; normalized unit=none"
+        },
+        "pc_type": {
+          "type": "string",
+          "description": "PETSc preconditioner; default=gamg; normalized unit=none"
+        },
+        "ksp_initial_guess_nonzero": {
+          "type": "boolean",
+          "description": "初期値再利用; default=production iterative: true; normalized unit=none"
+        },
+        "ksp_atol": {
+          "type": "number",
+          "description": "Poisson: 絶対残差; default=1e-13; normalized unit=none"
+        },
+        "ksp_max_it": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "Poisson: 反復上限; default=2000; normalized unit=none"
+        },
+        "pc_gamg_threshold": {
+          "type": "number",
+          "description": "Poisson: GAMG 接続閾値; default=PETSc default; normalized unit=none"
+        },
+        "exterior": {
+          "type": "object",
+          "properties": {
+            "ksp_type": {
+              "type": "string",
+              "description": "FEM-BEM 外部結合: KSP 法; default=gmres; normalized unit=none"
+            },
+            "pc_type": {
+              "type": "string",
+              "description": "FEM-BEM 外部結合: 前処理; default=none; normalized unit=none"
+            },
+            "ksp_rtol": {
+              "type": "number",
+              "description": "FEM-BEM 外部結合: 相対残差; default=1e-10; normalized unit=none"
+            },
+            "ksp_atol": {
+              "type": "number",
+              "description": "FEM-BEM 外部結合: 絶対残差; default=1e-13; normalized unit=none"
+            },
+            "ksp_max_it": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "description": "FEM-BEM 外部結合: 反復上限; default=4000; normalized unit=none"
+            },
+            "ksp_initial_guess_nonzero": {
+              "type": "boolean",
+              "description": "FEM-BEM 外部結合: 初期値再利用; default=production iterative: true; normalized unit=none"
+            },
+            "pc_gamg_threshold": {
+              "type": "number",
+              "description": "FEM-BEM 外部結合: GAMG 接続閾値; default=PETSc default; normalized unit=none"
+            },
+            "ksp_gmres_restart": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "description": "FEM-BEM 外部結合: GMRES restart 長; default=200; normalized unit=none"
+            }
+          },
+          "additionalProperties": false
+        },
+        "direct_max_dofs": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "直接法を許可する自由度上限（0 は既存通り無制限）; default=0; normalized unit=none"
+        }
+      },
+      "additionalProperties": false
+    },
+    "materials": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "specular": {
+            "type": "number",
+            "description": "鏡面反射確率; default=tag=20: 1; otherwise 0; normalized unit=none"
+          },
+          "diffuse": {
+            "type": "number",
+            "description": "Lambert 拡散反射確率; default=0; normalized unit=none"
+          },
+          "backscatter": {
+            "type": "number",
+            "description": "逆方向散乱確率; default=0; normalized unit=none"
+          },
+          "energy_loss": {
+            "type": "number",
+            "description": "反射時のエネルギー損失率; default=0; normalized unit=none"
+          },
+          "emission": {
+            "type": "object",
+            "properties": {
+              "species": {
+                "type": "string",
+                "description": "放出する粒子種名; default=-1; normalized unit=species"
+              },
+              "photo_flux": {
+                "type": "number",
+                "description": "光電子数流束（物理形は電流密度の大きさ）; default=0; normalized unit=current_density"
+              },
+              "current_density_a_m2": {
+                "type": "number",
+                "description": "光電子数流束（物理形は電流密度の大きさ）; default=0; normalized unit=current_density"
+              },
+              "thermal_flux": {
+                "type": "number",
+                "description": "熱電子数流束; default=0; normalized unit=current_density"
+              },
+              "thermal_current_density_a_m2": {
+                "type": "number",
+                "description": "熱電子数流束; default=0; normalized unit=current_density"
+              },
+              "photo_temperature": {
+                "type": "number",
+                "description": "光電子温度; default=1; normalized unit=temperature"
+              },
+              "temperature_ev": {
+                "type": "number",
+                "description": "光電子温度; default=1; normalized unit=temperature"
+              },
+              "thermal_temperature": {
+                "type": "number",
+                "description": "熱電子温度; default=1; normalized unit=temperature"
+              },
+              "thermal_temperature_ev": {
+                "type": "number",
+                "description": "熱電子温度; default=1; normalized unit=temperature"
+              },
+              "secondary_temperature": {
+                "type": "number",
+                "description": "二次電子温度; default=1; normalized unit=temperature"
+              },
+              "secondary_temperature_ev": {
+                "type": "number",
+                "description": "二次電子温度; default=1; normalized unit=temperature"
+              },
+              "yield_max": {
+                "type": "number",
+                "description": "最大二次電子収量; default=0; normalized unit=none"
+              },
+              "yield_peak_energy": {
+                "type": "number",
+                "description": "収量ピークの入射エネルギー; default=1; normalized unit=temperature"
+              },
+              "yield_peak_energy_ev": {
+                "type": "number",
+                "description": "収量ピークの入射エネルギー; default=1; normalized unit=temperature"
+              },
+              "yield_threshold": {
+                "type": "number",
+                "description": "二次電子放出閾値; default=0; normalized unit=temperature"
+              },
+              "yield_threshold_ev": {
+                "type": "number",
+                "description": "二次電子放出閾値; default=0; normalized unit=temperature"
+              },
+              "sun_direction": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "光子の進行方向（零なら一様流束）; default=0,0,0; normalized unit=none"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "memo": {
+      "type": "object"
+    },
+    "run": {
+      "type": "object",
+      "properties": {
+        "allow_unused_options": {
+          "type": "boolean",
+          "description": "未使用またはモードに適合しないオプションを警告にする; default=false; normalized unit=none"
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "絶対最終 step 番号; default=20 (restart: saved step + 20); normalized unit=steps"
+        },
+        "dt": {
+          "type": "number",
+          "description": "時間刻み; default=0.005; normalized unit=time"
+        },
+        "dt_s": {
+          "type": "number",
+          "description": "時間刻み; default=0.005; normalized unit=time"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "初期乱数 seed; default=42; normalized unit=none"
+        },
+        "restart": {
+          "type": "string",
+          "description": "HDF5 checkpoint から再開; default=; normalized unit=none"
+        },
+        "end_time": {
+          "type": "number",
+          "description": "絶対終了時刻（steps と排他、dt の整数倍）; default=unset; normalized unit=time"
+        },
+        "end_time_s": {
+          "type": "number",
+          "description": "絶対終了時刻（steps と排他、dt の整数倍）; default=unset; normalized unit=time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "particles": {
+      "type": "object",
+      "properties": {
+        "sort_every": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "安定 cell sort の周期（0: 無効）; default=0; normalized unit=steps"
+        },
+        "boundary": {
+          "type": "object",
+          "properties": {
+            "periodic": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "description": "x/y/z の周期フラグ; default=0,0,0; normalized unit=none"
+            }
+          },
+          "additionalProperties": false
+        },
+        "ppc": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "初期 plasma tetra 当たり種ごとの粒子数; default=8; normalized unit=none"
+        },
+        "density": {
+          "type": "number",
+          "description": "初期密度の共通既定値; default=1; normalized unit=density"
+        },
+        "number_density_cm3": {
+          "type": "number",
+          "description": "初期密度の共通既定値; default=1; normalized unit=density"
+        },
+        "number_density_m3": {
+          "type": "number",
+          "description": "初期密度の共通既定値; default=1; normalized unit=density"
+        },
+        "ion_mass_me": {
+          "type": "number",
+          "description": "イオン質量の既定値; default=1836; normalized unit=mass_me"
+        },
+        "ion_mass_amu": {
+          "type": "number",
+          "description": "イオン質量の既定値; default=1836; normalized unit=mass_me"
+        },
+        "ion_temperature": {
+          "type": "number",
+          "description": "イオン温度の既定値; default=0.1; normalized unit=temperature"
+        },
+        "ion_temperature_ev": {
+          "type": "number",
+          "description": "イオン温度の既定値; default=0.1; normalized unit=temperature"
+        },
+        "init_weight": {
+          "type": "string",
+          "description": "初期重み equal または volume; default=equal; normalized unit=none"
+        },
+        "species": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "識別名; default=electron; ion; species<i>; normalized unit=none"
+              },
+              "charge_e": {
+                "type": "number",
+                "description": "電荷 q/e; default=i=0: -1; otherwise 1; normalized unit=none"
+              },
+              "mass_me": {
+                "type": "number",
+                "description": "質量; default=i=0: 1; otherwise ion_mass; normalized unit=mass_me"
+              },
+              "mass_amu": {
+                "type": "number",
+                "description": "質量; default=i=0: 1; otherwise ion_mass; normalized unit=mass_me"
+              },
+              "distribution": {
+                "type": "object",
+                "properties": {
+                  "density": {
+                    "type": "number",
+                    "description": "初期密度; default=i<2: density; otherwise 0; normalized unit=density"
+                  },
+                  "number_density_cm3": {
+                    "type": "number",
+                    "description": "初期密度; default=i<2: density; otherwise 0; normalized unit=density"
+                  },
+                  "number_density_m3": {
+                    "type": "number",
+                    "description": "初期密度; default=i<2: density; otherwise 0; normalized unit=density"
+                  },
+                  "temperature": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "description": "Cartesian 異方的温度（物理形はスカラーも可）; default=i=0: 1,1,1; otherwise ion_temperature; normalized unit=temperature"
+                  },
+                  "temperature_ev": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "description": "Cartesian 異方的温度（物理形はスカラーも可）; default=i=0: 1,1,1; otherwise ion_temperature; normalized unit=temperature"
+                  },
+                  "drift_velocity": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "平均速度; default=0,0,0; normalized unit=velocity"
+                  },
+                  "drift_velocity_m_s": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "平均速度; default=0,0,0; normalized unit=velocity"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "sampling": {
+                "type": "object",
+                "properties": {
+                  "ppc": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647,
+                    "description": "初期 tetra 当たりの平均個数; default=ppc; normalized unit=none"
+                  },
+                  "weight": {
+                    "type": "number",
+                    "description": "マクロ粒子の代表粒子数; default=0 (automatic); normalized unit=weight"
+                  },
+                  "weight_particles": {
+                    "type": "number",
+                    "description": "マクロ粒子の代表粒子数; default=0 (automatic); normalized unit=weight"
+                  },
+                  "particles_per_reference_volume": {
+                    "type": "number",
+                    "description": "基準密度・基準体積当たりの macro 個数（weight と排他）; default=unset; normalized unit=none"
+                  },
+                  "reference_volume": {
+                    "type": "number",
+                    "description": "macro 個数に対応する基準体積; default=1; normalized unit=volume"
+                  },
+                  "reference_volume_m3": {
+                    "type": "number",
+                    "description": "macro 個数に対応する基準体積; default=1; normalized unit=volume"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "inflow": {
+                "type": "object",
+                "properties": {
+                  "surfaces": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "外部流入面の名前; default=none; normalized unit=tags"
+                  },
+                  "density": {
+                    "type": "number",
+                    "description": "上流全 Maxwell 密度; default=initial density; normalized unit=density"
+                  },
+                  "number_density_cm3": {
+                    "type": "number",
+                    "description": "上流全 Maxwell 密度; default=initial density; normalized unit=density"
+                  },
+                  "number_density_m3": {
+                    "type": "number",
+                    "description": "上流全 Maxwell 密度; default=initial density; normalized unit=density"
+                  },
+                  "temperature": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "description": "上流温度; default=initial temperature; normalized unit=temperature"
+                  },
+                  "temperature_ev": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "description": "上流温度; default=initial temperature; normalized unit=temperature"
+                  },
+                  "drift_velocity": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "上流平均速度; default=initial drift; normalized unit=velocity"
+                  },
+                  "drift_velocity_m_s": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "上流平均速度; default=initial drift; normalized unit=velocity"
+                  },
+                  "target_density": {
+                    "type": "number",
+                    "description": "密度制御の目標値; default=inflow density; normalized unit=density"
+                  },
+                  "target_number_density_cm3": {
+                    "type": "number",
+                    "description": "密度制御の目標値; default=inflow density; normalized unit=density"
+                  },
+                  "target_number_density_m3": {
+                    "type": "number",
+                    "description": "密度制御の目標値; default=inflow density; normalized unit=density"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "reservoir": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "potential": {
+                "type": "number",
+                "description": "reservoir 固定電位; default=unset; normalized unit=potential"
+              },
+              "potential_v": {
+                "type": "number",
+                "description": "reservoir 固定電位; default=unset; normalized unit=potential"
+              },
+              "mode": {
+                "type": "string",
+                "description": "fixed_flux または density_matched; default=fixed_flux; normalized unit=none"
+              },
+              "layer_width": {
+                "type": "number",
+                "description": "密度測定層の幅; default=1; normalized unit=length"
+              },
+              "layer_width_m": {
+                "type": "number",
+                "description": "密度測定層の幅; default=1; normalized unit=length"
+              },
+              "layer_offset": {
+                "type": "number",
+                "description": "境界から測定層までの距離; default=0; normalized unit=length"
+              },
+              "layer_offset_m": {
+                "type": "number",
+                "description": "境界から測定層までの距離; default=0; normalized unit=length"
+              },
+              "tau": {
+                "type": "number",
+                "description": "密度フィードバック時定数; default=100; normalized unit=time"
+              },
+              "tau_s": {
+                "type": "number",
+                "description": "密度フィードバック時定数; default=100; normalized unit=time"
+              },
+              "max_scale": {
+                "type": "number",
+                "description": "流入倍率の上限; default=100; normalized unit=none"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "weight_control": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "description": "none / split / split_merge; default=none; normalized unit=none"
+            },
+            "target_ppc": {
+              "type": "number",
+              "description": "基準密度での目標占有数; default=8; normalized unit=none"
+            },
+            "split_factor": {
+              "type": "number",
+              "description": "分割の重み閾値倍率; default=2; normalized unit=none"
+            },
+            "jitter": {
+              "type": "number",
+              "description": "子粒子の位置変位倍率; default=0.1; normalized unit=none"
+            },
+            "merge_velocity_width": {
+              "type": "number",
+              "description": "熱速度を基準にした併合 bin 幅; default=1; normalized unit=none"
+            },
+            "merge_max_ratio": {
+              "type": "number",
+              "description": "併合重み / 出生重みの上限; default=1; normalized unit=none"
+            },
+            "every": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "description": "重み制御周期; default=1; normalized unit=steps"
+            },
+            "max_ppc": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "description": "併合開始占有数; default=min(1000000,max(4,4*target_ppc)); normalized unit=none"
+            },
+            "surfaces": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "制御対象の表面名; default=none; normalized unit=tags"
+            },
+            "surface_distance": {
+              "type": "number",
+              "description": "表面からの制御距離; default=0; normalized unit=length"
+            },
+            "surface_distance_m": {
+              "type": "number",
+              "description": "表面からの制御距離; default=0; normalized unit=length"
+            },
+            "reference_density": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "description": "制御の基準密度; default=species density; normalized unit=density"
+            },
+            "reference_number_density_cm3": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "description": "制御の基準密度; default=species density; normalized unit=density"
+            },
+            "reference_number_density_m3": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "description": "制御の基準密度; default=species density; normalized unit=density"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "mesh": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "Gmsh 2.2 ASCII ファイル（生成より優先）; default=; normalized unit=none"
+        },
+        "state": {
+          "type": "string",
+          "description": "HDF5 の幾何を再利用; default=; normalized unit=none"
+        },
+        "distributed": {
+          "type": "boolean",
+          "description": "組込 slab の分散生成; default=true; normalized unit=none"
+        },
+        "n": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "slab 各方向の分割数（偶数・2以上）; default=8; normalized unit=none"
+        },
+        "surface_amplitude": {
+          "type": "number",
+          "description": "slab 界面の振幅; default=0.06; normalized unit=length"
+        },
+        "surface_amplitude_m": {
+          "type": "number",
+          "description": "slab 界面の振幅; default=0.06; normalized unit=length"
+        },
+        "grading": {
+          "type": "number",
+          "description": "slab 界面付近の格子集中; default=1.5; normalized unit=none"
+        },
+        "dielectric": {
+          "type": "boolean",
+          "description": "slab の誘電体を含める; default=true; normalized unit=none"
+        },
+        "write": {
+          "type": "string",
+          "description": "生成メッシュを書き出す; default=; normalized unit=none"
+        },
+        "only": {
+          "type": "boolean",
+          "description": "メッシュ書出し後に終了; default=false; normalized unit=none"
+        },
+        "mode": {
+          "type": "string",
+          "description": "auto / slab / kuhn / gmsh; default=auto; normalized unit=none"
+        },
+        "cache": {
+          "type": "string",
+          "description": "ケース相対の mesh cache; default=.plasmasim-mesh-cache; normalized unit=none"
+        },
+        "surface_size": {
+          "type": "number",
+          "description": "表面の格子幅; default=0.08*span; normalized unit=length"
+        },
+        "surface_size_m": {
+          "type": "number",
+          "description": "表面の格子幅; default=0.08*span; normalized unit=length"
+        },
+        "bulk_size": {
+          "type": "number",
+          "description": "遠方の最大格子幅; default=0.25*span; normalized unit=length"
+        },
+        "bulk_size_m": {
+          "type": "number",
+          "description": "遠方の最大格子幅; default=0.25*span; normalized unit=length"
+        },
+        "distance_min": {
+          "type": "number",
+          "description": "細分化の内側距離; default=0; normalized unit=length"
+        },
+        "distance_min_m": {
+          "type": "number",
+          "description": "細分化の内側距離; default=0; normalized unit=length"
+        },
+        "distance_max": {
+          "type": "number",
+          "description": "細分化の外側距離; default=0.4*span; normalized unit=length"
+        },
+        "distance_max_m": {
+          "type": "number",
+          "description": "細分化の外側距離; default=0.4*span; normalized unit=length"
+        },
+        "dx": {
+          "type": "number",
+          "description": "Kuhn の横方向格子幅; default=surface_size; normalized unit=length"
+        },
+        "dx_m": {
+          "type": "number",
+          "description": "Kuhn の横方向格子幅; default=surface_size; normalized unit=length"
+        },
+        "fine_height": {
+          "type": "number",
+          "description": "一様な z 格子の上端; default=0; normalized unit=length"
+        },
+        "fine_height_m": {
+          "type": "number",
+          "description": "一様な z 格子の上端; default=0; normalized unit=length"
+        },
+        "z_grading": {
+          "type": "boolean",
+          "description": "上下面方向に graded layers; default=false; normalized unit=none"
+        },
+        "growth": {
+          "type": "number",
+          "description": "上側の格子幅増加率; default=1.1; normalized unit=none"
+        },
+        "solid_growth": {
+          "type": "number",
+          "description": "地下側の格子幅増加率; default=1.2; normalized unit=none"
+        },
+        "min_sicn": {
+          "type": "number",
+          "description": "Gmsh 品質の下限; default=0.0001; normalized unit=none"
+        },
+        "max_tets": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "四面体数の上限; default=5000000; normalized unit=none"
+        },
+        "insert_feature_nodes": {
+          "type": "boolean",
+          "description": "C3 の exact-wall 座標を挿入; default=false; normalized unit=none"
+        },
+        "boundaries": {
+          "type": "object",
+          "properties": {
+            "bottom": {
+              "type": "string",
+              "description": "下面の表面名; default=bottom; normalized unit=none"
+            },
+            "top": {
+              "type": "string",
+              "description": "上面の表面名; default=top; normalized unit=none"
+            },
+            "sides": {
+              "type": "string",
+              "description": "側面の表面名; default=sides; normalized unit=none"
+            }
+          },
+          "additionalProperties": false
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "表面・形状の名前; default=part<i>; normalized unit=none"
+              },
+              "kind": {
+                "type": "string",
+                "description": "ground/slab/rectangular_pit/trench/step/crater/boulder/obj/sphere/ellipsoid/cylinder/box; default=required; normalized unit=none"
+              },
+              "generator": {
+                "type": "string",
+                "description": "auto/gmsh/builtin（現版の単純物体は gmsh）; default=auto; normalized unit=none"
+              },
+              "surface_model": {
+                "type": "string",
+                "description": "insulator / conductor / wall; default=insulator; normalized unit=none"
+              },
+              "material": {
+                "type": "string",
+                "description": "materials の名前; default=unset; normalized unit=none"
+              },
+              "center": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "中心座標（地形は x,y; 単純物体は x,y,z）; default=0,0,0; normalized unit=length"
+              },
+              "center_m": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "中心座標（地形は x,y; 単純物体は x,y,z）; default=0,0,0; normalized unit=length"
+              },
+              "size": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "各方向の辺長; default=required for box/pit; normalized unit=length"
+              },
+              "size_m": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "各方向の辺長; default=required for box/pit; normalized unit=length"
+              },
+              "radii": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "楕円体の半径; default=required for ellipsoid; normalized unit=length"
+              },
+              "radii_m": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "楕円体の半径; default=required for ellipsoid; normalized unit=length"
+              },
+              "radius": {
+                "type": "number",
+                "description": "半径; default=required for sphere/cylinder/crater; normalized unit=length"
+              },
+              "radius_m": {
+                "type": "number",
+                "description": "半径; default=required for sphere/cylinder/crater; normalized unit=length"
+              },
+              "height": {
+                "type": "number",
+                "description": "高さ; default=required for step/cylinder; normalized unit=length"
+              },
+              "height_m": {
+                "type": "number",
+                "description": "高さ; default=required for step/cylinder; normalized unit=length"
+              },
+              "depth": {
+                "type": "number",
+                "description": "掘削深さ; default=required for pit/trench/crater; normalized unit=length"
+              },
+              "depth_m": {
+                "type": "number",
+                "description": "掘削深さ; default=required for pit/trench/crater; normalized unit=length"
+              },
+              "rotation": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "x,y,z Euler 回転（度）; default=0,0,0; normalized unit=none"
+              },
+              "scale": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "OBJ/形状の倍率; default=1,1,1; normalized unit=none"
+              },
+              "path": {
+                "type": "string",
+                "description": "ケース相対 OBJ ファイル; default=required for obj; normalized unit=none"
+              },
+              "surface_size": {
+                "type": "number",
+                "description": "物体表面の格子幅; default=mesh.surface_size; normalized unit=length"
+              },
+              "surface_size_m": {
+                "type": "number",
+                "description": "物体表面の格子幅; default=mesh.surface_size; normalized unit=length"
+              },
+              "rim_height": {
+                "type": "number",
+                "description": "crater rim 高さ; default=0; normalized unit=length"
+              },
+              "rim_height_m": {
+                "type": "number",
+                "description": "crater rim 高さ; default=0; normalized unit=length"
+              },
+              "rim_width": {
+                "type": "number",
+                "description": "crater rim 幅; default=0; normalized unit=length"
+              },
+              "rim_width_m": {
+                "type": "number",
+                "description": "crater rim 幅; default=0; normalized unit=length"
+              },
+              "rim_radius": {
+                "type": "number",
+                "description": "pit rim 丸み; default=0; normalized unit=length"
+              },
+              "rim_radius_m": {
+                "type": "number",
+                "description": "pit rim 丸み; default=0; normalized unit=length"
+              },
+              "burial_fraction": {
+                "type": "number",
+                "description": "埋設率; default=0; normalized unit=none"
+              },
+              "contact_depth": {
+                "type": "number",
+                "description": "接地深さ; default=0.01*height; normalized unit=length"
+              },
+              "contact_depth_m": {
+                "type": "number",
+                "description": "接地深さ; default=0.01*height; normalized unit=length"
+              },
+              "on": {
+                "type": "string",
+                "description": "接地先の先行 step/crater 名; default=unset; normalized unit=none"
+              },
+              "n": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647,
+                "description": "slab 分割数; default=8; normalized unit=none"
+              },
+              "surface_amplitude": {
+                "type": "number",
+                "description": "slab 振幅; default=0.06; normalized unit=length"
+              },
+              "surface_amplitude_m": {
+                "type": "number",
+                "description": "slab 振幅; default=0.06; normalized unit=length"
+              },
+              "grading": {
+                "type": "number",
+                "description": "slab 格子集中; default=1.5; normalized unit=none"
+              },
+              "dielectric": {
+                "type": "boolean",
+                "description": "slab 誘電体; default=true; normalized unit=none"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "boundary_models": {
+          "type": "object",
+          "properties": {
+            "bottom": {
+              "type": "string",
+              "description": "下面: fixed / wall / open; default=fixed; normalized unit=none"
+            },
+            "top": {
+              "type": "string",
+              "description": "上面: fixed / wall / open; default=fixed; normalized unit=none"
+            },
+            "sides": {
+              "type": "string",
+              "description": "側面: wall / open; default=wall; normalized unit=none"
+            }
+          },
+          "additionalProperties": false
+        },
+        "grid_in_metres": {
+          "type": "boolean",
+          "description": "C3 と同じ物理座標で格子演算してから規格化（normalization 必須）; default=false; normalized unit=none"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fields": {
+      "type": "object",
+      "properties": {
+        "epsilon_r": {
+          "type": "number",
+          "description": "比誘電率（全誘電体に共通）; default=4; normalized unit=none"
+        },
+        "voltage_bottom": {
+          "type": "number",
+          "description": "下面電極の固定電位; default=0; normalized unit=potential"
+        },
+        "voltage_bottom_v": {
+          "type": "number",
+          "description": "下面電極の固定電位; default=0; normalized unit=potential"
+        },
+        "voltage_top": {
+          "type": "number",
+          "description": "上面電極の固定電位; default=0; normalized unit=potential"
+        },
+        "voltage_top_v": {
+          "type": "number",
+          "description": "上面電極の固定電位; default=0; normalized unit=potential"
+        },
+        "neutralizing_background": {
+          "type": "boolean",
+          "description": "全周期系の中性化背景; default=false; normalized unit=none"
+        },
+        "free_space": {
+          "type": "boolean",
+          "description": "外部 Laplace 問題を結合; default=false; normalized unit=none"
+        },
+        "magnetic": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "一様固定磁場; default=0,0,0; normalized unit=magnetic"
+        },
+        "magnetic_t": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "一様固定磁場; default=0,0,0; normalized unit=magnetic"
+        },
+        "floating_surfaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "浮遊導体の表面名; default=none; normalized unit=tags"
+        },
+        "floating": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "charge": {
+                "type": "number",
+                "description": "初期全自由電荷; default=0; normalized unit=charge"
+              },
+              "charge_c": {
+                "type": "number",
+                "description": "初期全自由電荷; default=0; normalized unit=charge"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "surfaces": {
+      "type": "object",
+      "properties": {
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "設定を読む表面名; default=10,11,20,30,50; normalized unit=tags"
+        },
+        "shadowing": {
+          "type": "boolean",
+          "description": "方向付き光源の幾何学的な影; default=true; normalized unit=none"
+        },
+        "shadow_samples": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "面の照明率を評価する固定標本数; default=65; normalized unit=none"
+        }
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "specular": {
+            "type": "number",
+            "description": "鏡面反射確率; default=tag=20: 1; otherwise 0; normalized unit=none"
+          },
+          "diffuse": {
+            "type": "number",
+            "description": "Lambert 拡散反射確率; default=0; normalized unit=none"
+          },
+          "backscatter": {
+            "type": "number",
+            "description": "逆方向散乱確率; default=0; normalized unit=none"
+          },
+          "energy_loss": {
+            "type": "number",
+            "description": "反射時のエネルギー損失率; default=0; normalized unit=none"
+          },
+          "emission": {
+            "type": "object",
+            "properties": {
+              "species": {
+                "type": "string",
+                "description": "放出する粒子種名; default=-1; normalized unit=species"
+              },
+              "photo_flux": {
+                "type": "number",
+                "description": "光電子数流束（物理形は電流密度の大きさ）; default=0; normalized unit=current_density"
+              },
+              "current_density_a_m2": {
+                "type": "number",
+                "description": "光電子数流束（物理形は電流密度の大きさ）; default=0; normalized unit=current_density"
+              },
+              "thermal_flux": {
+                "type": "number",
+                "description": "熱電子数流束; default=0; normalized unit=current_density"
+              },
+              "thermal_current_density_a_m2": {
+                "type": "number",
+                "description": "熱電子数流束; default=0; normalized unit=current_density"
+              },
+              "photo_temperature": {
+                "type": "number",
+                "description": "光電子温度; default=1; normalized unit=temperature"
+              },
+              "temperature_ev": {
+                "type": "number",
+                "description": "光電子温度; default=1; normalized unit=temperature"
+              },
+              "thermal_temperature": {
+                "type": "number",
+                "description": "熱電子温度; default=1; normalized unit=temperature"
+              },
+              "thermal_temperature_ev": {
+                "type": "number",
+                "description": "熱電子温度; default=1; normalized unit=temperature"
+              },
+              "secondary_temperature": {
+                "type": "number",
+                "description": "二次電子温度; default=1; normalized unit=temperature"
+              },
+              "secondary_temperature_ev": {
+                "type": "number",
+                "description": "二次電子温度; default=1; normalized unit=temperature"
+              },
+              "yield_max": {
+                "type": "number",
+                "description": "最大二次電子収量; default=0; normalized unit=none"
+              },
+              "yield_peak_energy": {
+                "type": "number",
+                "description": "収量ピークの入射エネルギー; default=1; normalized unit=temperature"
+              },
+              "yield_peak_energy_ev": {
+                "type": "number",
+                "description": "収量ピークの入射エネルギー; default=1; normalized unit=temperature"
+              },
+              "yield_threshold": {
+                "type": "number",
+                "description": "二次電子放出閾値; default=0; normalized unit=temperature"
+              },
+              "yield_threshold_ev": {
+                "type": "number",
+                "description": "二次電子放出閾値; default=0; normalized unit=temperature"
+              },
+              "sun_direction": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "光子の進行方向（零なら一様流束）; default=0,0,0; normalized unit=none"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string",
+          "description": "出力ディレクトリ; default=runs/demo; normalized unit=none"
+        },
+        "every": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "追加出力周期（0 は最終のみ）; default=0; normalized unit=steps"
+        },
+        "format": {
+          "type": "string",
+          "description": "hdf5 / vtk / both; default=hdf5; normalized unit=none"
+        },
+        "checkpoint_every": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "追加 HDF5 checkpoint 周期; default=0; normalized unit=steps"
+        },
+        "surface_average_start": {
+          "type": "number",
+          "description": "面平均開始時刻; default=0; normalized unit=time"
+        },
+        "surface_average_start_s": {
+          "type": "number",
+          "description": "面平均開始時刻; default=0; normalized unit=time"
+        },
+        "surface_average_reset_every": {
+          "type": "number",
+          "description": "面平均リセット周期; default=0; normalized unit=time"
+        },
+        "surface_average_reset_every_s": {
+          "type": "number",
+          "description": "面平均リセット周期; default=0; normalized unit=time"
+        },
+        "surface_flux_filter": {
+          "type": "boolean",
+          "description": "表面電場 flux filter; default=true; normalized unit=none"
+        },
+        "ema": {
+          "type": "object",
+          "properties": {
+            "tau": {
+              "type": "number",
+              "description": "指数平均時定数（0 で無効）; default=0; normalized unit=time"
+            },
+            "tau_s": {
+              "type": "number",
+              "description": "指数平均時定数（0 で無効）; default=0; normalized unit=time"
+            },
+            "start": {
+              "type": "number",
+              "description": "指数平均開始時刻; default=0; normalized unit=time"
+            },
+            "start_s": {
+              "type": "number",
+              "description": "指数平均開始時刻; default=0; normalized unit=time"
+            },
+            "every": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "description": "指数平均更新周期; default=1; normalized unit=steps"
+            },
+            "interval": {
+              "type": "number",
+              "description": "時間で指定する出力/平均周期（every と排他、dt の整数倍）; default=unset; normalized unit=time"
+            },
+            "interval_s": {
+              "type": "number",
+              "description": "時間で指定する出力/平均周期（every と排他、dt の整数倍）; default=unset; normalized unit=time"
+            }
+          },
+          "additionalProperties": false
+        },
+        "interval": {
+          "type": "number",
+          "description": "時間で指定する出力/平均周期（every と排他、dt の整数倍）; default=unset; normalized unit=time"
+        },
+        "interval_s": {
+          "type": "number",
+          "description": "時間で指定する出力/平均周期（every と排他、dt の整数倍）; default=unset; normalized unit=time"
+        },
+        "checkpoint_interval": {
+          "type": "number",
+          "description": "時間で指定する出力/平均周期（every と排他、dt の整数倍）; default=unset; normalized unit=time"
+        },
+        "checkpoint_interval_s": {
+          "type": "number",
+          "description": "時間で指定する出力/平均周期（every と排他、dt の整数倍）; default=unset; normalized unit=time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "balance": {
+      "type": "object",
+      "properties": {
+        "initial": {
+          "type": "boolean",
+          "description": "初期負荷分散; default=true; normalized unit=none"
+        },
+        "every": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "確認周期（0 で無効）; default=20; normalized unit=none"
+        },
+        "cell_weight": {
+          "type": "number",
+          "description": "セルの費用; default=4; normalized unit=none"
+        },
+        "particle_weight": {
+          "type": "number",
+          "description": "粒子の費用; default=1; normalized unit=none"
+        },
+        "walk_weight": {
+          "type": "number",
+          "description": "追加セル訪問の費用; default=1; normalized unit=none"
+        },
+        "threshold": {
+          "type": "number",
+          "description": "不均衡の下限; default=1.15; normalized unit=none"
+        },
+        "min_improvement": {
+          "type": "number",
+          "description": "移送に必要な改善率; default=0.05; normalized unit=none"
+        }
+      },
+      "additionalProperties": false
+    },
+    "normalization": {
+      "type": "object",
+      "properties": {
+        "number_density_m3": {
+          "type": "number",
+          "description": "基準密度 n0; default=required for SI; normalized unit=density"
+        },
+        "number_density_cm3": {
+          "type": "number",
+          "description": "基準密度 n0; default=required for SI; normalized unit=density"
+        },
+        "temperature_ev": {
+          "type": "number",
+          "description": "基準電子温度 T0 [eV]; default=required for SI; normalized unit=temperature"
+        }
+      },
+      "additionalProperties": false
+    },
+    "domain": {
+      "type": "object",
+      "properties": {
+        "box_min": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "箱の下端; default=0,0,0; normalized unit=length"
+        },
+        "box_min_m": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "箱の下端; default=0,0,0; normalized unit=length"
+        },
+        "box_max": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "箱の上端; default=1,1,1; normalized unit=length"
+        },
+        "box_max_m": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "箱の上端; default=1,1,1; normalized unit=length"
+        },
+        "periodic_axes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "周期軸名 x/y/z; default=[]; normalized unit=none"
+        },
+        "boundary": {
+          "type": "string",
+          "description": "electrodes / open; default=electrodes; normalized unit=none"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "plasmasim case"
+}

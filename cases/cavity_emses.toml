@@ -1,0 +1,98 @@
+#:schema ../schemas/plasmasim.schema.json
+# C3 n002.opts の物理単位版。macro weight は比較用の規格化値を保持。
+[particles]
+sort_every = 10
+
+[[particles.species]]
+name = "electron"
+charge_e = -1.0
+mass_me = 1.0
+
+[particles.species.distribution]
+number_density_cm3 = 5.0
+temperature_ev = [10.0, 10.0, 10.0]
+drift_velocity_m_s = [0.0, 0.0, -400000.0]
+
+[particles.species.sampling]
+ppc = 3
+weight = 4.781068842915529e-05
+
+[particles.species.inflow]
+surfaces = ["top"]
+
+[[particles.species]]
+name = "ion"
+charge_e = 1.0
+mass_me = 1836.15267
+
+[particles.species.distribution]
+number_density_cm3 = 5.0
+temperature_ev = [10.0, 10.0, 10.0]
+drift_velocity_m_s = [0.0, 0.0, -400000.0]
+
+[particles.species.sampling]
+ppc = 3
+weight = 4.781068842915529e-05
+
+[particles.species.inflow]
+surfaces = ["top"]
+
+[fields]
+epsilon_r = 1.0
+voltage_top = 0.0
+voltage_bottom = 0.0
+
+[run]
+seed = 1
+dt = 0.02
+steps = 20
+
+[balance]
+every = 20
+
+[output]
+format = "hdf5"
+dir = "runs/cavity_emses"
+
+[output.ema]
+tau = 50.0
+every = 10
+
+[solver]
+ksp_rtol = 1e-08
+ksp_initial_guess_nonzero = true
+
+[normalization]
+number_density_cm3 = 5.0
+temperature_ev = 10.0
+
+[domain]
+box_min_m = [0.0, 0.0, -50.0]
+box_max_m = [16.0, 16.0, 110.0]
+periodic_axes = ["x", "y"]
+
+[mesh]
+mode = "kuhn"
+dx_m = 1.0
+surface_size_m = 1.0
+bulk_size_m = 2.0
+z_grading = true
+fine_height_m = 5.0
+growth = 1.1
+solid_growth = 1.2
+insert_feature_nodes = true
+grid_in_metres = true
+
+[[mesh.parts]]
+kind = "ground"
+name = "interface"
+surface_model = "insulator"
+generator = "builtin"
+
+[[mesh.parts]]
+kind = "rectangular_pit"
+name = "cavity"
+center_m = [8.0, 8.0]
+size_m = [5.0, 5.0]
+depth_m = 20.0
+generator = "builtin"

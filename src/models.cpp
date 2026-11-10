@@ -1,3 +1,4 @@
+#include "plasmasim/options.hpp"
 #include "plasmasim/models.hpp"
 #include "plasmasim/mesh.hpp"
 #include <algorithm>
@@ -9,17 +10,17 @@ namespace ps {
 namespace {
 bool present(const std::string &key) {
   PetscBool set = PETSC_FALSE;
-  PS_PETSC(PetscOptionsHasName(nullptr, nullptr, key.c_str(), &set));
+  PS_PETSC(ps::OptionsHasName(nullptr, nullptr, key.c_str(), &set));
   return set;
 }
 double real(const std::string &key, double value) {
-  PS_PETSC(PetscOptionsGetReal(nullptr, nullptr, key.c_str(), &value, nullptr));
+  PS_PETSC(ps::OptionsGetReal(nullptr, nullptr, key.c_str(), &value, nullptr));
   require(is_finite(value), "Nonfinite option " + key);
   return value;
 }
 int integer(const std::string &key, int value) {
   PetscInt result = value;
-  PS_PETSC(PetscOptionsGetInt(nullptr, nullptr, key.c_str(), &result, nullptr));
+  PS_PETSC(ps::OptionsGetInt(nullptr, nullptr, key.c_str(), &result, nullptr));
   require(result >= std::numeric_limits<int>::min() && result <= std::numeric_limits<int>::max(),
           "Integer option out of range " + key);
   return static_cast<int>(result);
@@ -27,7 +28,7 @@ int integer(const std::string &key, int value) {
 V3 vector(const std::string &key, V3 value) {
   PetscInt count = 3;
   PetscBool set = PETSC_FALSE;
-  PS_PETSC(PetscOptionsGetRealArray(nullptr, nullptr, key.c_str(), value.data(), &count, &set));
+  PS_PETSC(ps::OptionsGetRealArray(nullptr, nullptr, key.c_str(), value.data(), &count, &set));
   require(!set || count == 3, key + " requires three comma-separated components");
   for (double x : value)
     require(is_finite(x), "Nonfinite option " + key);
@@ -36,7 +37,7 @@ V3 vector(const std::string &key, V3 value) {
 std::vector<int> tags(const std::string &key, const std::vector<int> &defaults = {}) {
   PetscInt values[1024], count = 1024;
   PetscBool set = PETSC_FALSE;
-  PS_PETSC(PetscOptionsGetIntArray(nullptr, nullptr, key.c_str(), values, &count, &set));
+  PS_PETSC(ps::OptionsGetIntArray(nullptr, nullptr, key.c_str(), values, &count, &set));
   if (!set)
     return defaults;
   require(key != "-floating_tags" || count > 0, "-floating_tags requires at least one tag");
@@ -245,11 +246,11 @@ Physics read_physics(int ppc, double density, double ion_mass, double ion_temper
                      std::uint64_t seed) {
   Physics result;
   PetscBool shadowing = PETSC_TRUE;
-  PS_PETSC(PetscOptionsGetBool(nullptr, nullptr, "-photo_shadowing", &shadowing, nullptr));
+  PS_PETSC(ps::OptionsGetBool(nullptr, nullptr, "-photo_shadowing", &shadowing, nullptr));
   result.photo_shadowing = shadowing;
   result.photo_shadow_samples = integer("-photo_shadow_samples", 65);
   char loading[32] = "equal";
-  PS_PETSC(PetscOptionsGetString(nullptr, nullptr, "-init_weight", loading, sizeof(loading), nullptr));
+  PS_PETSC(ps::OptionsGetString(nullptr, nullptr, "-init_weight", loading, sizeof(loading), nullptr));
   require(std::string(loading) == "equal" || std::string(loading) == "volume",
           "-init_weight must be equal or volume");
   result.equal_weight = std::string(loading) == "equal";
@@ -265,7 +266,7 @@ Physics read_physics(int ppc, double density, double ion_mass, double ion_temper
     s.name = i == 0 ? "electron" : i == 1 ? "ion" : "species" + std::to_string(i);
     char name[256];
     PetscBool set = PETSC_FALSE;
-    PS_PETSC(PetscOptionsGetString(nullptr, nullptr, (prefix + "name").c_str(), name, sizeof(name),
+    PS_PETSC(ps::OptionsGetString(nullptr, nullptr, (prefix + "name").c_str(), name, sizeof(name),
                                    &set));
     if (set)
       s.name = name;
@@ -290,7 +291,7 @@ Physics read_physics(int ppc, double density, double ion_mass, double ion_temper
   }
   auto &w = result.weights;
   char mode[64] = "none";
-  PS_PETSC(PetscOptionsGetString(nullptr, nullptr, "-weight_control", mode, sizeof(mode), nullptr));
+  PS_PETSC(ps::OptionsGetString(nullptr, nullptr, "-weight_control", mode, sizeof(mode), nullptr));
   w.mode = mode;
   w.target_ppc = real("-weight_target_ppc", w.target_ppc);
   w.split_factor = real("-weight_split_factor", w.split_factor);
@@ -304,7 +305,7 @@ Physics read_physics(int ppc, double density, double ion_mass, double ion_temper
   if (present("-weight_reference_density")) {
     w.reference_density.resize(count + 1);
     PetscInt length = count + 1;
-    PS_PETSC(PetscOptionsGetRealArray(nullptr, nullptr, "-weight_reference_density",
+    PS_PETSC(ps::OptionsGetRealArray(nullptr, nullptr, "-weight_reference_density",
                                      w.reference_density.data(), &length, nullptr));
     w.reference_density.resize(length);
   }
@@ -320,7 +321,7 @@ Physics read_physics(int ppc, double density, double ion_mass, double ion_temper
     Reservoir r;
     if (present(p + "potential")) r.potential = real(p + "potential", 0);
     char mode[64] = "fixed_flux";
-    PS_PETSC(PetscOptionsGetString(nullptr, nullptr, (p + "mode").c_str(), mode, sizeof(mode), nullptr));
+    PS_PETSC(ps::OptionsGetString(nullptr, nullptr, (p + "mode").c_str(), mode, sizeof(mode), nullptr));
     require(std::string(mode) == "fixed_flux" || std::string(mode) == "density_matched",
             p + "mode must be fixed_flux or density_matched");
     r.density_matched = std::string(mode) == "density_matched";

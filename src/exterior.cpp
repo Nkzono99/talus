@@ -1,3 +1,4 @@
+#include "plasmasim/options.hpp"
 #include "plasmasim/exterior.hpp"
 #include "plasmasim/field.hpp"
 #include "plasmasim/distributed.hpp"
@@ -307,6 +308,7 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
   PS_PETSC(PCSetType(pc, PCNONE));
   PS_PETSC(KSPSetFromOptions(solver));
   configure_initial_guess(solver, warm_start);
+  record_solver_options(solver);
   PS_PETSC(KSPSetErrorIfNotConverged(solver, PETSC_TRUE));
 }
 Exterior::~Exterior() {

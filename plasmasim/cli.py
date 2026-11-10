@@ -244,6 +244,10 @@ def _run(args):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("config", "lint", "inspect", "describe", "mesh"):
+        from .case import main as case_main
+        return case_main(argv)
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

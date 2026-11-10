@@ -14,6 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from obj_surface import read_obj
 from make_geometry import generate, read_scene
+# Historical kernel fixtures are internal dictionaries, not a second public schema.
+from case_fixture import install_kernel_fixture_reader
+install_kernel_fixture_reader("geometry")
+from plasmasim.meshing.make_geometry import read_scene
 
 
 CUBE = """v -0.5 -0.5 -0.5
