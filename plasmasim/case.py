@@ -50,9 +50,15 @@ def legacy_scene(path, terrain):
         g={'kind':'dielectric' if model=='insulator' else 'hole','eps_r':float(result['options'].get('-epsilon',1))}
         if model!='insulator':g['boundary_tag']=result['surfaces'][ground['name']]
         else:g['bottom_tag']=result['surfaces'][m.get('boundaries',{}).get('bottom','bottom')]
-        features=[]
+        features=[];bodies=[]
         for p in parts:
             if p['kind']=='ground':continue
+            if p['kind'] in ('sphere','ellipsoid','cylinder','box'):
+                o={k:v for k,v in p.items() if k not in ('kind','generator','surface_model','material','center','rotation')}
+                o.update(shape=p['kind'],position=p['center'],rotation_deg=p.get('rotation',[0,0,0]))
+                if p.get('surface_model','insulator')!='insulator':o.update(surface_model=p['surface_model'],boundary_tag=result['surfaces'][p['name']])
+                bodies.append(o)
+                continue
             f={k:v for k,v in p.items() if k not in ('kind','generator','surface_model','material')}
             f['shape']=p['kind']
             if 'rotation' in f:f['rotation_deg']=f.pop('rotation')
@@ -63,12 +69,13 @@ def legacy_scene(path, terrain):
         raw={'domain':{'x':lo[:1]+hi[:1],'y':[lo[1],hi[1]],'z_bottom':lo[2],'z_top':hi[2],
                        'periodic':[a in d.get('periodic_axes',[]) for a in ('x','y')],'top_tag':result['surfaces'][m.get('boundaries',{}).get('top','top')]},
              'ground':g,'mesh':sizes,'features':features}
+        if bodies:raw['bodies']=bodies
     else:
         objects=[]
         for p in parts:
-            if p.get('surface_model','insulator')!='insulator':raise ValueError('simple-body gmsh currently requires surface_model="insulator"')
             o={k:v for k,v in p.items() if k not in ('kind','generator','surface_model','material','center','rotation')}
             o.update(shape=p['kind'],position=p.get('center',[0,0,0]),rotation_deg=p.get('rotation',[0,0,0]))
+            if p.get('surface_model','insulator')!='insulator':o.update(surface_model=p['surface_model'],boundary_tag=result['surfaces'][p['name']])
             objects.append(o)
         raw={'domain':{'min':lo,'max':hi,'boundary':d.get('boundary','electrodes')},'mesh':{k:v for k,v in sizes.items() if k in ('surface_size','bulk_size','distance_min','distance_max')},'objects':objects}
     return raw,result
@@ -80,7 +87,7 @@ def mesh(path,binary=None):
     output=cache/(result['cache_key']+'.msh')
     if output.exists():return output
     cache.mkdir(parents=True,exist_ok=True)
-    if result['mesh_mode']=='kuhn':
+    if result['mesh_mode'] in ('kuhn','builtin'):
         tool=_helper(binary)
         proc=subprocess.run([tool,str(path),'--mesh',str(output)],capture_output=True,text=True)
         if proc.returncode:raise ValueError(proc.stderr)

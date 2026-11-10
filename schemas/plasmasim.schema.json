@@ -820,7 +820,7 @@
               },
               "generator": {
                 "type": "string",
-                "description": "auto/gmsh/builtin（現版の単純物体は gmsh）; default=auto; normalized unit=none"
+                "description": "auto/gmsh/builtin（単純物体と平坦地表は builtin、複雑地形は gmsh）; default=auto; normalized unit=none"
               },
               "surface_model": {
                 "type": "string",

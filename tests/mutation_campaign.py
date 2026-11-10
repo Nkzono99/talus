@@ -31,6 +31,7 @@ SUITES = {
     "hybrid": ("-verify_hybrid", "HYBRID VERIFICATIONS PASSED"),
     "io": ("-verify_io", "PASS parallel_HDF5"),
     "terrain": (None, "OK"),
+    "builtin": (None, "OK"),
 }
 
 
@@ -130,8 +131,8 @@ def main():
 
     def test(mid, suite):
         flag, marker = SUITES[suite]
-        if suite == "terrain":
-            command = [sys.executable, "-m", "unittest", "discover", "-s", private / "tests", "-p", "test_terrain.py", "-v"]
+        if suite in ("terrain", "builtin"):
+            command = [sys.executable, "-m", "unittest", "discover", "-s", private / "tests", "-p", f"test_{suite}.py", "-v"]
         else:
             command = [build / "plasmasim", flag]
         ranks = 2 if suite in ("hybrid", "io") else 1

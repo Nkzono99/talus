@@ -84,13 +84,17 @@ def _normalize_scene(path, scene):
                 or obj["shape"] not in params):
             raise ValueError(f"{label}.shape must be one of {sorted(params)}")
         shape = obj["shape"]
-        _table(obj, {"name", "shape", "position", "scale", "rotation_deg", "surface_size"}
+        _table(obj, {"name", "shape", "position", "scale", "rotation_deg", "surface_size", "surface_model", "boundary_tag"}
                | params[shape], label)
         name = obj.get("name", f"object_{index}")
         if not isinstance(name, str) or not name.strip() or name in names:
             raise ValueError(f"{label}.name must be a unique, nonempty string")
         names.add(name)
         item = {"name": name, "shape": shape}
+        if obj.get('surface_model','insulator') != 'insulator':
+            if obj['surface_model'] not in ('wall','conductor'):
+                raise ValueError(f'{label}: invalid surface_model')
+            item.update(surface_model=obj['surface_model'],boundary_tag=int(obj['boundary_tag']))
         for key, default in (("position", [0, 0, 0]), ("rotation_deg", [0, 0, 0])):
             item[key] = _vector(obj.get(key, default), f"{label}.{key}")
         scale = obj.get("scale", [1, 1, 1])
@@ -225,14 +229,24 @@ def _build(scene):
     if not interface <= plasma_boundary:
         raise ValueError("every dielectric surface must border plasma; cavities/nested shells are unsupported")
     exterior = plasma_boundary - interface
+    dielectric=set(solid);hole_volume=0.
     groups = {10: [], 11: [], 20: [], 30: sorted(interface), 50: []}
+    offset=0
+    for obj,original,info in zip(scene['objects'],objects,details):
+        volumes=set().union(*pieces[offset:offset+len(original)]);offset+=len(original)
+        if obj.get('surface_model','insulator')!='insulator':
+            dielectric-=volumes
+            surfaces=_surfaces(volumes)
+            groups[30]=sorted(set(groups[30])-surfaces)
+            groups.setdefault(obj['boundary_tag'],[]).extend(sorted(surfaces))
+            hole_volume+=info['reference_volume']
     for surface in sorted(exterior):
         z = occ.getCenterOfMass(2, surface)[2]
         tag = (50 if scene["domain"]["boundary"] == "open" else
                10 if abs(z - lo[2]) < tolerance else 11 if abs(z - hi[2]) < tolerance else 20)
         groups[tag].append(surface)
-    for dim, tag, entities, name in [(3, 1, sorted(plasma), "plasma"), (3, 2, sorted(solid), "dielectric")]:
-        gmsh.model.addPhysicalGroup(dim, entities, tag, name)
+    for dim, tag, entities, name in [(3, 1, sorted(plasma), "plasma"), (3, 2, sorted(dielectric), "dielectric")]:
+        if entities:gmsh.model.addPhysicalGroup(dim, entities, tag, name)
     for tag, surfaces in groups.items():
         if surfaces:
             gmsh.model.addPhysicalGroup(2, surfaces, tag)
@@ -256,7 +270,7 @@ def _build(scene):
     minimum = gmsh.model.mesh.field.add("Min")
     gmsh.model.mesh.field.setNumbers(minimum, "FieldsList", fields)
     gmsh.model.mesh.field.setAsBackgroundMesh(minimum)
-    return details, {1: sorted(plasma), 2: sorted(solid)}, groups
+    return details, {1: sorted(plasma), 2: sorted(dielectric)}, groups
 
 
 def _measure(scene, materials, details, groups):
@@ -280,6 +294,11 @@ def _measure(scene, materials, details, groups):
             volumes[material] += float(np.sum(determinants) / 6)
             quality.extend(gmsh.model.mesh.getElementQualities(element_tags[0]).tolist())
     expected = math.prod(b - a for a, b in zip(scene["domain"]["min"], scene["domain"]["max"]))
+    # Hole surfaces are faceted; compare against the actual tetrahedral hole
+    # volume, not its analytic curved volume.
+    for info in details:
+        if info.get('surface_model','insulator')!='insulator':
+            expected-=sum(gmsh.model.mesh.getElementQualities(gmsh.model.mesh.getElements(3,e)[1][0],'volume').sum() for e in info['volume_entities'])
     if not math.isclose(sum(volumes.values()), expected, rel_tol=1e-8):
         raise ValueError("tetrahedral volume does not match the domain; check surface intersections")
     for info in details:

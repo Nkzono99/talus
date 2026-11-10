@@ -1,0 +1,23 @@
+#:schema ../../schemas/plasmasim.schema.json
+# Python / gmsh の事前生成なしで実行する最小の物体ケース。
+[domain]
+box_min=[0.0,0.0,0.0]
+box_max=[1.0,1.0,1.0]
+periodic_axes=['x','y']
+[mesh]
+mode='auto'
+surface_size=0.065
+bulk_size=0.18
+growth=1.1
+[[mesh.parts]]
+kind='sphere'
+name='body'
+generator='builtin'
+center=[0.5,0.5,0.5]
+radius=0.2
+surface_model='insulator'
+[fields]
+epsilon_r=4.0
+[run]
+steps=10
+dt=0.002
