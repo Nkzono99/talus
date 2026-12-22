@@ -95,8 +95,8 @@ detached watcherやMPI launcherの入れ子は使わない。最大8物理core�
 `build` は計算nodeから見える共有ディレクトリを指定する。
 
 ```bash
-export PLASMASIM_PYTHON=/path/to/venv/bin/python
-export PLASMASIM_FIXTURES=/path/to/V1/fixtures
+export TALUS_PYTHON=/path/to/venv/bin/python
+export TALUS_FIXTURES=/path/to/V1/fixtures
 # 任意: optimized PETSc。未指定ならsite module。
 export PETSC_DIR=/path/to/optimized-petsc
 bash scripts/check_all_kudpc.sh /shared/task/build fast
@@ -107,11 +107,11 @@ bash scripts/check_all_kudpc.sh /shared/task/build all
 Python環境にはNumPy/h5py/Matplotlib/Pillow/Gmshとsheath_modelが必要。
 V1の実solver fixtureは `linear`, `dielectric1`, `dielectric4`, `restart`, `driven`, `floating`,
 `shadow`, `reservoir` を含む既存fixtureディレクトリを使う。
-通常CMakeでは `-DPython3_EXECUTABLE=... -DPLASMASIM_PYTHON_FIXTURES=...` で指定する。
+通常CMakeでは `-DPython3_EXECUTABLE=... -DTALUS_PYTHON_FIXTURES=...` で指定する。
 fixtureなしでintegrationを黙ってskipすることは認めない。V1本体/テストは変更していない。
 
 CTestから呼ばれる `tests/run_check.py` は通常環境ではFindMPIのlauncherを使う。
-`PLASMASIM_CHECK_SCHEDULER=kudpc` の場合だけscheduler controllerへ委譲する。
+`TALUS_CHECK_SCHEDULER=kudpc` の場合だけscheduler controllerへ委譲する。
 job ID、全引数、終了状態、stdout/stderrは各 `checks/<name>/job-*/` に残る。
 CTest自体はlogin側の逐次job管理であり、科学計算payloadをloginへ実行しない。
 

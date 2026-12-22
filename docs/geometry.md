@@ -7,10 +7,10 @@
 `cases/geometry/*.toml` は新しい完全な case schema の mesh 例である。
 
 ```bash
-plasmasimx mesh cases/geometry/objects.toml
-plasmasim cases/geometry/objects.toml -o runs/objects
+talusx mesh cases/geometry/objects.toml
+talus cases/geometry/objects.toml -o runs/objects
 # 地形の矩形形状は事前生成不要
-plasmasim cases/geometry/terrain_cavity.toml -o runs/cavity
+talus cases/geometry/terrain_cavity.toml -o runs/cavity
 ```
 
 `make_geometry.py` / `make_terrain.py` の直接呼出しも同じケースファイルを読む。

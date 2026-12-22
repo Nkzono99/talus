@@ -13,7 +13,7 @@ Apache-2.0 / MIT のライセンス文、著作権表記、upstreamの検証プ�
 
 MPIEMSES3D が依存する `Nkzono99/pcg-cpp-fortran-bind` の
 [`pcg64_wrap.cpp`](https://github.com/Nkzono99/pcg-cpp-fortran-bind/blob/691b03ddcc0b0f16e5be84411503bba60eacfe4c/src/pcg64_wrap.cpp)
-も本家の `pcg64(seed, seq)` を呼ぶ。plasmasim はC++なのでC/Fortran bindingは不要。
+も本家の `pcg64(seed, seq)` を呼ぶ。TALUS はC++なのでC/Fortran bindingは不要。
 MPIEMSES3Dとはstreamの割当とdoubleへの変換が異なるため、同じseedで同じ粒子列にはならない。
 
 ## stream の割当
@@ -88,7 +88,7 @@ KSは有限標本の実装検査であり、分布の同一性は上の受理密
 旧SplitMixの状態8 bytesに対して粒子当たり8 bytes増えるが、32-byteの本家engineを
 粒子ごとに保存する場合より16 bytes少ない。粒子移送と負荷分散でも2語の状態を一緒に運ぶ。
 
-[random.hpp](../include/plasmasim/random.hpp) の薄いadapterだけが、
+[random.hpp](../include/talus/random.hpp) の薄いadapterだけが、
 固定したupstreamのprotected `state_` を2語との間で読み書きする。
 漸化式・seed処理・出力変換は本家のまま。公式のstream入出力演算子と同じ状態を保存することを
 テストする。objectのbyte列や128-bit型のメモリ配置をdiskへ直接コピーしない。
@@ -108,7 +108,7 @@ MPI/thread数を変えて再開できる。方式名、schema、乱数配列の�
 
 ```bash
 # 計算ノード上の例。旧粒子・表面電荷・時刻は取り込まず新規に初期化する。
-OMP_NUM_THREADS=4 mpiexec -n 2 ./build-pcg/plasmasim \
+OMP_NUM_THREADS=4 mpiexec -n 2 ./build-pcg/talus \
   -mesh_state runs/old/state_00000020.h5 -ppc 8 -steps 100 -output runs/new_pcg
 ```
 

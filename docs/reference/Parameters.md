@@ -231,7 +231,7 @@
 | — | domain.periodic_axes | strings | [] | none | case | 周期軸名 x/y/z |
 | — | domain.boundary | string | electrodes | none | case | electrodes / open |
 | — | mesh.mode | string | auto | none | case | auto / slab / kuhn / gmsh |
-| — | mesh.cache | string | .plasmasim-mesh-cache | none | case | ケース相対の mesh cache |
+| — | mesh.cache | string | .talus-mesh-cache | none | case | ケース相対の mesh cache |
 | — | mesh.surface_size / mesh.surface_size_m | real | 0.08*span | length | case | 表面の格子幅 |
 | — | mesh.bulk_size / mesh.bulk_size_m | real | 0.25*span | length | case | 遠方の最大格子幅 |
 | — | mesh.distance_min / mesh.distance_min_m | real | 0 | length | case | 細分化の内側距離 |

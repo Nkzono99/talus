@@ -25,7 +25,7 @@
 \usepackage{titlesec}
 \usepackage[unicode,colorlinks=true,linkcolor=blue!45!black,
   citecolor=green!35!black,urlcolor=blue!45!black]{hyperref}
-\hypersetup{pdftitle={plasmasim の物理モデルと数値アルゴリズム},
+\hypersetup{pdftitle={TALUS の物理モデルと数値アルゴリズム},
   pdfsubject={非構造四面体静電 PIC、誘電体帯電、浮遊導体、流入と表面放出}}
 \titleformat{\chapter}[display]{\sffamily\bfseries\huge}
   {第\thechapter 章}{12pt}{\Huge}
@@ -49,7 +49,7 @@
 \newcommand{\eps}{\epsilon_0}
 \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
 
-\title{plasmasim の物理モデルと数値アルゴリズム\\[0.6em]
+\title{TALUS の物理モデルと数値アルゴリズム\\[0.6em]
   \Large 非構造四面体静電 PIC による\\誘電体帯電・浮遊導体・プラズマ表面相互作用}
 \author{技術原稿}
 \date{2026 年 11 月 9 日}
@@ -60,7 +60,7 @@
 \maketitle
 \chapter*{本書の位置づけ}
 \addcontentsline{toc}{chapter}{本書の位置づけ}
-本書は plasmasim が採用する物理モデルと数値手法を、支配方程式から離散化、
+本書は TALUS が採用する物理モデルと数値手法を、支配方程式から離散化、
 粒子と表面の相互作用、検証、適用限界までまとめた技術解説である。
 一般的なプラズマ物理と数値計算の知識を持ち、計算結果の物理的意味と近似の所在を
 確認したい読者を想定する。入力キーや操作手順は別の利用文書に委ね、本文では
@@ -76,7 +76,7 @@
 
 \chapter*{概要}
 \addcontentsline{toc}{chapter}{概要}
-plasmasim は三次元・非構造四面体格子上の静電 particle-in-cell 法により、
+TALUS は三次元・非構造四面体格子上の静電 particle-in-cell 法により、
 プラズマと固体表面の相互作用を計算する。プラズマの体積自由電荷と表面に蓄積した
 自由電荷を、連続一次有限要素の Poisson 方程式へ配置し、線形誘電体内部を含む
 電位を自己無撞着に求める。浮遊導体の内部は計算体積から除き、物体ごとの単一電位と
@@ -93,7 +93,7 @@ plasmasim は三次元・非構造四面体格子上の静電 particle-in-cell �
 浮遊導体、表面放出、境界流束
 
 \section*{Abstract}
-plasmasim models three-dimensional plasma--surface interactions using an electrostatic
+TALUS models three-dimensional plasma--surface interactions using an electrostatic
 particle-in-cell method on unstructured tetrahedral meshes. A continuous piecewise-linear
 finite-element Poisson solve couples plasma space charge, deposited surface charge, and
 polarization in linear dielectrics. Floating conductors are represented by one potential

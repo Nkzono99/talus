@@ -13,8 +13,8 @@ import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'scripts'))
-from plasmasim.case import resolve,schema_check
-from plasmasim.units import Units
+from talus.case import resolve,schema_check
+from talus.units import Units
 from generate_case_reference import outputs,registry
 import numpy as np
 
@@ -96,7 +96,7 @@ reference_volume_m3=1.0
             for name in re.findall(r'"(-[a-z][a-z0-9_]+)"',source):
                 if name.endswith('_') or name in ('-o','-case'):continue
                 self.assertTrue(any(p.fullmatch(name) for p in patterns),(filename,name))
-        proc=subprocess.run([os.environ['PLASMASIM_CASE_TOOL'],'--registry'],capture_output=True,text=True,check=True)
+        proc=subprocess.run([os.environ['TALUS_CASE_TOOL'],'--registry'],capture_output=True,text=True,check=True)
         for name in names:self.assertIn(name,proc.stdout)
     def test_examples_and_cavity_options(self):
         for path in list((ROOT/'cases').glob('*.toml'))+list((ROOT/'cases/geometry').glob('*.toml')):
@@ -121,11 +121,11 @@ reference_volume_m3=1.0
                 except ValueError:self.assertEqual(actual,v)
             print('CAVITY_OPTIONS',case,'max_relative_error',error)
     def test_mesh_python_equality(self):
-        from plasmasim.meshing.make_terrain import read_scene
-        from plasmasim.meshing.terrain_mesh import kuhn
+        from talus.meshing.make_terrain import read_scene
+        from talus.meshing.terrain_mesh import kuhn
         for name in ('terrain_cavity','terrain_trench'):
             path=ROOT/f'cases/geometry/{name}.toml';out=self.directory/(name+'.msh')
-            subprocess.run([os.environ['PLASMASIM_CASE_TOOL'],str(path),'--mesh',str(out)],capture_output=True,text=True,check=True)
+            subprocess.run([os.environ['TALUS_CASE_TOOL'],str(path),'--mesh',str(out)],capture_output=True,text=True,check=True)
             cpp=read_msh(out);py=kuhn(read_scene(path));np.testing.assert_array_equal(cpp[0],py[0]);np.testing.assert_array_equal(cpp[1],np.column_stack((py[1],py[2])))
             expected={tuple(sorted(f)):int(tag) for f,tag in zip(py[3],py[4])};self.assertEqual(cpp[2],expected)
             print('MESH_EQUAL',name,len(cpp[0]),len(cpp[1]))
@@ -148,5 +148,5 @@ generator="auto"
         with self.assertRaises(ValueError):self.read(base.replace('generator="auto"','generator="builtin"'))
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('--tool',required=True);args,remaining=parser.parse_known_args();os.environ['PLASMASIM_CASE_TOOL']=str(Path(args.tool).resolve())
+    parser=argparse.ArgumentParser();parser.add_argument('--tool',required=True);args,remaining=parser.parse_known_args();os.environ['TALUS_CASE_TOOL']=str(Path(args.tool).resolve())
     unittest.main(argv=[sys.argv[0],*remaining],verbosity=2)

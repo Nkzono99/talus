@@ -25,7 +25,7 @@ mkdir -p "$work"
 cd "$work"
 if [[ ! -d petsc-3.22.4 ]]; then tar -xzf "$archive"; fi
 cd petsc-3.22.4
-export PETSC_DIR=$PWD PETSC_ARCH=arch-plasmasim-opt
+export PETSC_DIR=$PWD PETSC_ARCH=arch-talus-opt
 # PETSc configure runs one-rank MPI probes. Hydra must fork within this
 # allocation, rather than trying to bootstrap a nested Slurm allocation.
 export I_MPI_HYDRA_BOOTSTRAP=fork
@@ -35,5 +35,5 @@ python3 ./configure --prefix="$prefix" --with-cc=mpiicx --with-cxx=mpiicpx --wit
   --with-blaslapack-lib=-lopenblas --with-x=0 --with-shared-libraries=1 --with-make-np="$jobs"
 make PETSC_DIR="$PETSC_DIR" PETSC_ARCH="$PETSC_ARCH" all
 make PETSC_DIR="$PETSC_DIR" PETSC_ARCH="$PETSC_ARCH" install
-echo "Configure plasmasim with -DPETSC_DIR=$prefix (leave PETSC_ARCH empty for this installation)."
+echo "Configure talus with -DPETSC_DIR=$prefix (leave PETSC_ARCH empty for this installation)."
 echo "Runtime: prepend $prefix/lib to LD_LIBRARY_PATH."

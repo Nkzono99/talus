@@ -1,6 +1,6 @@
-#include "plasmasim/shadow.hpp"
-#include "plasmasim/distributed.hpp"
-#include "plasmasim/parallel.hpp"
+#include "talus/shadow.hpp"
+#include "talus/distributed.hpp"
+#include "talus/parallel.hpp"
 #include <iostream>
 #include <iomanip>
 #include <numeric>

@@ -1,7 +1,7 @@
 # Run on a workstation or within a compute-node allocation.
 XELATEX ?= xelatex
 BIBTEX ?= bibtex
-DOCUMENT := plasmasim_models
+DOCUMENT := talus_models
 BUILD := build
 SOURCES := $(DOCUMENT).tex references.bib $(wildcard sections/*.tex figures/*.tex figures/generated/*.pdf)
 

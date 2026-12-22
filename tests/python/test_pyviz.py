@@ -9,9 +9,9 @@ from unittest.mock import patch
 import h5py
 import numpy as np
 
-import plasmasim
-from plasmasim.compare import compare
-from plasmasim.sampling import Mesh
+import talus
+from talus.compare import compare
+from talus.sampling import Mesh
 
 
 def cube():
@@ -157,7 +157,7 @@ class CheckpointFixture(unittest.TestCase):
 class ReaderTests(CheckpointFixture):
     def test_lazy_construction_and_no_implicit_particle_reads(self):
         with patch.object(h5py, "File", side_effect=AssertionError("unexpected file open")):
-            state = plasmasim.open(self.path)
+            state = talus.open(self.path)
         original = h5py.Dataset.__getitem__
 
         def check(dataset, key):
@@ -174,7 +174,7 @@ class ReaderTests(CheckpointFixture):
             self.assertIn("particles/extra_lineage", state.inventory())
 
     def test_bounded_particle_species_selection(self):
-        state = plasmasim.open(self.path)
+        state = talus.open(self.path)
         sample = state.particles(species="electron", max_particles=3,
                                  fields=("id", "species", "extra_lineage"), chunk_size=4)
         self.assertEqual(sample.population, 9)
@@ -198,27 +198,27 @@ class ReaderTests(CheckpointFixture):
                 del f[f"run/{key}"]
             del f["cells/field_dof"]
             f["run/schema_step_flags"][0] = 1
-        state = plasmasim.open(self.path)
+        state = talus.open(self.path)
         self.assertFalse(state.surface.available)
         self.assertEqual(state.floating.nrows, 0)
         self.assertIsNone(state.mesh.field_dof)
         np.testing.assert_allclose(state.phi.at([[.2, .3, .4]]), [.7])
-        with self.assertRaisesRegex(plasmasim.MissingDataError, "/surface/sigma"):
+        with self.assertRaisesRegex(talus.MissingDataError, "/surface/sigma"):
             _ = state.surface.sigma
 
     def test_incomplete_and_unsupported_schema(self):
         with h5py.File(self.path, "r+") as f:
             f["run/complete"][0] = 0
-        with self.assertRaisesRegex(plasmasim.SchemaError, "incomplete"):
-            _ = plasmasim.open(self.path).step
+        with self.assertRaisesRegex(talus.SchemaError, "incomplete"):
+            _ = talus.open(self.path).step
         with h5py.File(self.path, "r+") as f:
             f["run/complete"][0] = 1
             f["run/schema_step_flags"][0] = 999
-        with self.assertRaisesRegex(plasmasim.SchemaError, "unsupported"):
-            _ = plasmasim.open(self.path).step
+        with self.assertRaisesRegex(talus.SchemaError, "unsupported"):
+            _ = talus.open(self.path).step
 
     def test_surface_average_and_named_data(self):
-        surface = plasmasim.open(self.path).surface
+        surface = talus.open(self.path).surface
         self.assertFalse(surface.averages_valid)
         self.assertEqual(surface.absorbed_charge.shape, (2, 2))
         self.assertEqual(surface.node_dof.shape, (2, 3))
@@ -228,19 +228,19 @@ class ReaderTests(CheckpointFixture):
     def test_xdmf_companion(self):
         path = self.path.with_suffix(".xdmf")
         path.write_text(f'<Xdmf><Domain><DataItem Format="HDF" Dimensions="8 3">{self.path.name}:/nodes/position</DataItem></Domain></Xdmf>')
-        state = plasmasim.open(path)
+        state = talus.open(path)
         self.assertEqual(state.validate_xdmf(), path)
         path.write_text(path.read_text().replace('Dimensions="8 3"', 'Dimensions="9 3"'))
-        with self.assertRaises(plasmasim.SchemaError):
+        with self.assertRaises(talus.SchemaError):
             state.validate_xdmf()
 
     def test_optional_pyvista(self):
         import importlib.util
         if importlib.util.find_spec("pyvista") is None:
             with self.assertRaisesRegex(ImportError, "optional 'pyvista'"):
-                plasmasim.open(self.path).to_pyvista()
+                talus.open(self.path).to_pyvista()
         else:
-            self.assertEqual(plasmasim.open(self.path).to_pyvista().n_cells, 6)
+            self.assertEqual(talus.open(self.path).to_pyvista().n_cells, 6)
 
 
 class ComparisonTests(CheckpointFixture):
@@ -307,7 +307,7 @@ class ComparisonTests(CheckpointFixture):
         self.assertFalse(compare(self.path, candidate)["passed"])
         with h5py.File(candidate, "r+") as f:
             f["particles/id"][1] = f["particles/id"][0]
-        with self.assertRaisesRegex(plasmasim.SchemaError, "duplicate IDs"):
+        with self.assertRaisesRegex(talus.SchemaError, "duplicate IDs"):
             compare(self.path, candidate)
 
 
@@ -323,7 +323,7 @@ class RunAndUnitsTests(unittest.TestCase):
                     f"{k},{k*.1},{2**63 + k + i}\n" for k in steps))
                 for step in steps:
                     path.joinpath(f"state_{step:08d}.h5").touch()
-            run = plasmasim.open(paths)
+            run = talus.open(paths)
             np.testing.assert_array_equal(run.timeseries["step"], [0, 1, 2, 3])
             self.assertEqual(int(run.timeseries["particles"][2]), 2**63 + 3)
             self.assertEqual(run.states.steps, (0, 1, 2, 3))
@@ -333,12 +333,12 @@ class RunAndUnitsTests(unittest.TestCase):
             # A restart need not write a snapshot at its initial step. The old
             # checkpoint at that boundary still represents the same valid state.
             (paths[1] / "state_00000002.h5").unlink()
-            self.assertEqual(plasmasim.open(paths).states.at_step(2).path.parent, paths[0])
+            self.assertEqual(talus.open(paths).states.at_step(2).path.parent, paths[0])
             with self.assertRaisesRegex(KeyError, "No saved state"):
                 run.states.at_step(9)
 
     def test_units_roundtrip_and_independent_example(self):
-        u = plasmasim.Units(density_m3=5e6, electron_temperature_eV=10)
+        u = talus.Units(density_m3=5e6, electron_temperature_eV=10)
         for quantity in u.symbols:
             np.testing.assert_allclose(u.from_si(u.to_si([-.3, 0, 1, 2.7], quantity), quantity), [-.3, 0, 1, 2.7])
         # Rounded hand calculations: 10 eV and 5 cm^-3, v=sqrt(e*T/me).
@@ -348,21 +348,21 @@ class RunAndUnitsTests(unittest.TestCase):
         self.assertAlmostEqual(u.factor("charge"), 1.602176634e-19 * 5e6 * u.factor("length")**3, places=22)
         self.assertAlmostEqual(u.factor("energy"), 10 * u.factor("charge"), places=22)
         self.assertNotEqual(u.factor("charge"), u.factor("species_charge"))
-        via_length = plasmasim.Units(lambda_D_m=u.lambda_D_m, electron_temperature_eV=10)
+        via_length = talus.Units(lambda_D_m=u.lambda_D_m, electron_temperature_eV=10)
         self.assertAlmostEqual(via_length.density_m3, 5e6, places=6)
 
     def test_units_missing_inconsistent_and_terrain(self):
         with self.assertRaises(ValueError):
-            plasmasim.Units(density_m3=0)
+            talus.Units(density_m3=0)
         with self.assertRaises(ValueError):
-            plasmasim.Units(density_m3=5e6, electron_temperature_eV=10, lambda_D_m=1)
+            talus.Units(density_m3=5e6, electron_temperature_eV=10, lambda_D_m=1)
         with self.assertRaisesRegex(ValueError, "needs reference"):
-            plasmasim.Units(lambda_D_m=2).factor("time")
+            talus.Units(lambda_D_m=2).factor("time")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             (path / "mesh.json").write_text('{"lambda_D_m": 3}')
             (path / "run_config.txt").write_text(f"input_mesh={path / 'mesh.msh'}\n")
-            self.assertEqual(plasmasim.open(path).units.to_si(2, "length"), 6)
+            self.assertEqual(talus.open(path).units.to_si(2, "length"), 6)
 
 
 if __name__ == "__main__":

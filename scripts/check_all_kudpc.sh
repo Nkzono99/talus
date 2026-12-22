@@ -17,15 +17,15 @@ module list
 spartition
 qgroup || true
 export SLURM_CONF=/etc/slurm/sysB/slurm.conf
-export PLASMASIM_CHECK_SCHEDULER=kudpc
+export TALUS_CHECK_SCHEDULER=kudpc
 export PYTHONDONTWRITEBYTECODE=1
-python=${PLASMASIM_PYTHON:-python3}
+python=${TALUS_PYTHON:-python3}
 mkdir -p "$build"
 build=$(cd "$build" && pwd)
 # Compile on eight physical cores. CTest is a serial scheduler controller below,
 # so only one child job is pending/running at a time (maximum eight cores).
 "$python" "$repo/scripts/kudpc_check_job.py" --threads 8 --workdir "$build/build-check" -- \
-  bash -c 'cmake -S "$1" -B "$2" -DCMAKE_CXX_COMPILER=mpiicpx -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE="$3" -DPLASMASIM_PYTHON_FIXTURES="${PLASMASIM_FIXTURES:-}" && cmake --build "$2" -j8' \
+  bash -c 'cmake -S "$1" -B "$2" -DCMAKE_CXX_COMPILER=mpiicpx -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE="$3" -DTALUS_PYTHON_FIXTURES="${TALUS_FIXTURES:-}" && cmake --build "$2" -j8' \
   bash "$repo" "$build" "$python"
 label='fast|slow'
 if [[ $suite != all ]]; then label=$suite; fi

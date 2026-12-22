@@ -1,5 +1,5 @@
-#include "plasmasim/parallel.hpp"
-#include "plasmasim/particles.hpp"
+#include "talus/parallel.hpp"
+#include "talus/particles.hpp"
 #include <algorithm>
 #include <iostream>
 

@@ -1,4 +1,4 @@
-#include "plasmasim/mesh.hpp"
+#include "talus/mesh.hpp"
 
 namespace ps {
 // One out-of-line scalar path avoids different vectorized transcendental/FMA

@@ -16,7 +16,7 @@ from make_terrain import generate, read_scene
 # Historical kernel fixtures are internal dictionaries, not a second public schema.
 from case_fixture import install_kernel_fixture_reader
 install_kernel_fixture_reader("terrain")
-from plasmasim.meshing.make_terrain import read_scene
+from talus.meshing.make_terrain import read_scene
 
 
 def inspect_mesh(path, periodic=(True, True)):

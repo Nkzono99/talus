@@ -74,11 +74,11 @@ restartで `-surface_average_start`, `-surface_average_reset_every`, `-surface_f
 
 ```bash
 # 計算ノードの通常MPI実行例。KUDPCはsbatch + srun --mpi=pmi2を使用。
-mpiexec -n 4 ./build/plasmasim -options_file cases/dielectric.opts \
+mpiexec -n 4 ./build/talus -options_file cases/dielectric.opts \
   -weight_control split_merge -weight_target_ppc 8 -weight_every 5 -output runs/weighted
-mpiexec -n 4 ./build/plasmasim -restart runs/weighted/state_00000020.h5 \
+mpiexec -n 4 ./build/talus -restart runs/weighted/state_00000020.h5 \
   -steps 40 -surface_average_start 0.05 -surface_flux_filter true -output runs/weighted_resume
-mpiexec -n 4 ./build/plasmasim -verify_weights -verify_directory runs/verify_weights
+mpiexec -n 4 ./build/talus -verify_weights -verify_directory runs/verify_weights
 ```
 
 ## 採用判断と測定（2026-11-09、F4b）

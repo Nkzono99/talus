@@ -2,4 +2,4 @@
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from plasmasim.meshing.obj_surface import *
+from talus.meshing.obj_surface import *

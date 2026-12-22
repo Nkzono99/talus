@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIELDS = 'option type default unit key physical section modes description'.split()
 def registry():
     return [dict(zip(FIELDS, next(csv.reader([line[len('PS_OPTION('):-1]], skipinitialspace=True))))
-            for line in (ROOT/'include/plasmasim/options.def').read_text().splitlines() if line.startswith('PS_OPTION(')]
+            for line in (ROOT/'include/talus/options.def').read_text().splitlines() if line.startswith('PS_OPTION(')]
 def obj(): return dict(type='object', properties={}, additionalProperties=False)
 def leaf(row):
     t, u = row['type'], row['unit']
@@ -43,7 +43,7 @@ def insert(tree, key, value):
             props[p]=value
         else: tree=props.setdefault(p,obj())
 def outputs():
-    rows=registry();schema=obj();schema.update({'$schema':'https://json-schema.org/draft/2020-12/schema','title':'plasmasim case'})
+    rows=registry();schema=obj();schema.update({'$schema':'https://json-schema.org/draft/2020-12/schema','title':'talus case'})
     # Container rows first, then detailed leaves.
     for row in sorted(rows,key=lambda r:r['type']!='table'):
         for key in filter(None,[row['key'],*row['physical'].split(',')]): insert(schema,key,leaf(row))
@@ -67,9 +67,9 @@ def outputs():
                 cells=[r['option'] or '—', r['key']+(' / '+r['physical'] if r['physical'] else ''),r['type'],r['default'],r['unit'],r['modes'],r['description']]
                 text.append('| '+' | '.join(c.replace('|','\\|') for c in cells)+' |')
         text.append('')
-    return {'schemas/plasmasim.schema.json':json.dumps(schema,indent=2,ensure_ascii=False)+'\n',
-            'plasmasim/data/options.json':json.dumps(rows,indent=2,ensure_ascii=False)+'\n',
-            'plasmasim/data/plasmasim.schema.json':json.dumps(schema,indent=2,ensure_ascii=False)+'\n',
+    return {'schemas/talus.schema.json':json.dumps(schema,indent=2,ensure_ascii=False)+'\n',
+            'talus/data/options.json':json.dumps(rows,indent=2,ensure_ascii=False)+'\n',
+            'talus/data/talus.schema.json':json.dumps(schema,indent=2,ensure_ascii=False)+'\n',
             'docs/reference/Parameters.md':'\n'.join(text)}
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--check',action='store_true');args=parser.parse_args()

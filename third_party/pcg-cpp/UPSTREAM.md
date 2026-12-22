@@ -14,6 +14,6 @@ this pin and rerunning the known-answer/state/restart tests.
 
 `test-high/check-pcg64.cpp`, `test-high/pcg-test.cpp` and its expected output
 are retained as an upstream regression fixture. Our thin binary-state adapter
-is in `include/plasmasim/random.hpp`, outside the vendored library. It accesses
+is in `include/talus/random.hpp`, outside the vendored library. It accesses
 the protected upstream state solely for portable two-word serialization;
 the recurrence, output permutation and seeding use the upstream implementation.

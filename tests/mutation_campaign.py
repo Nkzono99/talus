@@ -39,7 +39,7 @@ def rejecting_check(log):
     # A unittest ERROR alone could be a missing dependency or an import/runner
     # failure. Require a failed assertion/test or the solver's explicit guard.
     for line in log.splitlines():
-        if re.search(r"plasmasim rank \d+:|AssertionError|^FAIL:|Verification failed|verification failed", line):
+        if re.search(r"talus rank \d+:|AssertionError|^FAIL:|Verification failed|verification failed", line):
             return line
     return None
 
@@ -80,7 +80,7 @@ def main():
     private.mkdir()
     # Never copy .git, builds, outputs or another session's manuscript. These
     # sources are frozen before any mutant; the user's working tree is read-only.
-    for name in ("src", "include", "third_party", "scripts", "tests", "plasmasim", "tools", "cases", "schemas", "docs"):
+    for name in ("src", "include", "third_party", "scripts", "tests", "talus", "tools", "cases", "schemas", "docs"):
         shutil.copytree(source / name, private / name,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".git"))
     for name in ("CMakeLists.txt", "pyproject.toml"):
@@ -107,7 +107,7 @@ def main():
         begin = time.monotonic()
         env = dict(os.environ, OMP_NUM_THREADS=str(threads), PYTHONDONTWRITEBYTECODE="1")
         env["PYTHONPATH"] = str(private) + os.pathsep + env.get("PYTHONPATH", "")
-        env["PLASMASIM_CASE_TOOL"] = str(build / "plasmasim-case")  # Python suites resolve cases with this build
+        env["TALUS_CASE_TOOL"] = str(build / "talus-case")  # Python suites resolve cases with this build
         with (directory / "log.txt").open("w") as stream:
             result = subprocess.run(cmd, cwd=directory, env=env, stdout=stream, stderr=subprocess.STDOUT)
         log = (directory / "log.txt").read_text()
@@ -125,7 +125,7 @@ def main():
                              threads=args.jobs)
             if record["returncode"]:
                 raise RuntimeError("Configure failed: " + record["log"])
-        record, log = run(name + "-build", ["cmake", "--build", build, "--target", "plasmasim", "plasmasim-case", "-j", args.jobs], threads=args.jobs)
+        record, log = run(name + "-build", ["cmake", "--build", build, "--target", "talus", "talus-case", "-j", args.jobs], threads=args.jobs)
         if record["returncode"]:
             raise RuntimeError("Build failed (not a kill): " + record["log"])
 
@@ -134,7 +134,7 @@ def main():
         if suite in ("terrain", "builtin"):
             command = [sys.executable, "-m", "unittest", "discover", "-s", private / "tests", "-p", f"test_{suite}.py", "-v"]
         else:
-            command = [build / "plasmasim", flag]
+            command = [build / "talus", flag]
         ranks = 2 if suite in ("hybrid", "io") else 1
         record, log = run(mid + "-" + suite, command, ranks=ranks,
                           threads=4 if suite == "hybrid" else 1)

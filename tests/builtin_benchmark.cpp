@@ -1,6 +1,6 @@
 // Reproducible mesh/field measurement harness; no production solver changes.
-#include "plasmasim/case.hpp"
-#include "plasmasim/field.hpp"
+#include "talus/case.hpp"
+#include "talus/field.hpp"
 #include <chrono>
 #include <iostream>
 #include <iomanip>

@@ -1,11 +1,11 @@
-#include "plasmasim/case.hpp"
+#include "talus/case.hpp"
 #include "case_internal.hpp"
-#include "plasmasim/options.hpp"
-#include "plasmasim/balance.hpp"
-#include "plasmasim/output.hpp"
-#include "plasmasim/parallel.hpp"
-#include "plasmasim/state_io.hpp"
-#include "plasmasim/floating_verification.hpp"
+#include "talus/options.hpp"
+#include "talus/balance.hpp"
+#include "talus/output.hpp"
+#include "talus/parallel.hpp"
+#include "talus/state_io.hpp"
+#include "talus/floating_verification.hpp"
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
@@ -205,7 +205,7 @@ int main(int argc, char **argv) {
       const std::string arg=argv[i];
       if (arg=="-help"||arg=="--help"||arg=="--version"||arg=="-version") {
         if (rank==0) {
-          if(arg=="--version"||arg=="-version")std::cout << "plasmasim " << PLASMASIM_VERSION << '\n';
+          if(arg=="--version"||arg=="-version")std::cout << "talus " << TALUS_VERSION << '\n';
           else std::cout << ps::option_help(i+1<argc&&argv[i+1][0]!='-'?argv[i+1]:"");
         }
         return 0;
@@ -825,7 +825,7 @@ int main(int argc, char **argv) {
     PetscFinalize();
     return 0;
   } catch (const std::exception &e) {
-    std::cerr << "plasmasim rank " << rank << ": " << e.what() << '\n';
+    std::cerr << "talus rank " << rank << ": " << e.what() << '\n';
     // Case files are read before PetscInitialize; PETSC_COMM_WORLD is null then.
     PetscBool petsc_ready = PETSC_FALSE;
     PetscInitialized(&petsc_ready);

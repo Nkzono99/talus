@@ -1,5 +1,5 @@
-#include "plasmasim/shadow.hpp"
-#include "plasmasim/particles.hpp"
+#include "talus/shadow.hpp"
+#include "talus/particles.hpp"
 #include <algorithm>
 #include <iostream>
 #include <iomanip>

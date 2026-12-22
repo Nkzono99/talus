@@ -1,6 +1,6 @@
 # 原稿と実装・検証記録の対応
 
-調査日: 2026-11-09。対象リポジトリは plasmasim。
+調査日: 2026-11-09。対象リポジトリは TALUS。
 基点 commit: `4aaf741ee4d1c9d783679165f742a66601c676ed`。
 形式の参照先は `BEACH/docs/manuscript`（日本語 LaTeX の章分割、日英概要、TikZ、BibTeX、Makefile）です。
 
@@ -8,7 +8,7 @@
 これらを変更せずに調査しました。
 
 - `docs/weight_control.md`
-- `include/plasmasim/particles.hpp`
+- `include/talus/particles.hpp`
 - `src/main.cpp`
 - `src/weight_verification.cpp`
 - `src/weights.cpp`
@@ -27,7 +27,7 @@
 
 | 章 | 主な実装 | 仕様・補足 |
 | --- | --- | --- |
-| 1 対象と背景 | [models.hpp](../../include/plasmasim/models.hpp) | [design](../design.md)、[survey](../survey.md)。survey の「今回は固定電位のみ」は初期段階の記録であり、現行の浮遊導体は第4章に反映 |
+| 1 対象と背景 | [models.hpp](../../include/talus/models.hpp) | [design](../design.md)、[survey](../survey.md)。survey の「今回は固定電位のみ」は初期段階の記録であり、現行の浮遊導体は第4章に反映 |
 | 2 方程式・単位 | [models.cpp](../../src/models.cpp)、[particles.cpp](../../src/particles.cpp) | [design](../design.md) |
 | 3 FEM・誘電体 | [field.cpp](../../src/field.cpp)、[particles.cpp](../../src/particles.cpp)、[sources.cpp](../../src/sources.cpp) | [design](../design.md)、[surface_observables](../surface_observables.md) |
 | 3 実メッシュ | [make_geometry.py](../../scripts/make_geometry.py)、[plot_mesh.py](../../scripts/plot_mesh.py) | [geometry](../geometry.md#実際のメッシュを可視化する)、下記のメッシュ生成・作図記録 |
@@ -40,7 +40,7 @@
 | 7 表面則 | [models.cpp](../../src/models.cpp)、[sources.cpp](../../src/sources.cpp)、[particles.cpp](../../src/particles.cpp) | [es_extensions](../es_extensions.md) |
 | 7 遮蔽 | [shadow.cpp](../../src/shadow.cpp) | [photo_shadowing](../photo_shadowing.md) |
 | 8 ロード・重み | [sources.cpp](../../src/sources.cpp)、[weights.cpp](../../src/weights.cpp) | [weight_control](../weight_control.md)、[surface_observables](../surface_observables.md) |
-| 8 並列・乱数・再開 | [balance.cpp](../../src/balance.cpp)、[distributed_mesh.cpp](../../src/distributed_mesh.cpp)、[random.hpp](../../include/plasmasim/random.hpp)、[state_io.cpp](../../src/state_io.cpp) | [load_balancing](../load_balancing.md)、[hybrid_parallel](../hybrid_parallel.md)、[random_numbers](../random_numbers.md) |
+| 8 並列・乱数・再開 | [balance.cpp](../../src/balance.cpp)、[distributed_mesh.cpp](../../src/distributed_mesh.cpp)、[random.hpp](../../include/talus/random.hpp)、[state_io.cpp](../../src/state_io.cpp) | [load_balancing](../load_balancing.md)、[hybrid_parallel](../hybrid_parallel.md)、[random_numbers](../random_numbers.md) |
 | 9 診断 | [surface.cpp](../../src/surface.cpp)、[field.cpp](../../src/field.cpp)、[main.cpp](../../src/main.cpp) | [surface_observables](../surface_observables.md)、[floating_conductors](../floating_conductors.md) |
 | 9 検証 | [verification.cpp](../../src/verification.cpp)、[extension_verification.cpp](../../src/extension_verification.cpp)、[floating_verification.cpp](../../src/floating_verification.cpp) | 下記の既存検証記録 |
 | 10 限界 | 上記各実装 | [design](../design.md)、[performance](../performance.md)、各機能の制限 |
@@ -70,7 +70,7 @@
 
 2026-11-09 に Exa 検索と Web 閲覧を使い、次の一次資料・公式資料に照合しました。
 論文は書誌と抄録、公式解説は関連する本文を確認した範囲であり、全論文の全文精読を主張しません。
-引用は手法の背景を示すもので、plasmasim の正しさを先行論文が保証するという意味ではありません。
+引用は手法の背景を示すもので、TALUS の正しさを先行論文が保証するという意味ではありません。
 
 | キー | 確認先 | 原稿での使用範囲 |
 | --- | --- | --- |
@@ -161,6 +161,6 @@ BEACH の追跡対象外 `build/manuscript-tools/texmf2018` から参照しま�
 contact sheet と、第3章の追加した説明・実メッシュ図・次の節の拡大画像を確認しました。
 実メッシュの図は PDF 上の13ページ目（本文ページ番号6、図3.1）にあります。
 
-最終 `build/plasmasim_models.log` と `.blg` には警告・未解決参照・文字欠落・
+最終 `build/talus_models.log` と `.blg` には警告・未解決参照・文字欠落・
 Overfull/Underfull の報告がありません。PDF のテキスト抽出でも置換文字と `??` は0件です。
 PDF・組版ログ・プレビューは `build/` に置き、Git では追跡しません。

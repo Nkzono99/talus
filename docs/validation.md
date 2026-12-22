@@ -116,29 +116,29 @@ source scripts/kudpc_env.sh
 module list
 spartition
 qgroup
-export PLASMASIM_ROOT="$PWD"
+export TALUS_ROOT="$PWD"
 
 # ビルド: p=1 の controller、内部で -j4
 tssrun -p gr20001c -t 0:10:00 --rsc p=1:t=4:c=4 \
-  bash -lc 'cd "$PLASMASIM_ROOT" && source scripts/kudpc_env.sh && cmake -S . -B build -DCMAKE_CXX_COMPILER=mpiicpx -DCMAKE_BUILD_TYPE=Release && cmake --build build -j4'
+  bash -lc 'cd "$TALUS_ROOT" && source scripts/kudpc_env.sh && cmake -S . -B build -DCMAKE_CXX_COMPILER=mpiicpx -DCMAKE_BUILD_TYPE=Release && cmake --build build -j4'
 
 # 1/2/4 rank。各実行は -t 0:10:00 --rsc p=N:t=1:c=1。
 bash scripts/check_kudpc.sh gr20001c
 
 # sphere.msh の生成は README を参照。
 tssrun -p gr20001c -t 0:10:00 --rsc p=4:t=1:c=1 \
-  bash -lc 'cd "$PLASMASIM_ROOT" && source scripts/kudpc_env.sh && ./build/plasmasim -mesh runs/sphere.msh -ppc 8 -steps 40 -output runs/sphere'
+  bash -lc 'cd "$TALUS_ROOT" && source scripts/kudpc_env.sh && ./build/talus -mesh runs/sphere.msh -ppc 8 -steps 40 -output runs/sphere'
 
 # 1/2/4/8/16 rank を順に実行、各 10 steps。
 bash scripts/benchmark_kudpc.sh gr20001c
 
 tssrun -p gr20001c -t 0:05:00 --rsc p=1:t=1:c=1 \
-  bash -lc 'cd "$PLASMASIM_ROOT" && .venv/bin/python scripts/report.py'
+  bash -lc 'cd "$TALUS_ROOT" && .venv/bin/python scripts/report.py'
 ```
 
 ログは `runs/logs/`、入力・出力・診断は `runs/`、公開する小さな測定結果と図は
 `docs/results/` に置く。標準ビルドには PETSc header の `__float128` に関する
-`-Wpedantic` warning が出るが、plasmasim 自身の compile error はない。
+`-Wpedantic` warning が出るが、TALUS 自身の compile error はない。
 
 ## 浮遊球の表面電荷のメッシュ収束（2026-11-09）
 

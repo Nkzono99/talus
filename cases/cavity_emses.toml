@@ -1,4 +1,4 @@
-#:schema ../schemas/plasmasim.schema.json
+#:schema ../schemas/talus.schema.json
 # C3 n002.opts の物理単位版。macro weight は比較用の規格化値を保持。
 [particles]
 sort_every = 10

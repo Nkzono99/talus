@@ -1,4 +1,9 @@
-# plasmasim
+# TALUS
+
+**T**etr**A**hedral p**L**asma–s**U**rface **S**imulator。2026-12-23 まで `plasmasim` と呼んでいた。
+実行ファイルは `talus`、`talus-case`、Python は `import talus`、解析 CLI は `talusx`。
+旧名の版が書いた HDF5 state はそのまま読める。環境変数と CMake option は `PLASMASIM_*` から `TALUS_*` に変わり、
+mesh cache（`.talus-mesh-cache`）は作り直される。`docs/results/` の過去の記録と sha256 の一覧は旧名のまま残す。
 
 誘電体表面の局所帯電を調べる、**三次元・非構造四面体格子・静電 PIC の MVP**。
 C++17 / MPI + OpenMP / PETSc / parallel HDF5 を使い、プラズマと誘電体内部の電位、粒子の飛翔、
@@ -48,7 +53,7 @@ MPI 領域分割と rank 内 OpenMP に対応し、組込メッシュは初期�
 
 依存は CMake >= 3.16、C/C++17、MPI、OpenSSL Crypto（SHA256）、**real double PETSc >= 3.22**、
 **parallel HDF5 C library >= 1.10**、OpenMP 対応 C++ compiler と pkg-config。
-OpenMP は既定で有効。MPI のみでビルドする場合は `-DPLASMASIM_OPENMP=OFF`。
+OpenMP は既定で有効。MPI のみでビルドする場合は `-DTALUS_OPENMP=OFF`。
 Python はメッシュ生成・境界の前処理・比較・図の作成に使う。
 1次元シースからの境界生成には、別途 `sheath_model` Python package が必要。
 
@@ -64,7 +69,7 @@ HDF5 が見つからない場合は `-DHDF5_ROOT=/path/to/parallel-hdf5` を指�
 PCG と TOML parser toml++ 3.4.0 はライセンス付きヘッダーを固定版で同梱しており、追加インストールやビルド時の通信は不要。
 IntelLLVMでは本体とコアライブラリに `-fp-model=precise` を指定し、NaN/Inf入力を拒否する。
 custom PETScは `-DPETSC_DIR=PREFIX` / `-DPETSC_ARCH=ARCH` または
-`-DPETSC_PKGCONFIG_DIR=DIR` で選べる。`-DPLASMASIM_XHOST=ON` はIntel CPU最適化の
+`-DPETSC_PKGCONFIG_DIR=DIR` で選べる。`-DTALUS_XHOST=ON` はIntel CPU最適化の
 明示的な選択（既定OFF）。ヘッダーと実行時ライブラリをそろえる手順は
 [性能設定](docs/performance.md)を参照。
 
@@ -73,28 +78,28 @@ KUDPC ではログインノードからコンパイル・テスト・解析を�
 `scripts/kudpc_check_job.py` は SysB に sbatch で投入し、計算ノードで環境を設定して `srun --mpi=pmi2` を実行する。
 
 ```bash
-export PLASMASIM_ROOT="$PWD"
+export TALUS_ROOT="$PWD"
 hostname
 module switch SysG SysB # 現在 SysG の場合
 module list
 spartition
 qgroup
 python3 scripts/kudpc_check_job.py --threads 4 --minutes 10 --workdir "$PWD/runs/build-job" -- \
-  bash -c 'cmake -S "$PLASMASIM_ROOT" -B "$PLASMASIM_ROOT/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=mpiicc -DCMAKE_CXX_COMPILER=mpiicpx && cmake --build "$PLASMASIM_ROOT/build" -j4'
+  bash -c 'cmake -S "$TALUS_ROOT" -B "$TALUS_ROOT/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=mpiicc -DCMAKE_CXX_COMPILER=mpiicpx && cmake --build "$TALUS_ROOT/build" -j4'
 ```
 
 ## 誘電体表面の帯電を計算する
 
 ```bash
 # 通常の MPI 環境 / 計算ノード
-mpiexec -n 4 ./build/plasmasim -case cases/dielectric.toml
+mpiexec -n 4 ./build/talus -case cases/dielectric.toml
 # MPI 2 ranks × OpenMP 4 threads。launcher 側でも各 rank に 4 cores を割り当てる。
 OMP_NUM_THREADS=4 OMP_PLACES=cores OMP_PROC_BIND=close \
-  mpiexec -n 2 ./build/plasmasim -case cases/dielectric.toml -o runs/hybrid
+  mpiexec -n 2 ./build/talus -case cases/dielectric.toml -o runs/hybrid
 
 # KUDPC: foreground controller が各 MPI 実行を独立した batch step へ送る。
 python3 scripts/kudpc_check_job.py --ranks 4 --threads 1 --minutes 10 --workdir "$PWD/runs/dielectric-job" -- \
-  "$PWD/build/plasmasim" -case "$PWD/cases/dielectric.toml" -o "$PWD/runs/dielectric"
+  "$PWD/build/talus" -case "$PWD/cases/dielectric.toml" -o "$PWD/runs/dielectric"
 ```
 
 既定の例は [0,1]³ の箱で、下側に誘電体、上側に有限の電子・イオン集団を置く。
@@ -115,9 +120,9 @@ cell index・通常粒子のrouting・出生確定をOpenMPで処理し、診断
 後者でも面対積分の計算量 O(Nboundary²) は残るため、大規模化には高速化が必要。
 
 ケースは [物理単位 TOML](docs/cases.md) で記述する。全キー・既定値・単位・モードは
-[生成されたパラメータ一覧](docs/reference/Parameters.md) と `plasmasim -help` を参照。
+[生成されたパラメータ一覧](docs/reference/Parameters.md) と `talus -help` を参照。
 最初に使う option は `-case CASE.toml`、`-o OUTPUT`、`-steps N`、`-restart FILE`、
-solver の一時上書き `-ksp_rtol VALUE`。`plasmasim case.toml` と `--version` も使える。
+solver の一時上書き `-ksp_rtol VALUE`。`talus case.toml` と `--version` も使える。
 球・楕円体と軸平行の円柱・箱は `mesh.mode="auto"` で C++ 内蔵 mesher を使い、
 Python/gmsh の事前実行なしで計算できる。3次元局所細分化、誘電体界面、導体の穴、平坦地面に対応する。
 軸平行の箱の稜線と円柱の rim を保持する。回転した箱・円柱は auto で gmsh を選ぶ。
@@ -139,7 +144,7 @@ builtin のサイズ場は既定で gmsh と同じ Threshold とし、`mesh.grow
 ```bash
 # Python >= 3.11、計算ノードで実行
 .venv/bin/python scripts/make_geometry.py cases/geometry/objects.toml runs/objects.msh
-mpiexec -n 4 ./build/plasmasim -mesh runs/objects.msh \
+mpiexec -n 4 ./build/talus -mesh runs/objects.msh \
   -options_file cases/geometry/charging.opts -output runs/objects_charging
 ```
 
@@ -163,7 +168,7 @@ interface tag 30 は省略可能。詳細は [入力契約](docs/design.md#メ�
 uv venv --python python3.12 .venv
 uv pip install --python .venv/bin/python -r requirements-tools.txt
 .venv/bin/python scripts/make_sphere.py runs/sphere.msh
-mpiexec -n 4 ./build/plasmasim -mesh runs/sphere.msh -steps 40 -output runs/sphere
+mpiexec -n 4 ./build/talus -mesh runs/sphere.msh -steps 40 -output runs/sphere
 ```
 
 KUDPC では生成・依存導入も `tssrun ... --rsc p=1:t=2:c=2 bash -lc '...'` に入れ、
@@ -192,22 +197,22 @@ master と同じ場所に保存する。出力先は実行ごとに分け、再�
 
 ```bash
 # 通常 MPI 環境 / 計算ノード。元の options file は再指定しない。
-mpiexec -n 2 ./build/plasmasim -restart runs/driven_charging/state_00000100.h5 \
+mpiexec -n 2 ./build/talus -restart runs/driven_charging/state_00000100.h5 \
   -steps 400 -output runs/driven_resume
 ```
 
 ### Python で解析・可視化する
 
-Python 解析パッケージ `plasmasim` と CLI `plasmasimx` を同梱している。
-`python -m pip install -e .` で導入し、`plasmasim.open("runs/example")` から
+Python 解析パッケージ `talus` と CLI `talusx` を同梱している。
+`python -m pip install -e .` で導入し、`talus.open("runs/example")` から
 設定・時系列・HDF5 state・表面・粒子へアクセスする。粒子は必要になるまで読まない。
 非構造四面体 P1 の正確な slice / line / 水平平均、SI 変換、浮遊導体・reservoir 診断、
 粒子分布、GIF、rank 数に依存しない状態比較を提供する。
 
 ```bash
-plasmasimx info runs/example -o info.png
-plasmasimx slice runs/example --axis y --value .5 --field phi -o slice.png
-plasmasimx surface runs/example --tag 30 --field sigma --top -o surface.png
+talusx info runs/example -o info.png
+talusx slice runs/example --axis y --value .5 --field phi -o slice.png
+talusx surface runs/example --tag 30 --field sigma --top -o surface.png
 ```
 
 詳細は [Python 解析・可視化](docs/python_package.md)。KUDPC では解析も計算ノードで実行する。
@@ -220,8 +225,8 @@ restartでは表面平均・flux filter・出力設定だけの上書きを許�
 
 ```bash
 # 通常環境
-mpiexec -n 1 ./build/plasmasim -verify -verify_directory runs/verify1
-mpiexec -n 4 ./build/plasmasim -verify -verify_directory runs/verify4
+mpiexec -n 1 ./build/talus -verify -verify_directory runs/verify1
+mpiexec -n 4 ./build/talus -verify -verify_directory runs/verify4
 python3 scripts/compare_outputs.py runs/verify1/io runs/verify4/io
 
 # KUDPC: ビルド済み binary の 1 / 2 / 4 rank 検証と物理状態比較

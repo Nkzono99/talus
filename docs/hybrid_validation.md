@@ -16,7 +16,7 @@ parallel HDF5 1.12.2、Release build。計算・比較は全て gr20001c の計�
 非均等な要素数となる 5×3 も 3685245 で成功。
 32×1は3685263で成功。48要素・27節点の自由空間問題を含み、所有節点がゼロのrankを
 含む構成でもdirectory・ring・VecScatter・KSPが動作した。
-MPI のみの `PLASMASIM_OPENMP=OFF` build は 3685237、2 rank の検証は 3685240 で成功。
+MPI のみの `TALUS_OPENMP=OFF` build は 3685237、2 rank の検証は 3685240 で成功。
 最終sourceでのMPIのみの再ビルドも3685265で成功した。
 [ログ抜粋](results/hybrid_test_summary.txt)も保存する。
 
@@ -107,7 +107,7 @@ bash scripts/benchmark_hybrid_kudpc.sh gr20001c runs/new_hybrid_bench
 bash scripts/benchmark_hybrid_extra_kudpc.sh gr20001c runs/new_hybrid_bench
 ```
 
-新しい出力 prefix を使う。`build-hybrid/plasmasim` を現在のsourceからビルドしておく。
+新しい出力 prefix を使う。`build-hybrid/talus` を現在のsourceからビルドしておく。
 この測定は短時間・単一ノードの小規模比較。複数ノードの strong/weak scaling、
 大規模非構造形状、長時間の放出・反射支配ケースは別途測定が必要。
 FMM、分散Gmsh parser、通信と計算の重畳、GPU、動的AMRは未実装。

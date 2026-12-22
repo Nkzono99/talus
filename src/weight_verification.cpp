@@ -1,6 +1,6 @@
-#include "plasmasim/particles.hpp"
-#include "plasmasim/state_io.hpp"
-#include "plasmasim/weight_sum.hpp"
+#include "talus/particles.hpp"
+#include "talus/state_io.hpp"
+#include "talus/weight_sum.hpp"
 #include <algorithm>
 #include <cstring>
 #include <set>

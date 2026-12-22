@@ -1,4 +1,4 @@
-#include "plasmasim/parallel.hpp"
+#include "talus/parallel.hpp"
 #include <iostream>
 #include <memory>
 

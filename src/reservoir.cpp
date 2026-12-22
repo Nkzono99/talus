@@ -1,5 +1,5 @@
-#include "plasmasim/particles.hpp"
-#include "plasmasim/weight_sum.hpp"
+#include "talus/particles.hpp"
+#include "talus/weight_sum.hpp"
 #include <algorithm>
 
 namespace ps {

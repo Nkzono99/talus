@@ -16,11 +16,11 @@ except ImportError:
 DATA = Path(__file__).with_name('data')
 
 def _helper(binary=None):
-    executable=binary or os.environ.get('PLASMASIM_CASE_TOOL') or shutil.which('plasmasim-case')
+    executable=binary or os.environ.get('TALUS_CASE_TOOL') or shutil.which('talus-case')
     if not executable:
         root=Path(__file__).resolve().parents[1]
-        executable=str(root/'build/plasmasim-case') if (root/'build/plasmasim-case').is_file() else None
-    if not executable: raise RuntimeError('plasmasim-case が必要です。ビルド後 PATH または PLASMASIM_CASE_TOOL を設定してください。')
+        executable=str(root/'build/talus-case') if (root/'build/talus-case').is_file() else None
+    if not executable: raise RuntimeError('talus-case が必要です。ビルド後 PATH または TALUS_CASE_TOOL を設定してください。')
     return str(executable)
 
 def resolve(path, binary=None):
@@ -34,7 +34,7 @@ def schema_check(path):
     import jsonschema
     config=tomllib.loads(Path(path).read_text())
     try:
-        jsonschema.Draft202012Validator(json.loads((DATA/'plasmasim.schema.json').read_text())).validate(config)
+        jsonschema.Draft202012Validator(json.loads((DATA/'talus.schema.json').read_text())).validate(config)
     except jsonschema.ValidationError as exc:
         raise ValueError('Schema: '+'.'.join(map(str,exc.absolute_path))+': '+exc.message) from exc
     return config
@@ -83,7 +83,7 @@ def legacy_scene(path, terrain):
 def mesh(path,binary=None):
     path=Path(path).resolve();result=resolve(path,binary)
     if result['options'].get('-mesh'):return Path(result['options']['-mesh'])
-    cache=path.parent/result['scene']['mesh'].get('cache','.plasmasim-mesh-cache')
+    cache=path.parent/result['scene']['mesh'].get('cache','.talus-mesh-cache')
     output=cache/(result['cache_key']+'.msh')
     if output.exists():return output
     cache.mkdir(parents=True,exist_ok=True)
@@ -95,7 +95,7 @@ def mesh(path,binary=None):
         from .meshing import make_terrain,make_geometry
         terrain=any(p['kind']=='ground' for p in result['scene']['mesh'].get('parts',[]))
         (make_terrain if terrain else make_geometry).generate(path,output,quiet=True)
-    else:raise ValueError('slab is generated inside plasmasim; no cache prebuild is needed')
+    else:raise ValueError('slab is generated inside talus; no cache prebuild is needed')
     return output
 
 def estimates(result):
@@ -115,13 +115,13 @@ def estimates(result):
     return dict(tets_upper_estimate=cells,particles_upper_estimate=int(particles),memory_bytes_estimate=int(memory),output_bytes_estimate=int(state*frames),note='上限寄りの概算。地形・grading・流入/放出・solver fill-in で変化する。')
 
 def main(argv):
-    parser=argparse.ArgumentParser(prog='plasmasimx');sub=parser.add_subparsers(dest='command',required=True)
+    parser=argparse.ArgumentParser(prog='talusx');sub=parser.add_subparsers(dest='command',required=True)
     config=sub.add_parser('config');cs=config.add_subparsers(dest='action',required=True);init=cs.add_parser('init');init.add_argument('path',nargs='?',default='case.toml');init.add_argument('--force',action='store_true')
     describe=sub.add_parser('describe');describe.add_argument('key')
     for name in ('lint','inspect','mesh'):
         p=sub.add_parser(name);p.add_argument('path');p.add_argument('--binary');p.add_argument('--json',action='store_true')
     args=parser.parse_args(argv)
-    if getattr(args,'binary',None):os.environ['PLASMASIM_CASE_TOOL']=args.binary
+    if getattr(args,'binary',None):os.environ['TALUS_CASE_TOOL']=args.binary
     try:
         if args.command=='config':
             path=Path(args.path)
@@ -163,4 +163,4 @@ def main(argv):
         if args.command=='inspect' or args.json:print(json.dumps(result,indent=2,ensure_ascii=False))
         else:print('status=ok checks=toml,schema,preflight\n'+json.dumps(result['estimates'],ensure_ascii=False))
         return 0
-    except (ValueError,OSError,RuntimeError,ImportError,KeyError) as exc:parser.exit(2,f'plasmasimx: {exc}\n')
+    except (ValueError,OSError,RuntimeError,ImportError,KeyError) as exc:parser.exit(2,f'talusx: {exc}\n')

@@ -46,7 +46,7 @@ def main():
                      + "mv " + shlex.quote(str(status) + ".tmp") + " " + shlex.quote(str(status)) + '\nexit "$rc"\n')
     submit = ["sbatch", "--parsable", "-p", "gr20001b", "-t", f"0:{args.minutes}:00",
               "--rsc", f"p={args.ranks}:t={args.threads}:c={args.threads}",
-              "-J", "plasmasim-check", "-o", str(logdir / "output.log"), str(batch)]
+              "-J", "talus-check", "-o", str(logdir / "output.log"), str(batch)]
     env = dict(os.environ, SLURM_CONF="/etc/slurm/sysB/slurm.conf")
     record = dict(command=command, submit=submit, start=datetime.datetime.now().isoformat(),
                   physical_cores=args.ranks * args.threads)

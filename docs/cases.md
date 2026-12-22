@@ -1,23 +1,23 @@
 # 物理単位のケース TOML
 
-`plasmasim case.toml`（または `plasmasim -case case.toml`）が TOML を直接読む。
+`talus case.toml`（または `talus -case case.toml`）が TOML を直接読む。
 BEACH の `[[mesh.parts]]`、粒子種の distribution/sampling/inflow、単位接尾辞を採用した。
 EMSES と同様に positional input、`-o` 出力先、自由記述 `[memo]` と入力コピーを使える。
 既存 `.opts` の既定値・物理モデル・時間積分は変えない。
 全パラメータは単一の C++ registry から生成した [Parameters](reference/Parameters.md) にある。
 
 ```bash
-plasmasimx config init case.toml
-plasmasimx lint case.toml
-plasmasim case.toml -o runs/example
-plasmasimx inspect runs/example
-plasmasim -help solver
-plasmasim --version
+talusx config init case.toml
+talusx lint case.toml
+talus case.toml -o runs/example
+talusx inspect runs/example
+talus -help solver
+talus --version
 ```
 
 Python CLI は `pip install -e .`（Gmsh 生成も使う場合 `pip install -e '.[mesh]'`）、C++ は通常の CMake build で導入する。
-`plasmasim-case` は MPI を初期化しない C++ preflight helper で、本体と同じ parser をリンクする。
-PATH 上に置くか `PLASMASIM_CASE_TOOL=/path/to/plasmasim-case` を指定する。
+`talus-case` は MPI を初期化しない C++ preflight helper で、本体と同じ parser をリンクする。
+PATH 上に置くか `TALUS_CASE_TOOL=/path/to/talus-case` を指定する。
 CLI の `--binary` でも helper を選べる。`lint` は JSON Schema、C++ 型・単位・名前解決、
 Gmsh の形状制約を検査し、粒子数・メモリ・出力量の概算を表示する。
 概算は箱全体と最小格子幅から求める上限寄りの値で、流入・放出や前処理の fill-in を保証しない。
@@ -26,7 +26,7 @@ Gmsh の形状制約を検査し、粒子数・メモリ・出力量の概算を
 
 ## 単位と優先順位
 
-各ケースの先頭に `#:schema ../schemas/plasmasim.schema.json` を置く。
+各ケースの先頭に `#:schema ../schemas/talus.schema.json` を置く。
 密度・温度を一度だけ宣言する。
 
 ```toml
@@ -222,7 +222,7 @@ box の各回転角が90度の整数倍なら面・稜線・角を保存する�
 軸平行 cylinder は cap 平面と rim 上の頂点を保存する。円弧は直線辺で近似し、r=0.18、height=0.4、
 h=0.08/0.04/0.02で体積・面積誤差の観測次数は約1.95 / 1.99。
 回転 box/cylinder は auto で gmsh を選ぶ。`generator="builtin"` の明示では丸まった稜線のまま生成し、
-`generator_reason` に `edges are rounded` と記録する。キャッシュ版は `plasmasim-builtin-v3`。
+`generator_reason` に `edges are rounded` と記録する。キャッシュ版は `talus-builtin-v3`。
 既存 gmsh / Kuhn の版、生成処理、物理計算は変更しない。
 
 `auto` は従来の埋設・交差 bounding box・terrain と物体の混在・回転稜線に加え、次を読込時に gmsh へ送る。
@@ -250,21 +250,21 @@ C3 ファイルで省略されていた界面 tag 30 は明示的に出力する
 ## Gmsh cache と KUDPC
 
 cache key は canonical な規格化 domain/mesh、generator version、参照 OBJ の内容から SHA256 を計算する。
-`mesh.cache` の既定はケース相対 `.plasmasim-mesh-cache`。
-MPI binary は `<cache>/<key>.msh` を読み、存在しなければ正確な `plasmasimx mesh '/absolute/case.toml'` を表示して停止する。
-MPI job 内から Python は呼ばない。`plasmasimx mesh` は既存 cache を再生成しない。
+`mesh.cache` の既定はケース相対 `.talus-mesh-cache`。
+MPI binary は `<cache>/<key>.msh` を読み、存在しなければ正確な `talusx mesh '/absolute/case.toml'` を表示して停止する。
+MPI job 内から Python は呼ばない。`talusx mesh` は既存 cache を再生成しない。
 
 通常の二段階実行:
 
 ```bash
-plasmasimx mesh case.toml
-mpiexec -n 4 plasmasim case.toml
+talusx mesh case.toml
+mpiexec -n 4 talus case.toml
 ```
 
 KUDPC では、1 本の batch job の中で生成と計算を続けて行う。
-batch script 自体は計算ノード上の 1 process で動くので、`plasmasimx mesh` は `srun` を付けずに書く（生成は 1 回だけ）。
+batch script 自体は計算ノード上の 1 process で動くので、`talusx mesh` は `srun` を付けずに書く（生成は 1 回だけ）。
 MPI の実行だけを `srun` で起動する。SysB gr20001b の例（入力・binary・cache は共有ストレージ、
-`plasmasimx` は `pip install -e '.[mesh]'` した Python 環境のもの）:
+`talusx` は `pip install -e '.[mesh]'` した Python 環境のもの）:
 
 ```bash
 # login: SLURM_CONF=/etc/slurm/sysB/slurm.conf sbatch case.batch.sh
@@ -272,14 +272,14 @@ MPI の実行だけを `srun` で起動する。SysB gr20001b の例（入力・
 #SBATCH -p gr20001b
 #SBATCH -t 1:00:00
 #SBATCH --rsc p=56:t=1:c=1
-source /path/to/plasmasim/scripts/kudpc_env.sh
+source /path/to/talus/scripts/kudpc_env.sh
 source /path/to/venv/bin/activate
 export SLURM_CONF=/etc/slurm/slurm.conf
-plasmasimx mesh /shared/case.toml   # cache にあれば何もしない
-srun --mpi=pmi2 plasmasim /shared/case.toml -o /shared/runs/example
+talusx mesh /shared/case.toml   # cache にあれば何もしない
+srun --mpi=pmi2 talus /shared/case.toml -o /shared/runs/example
 ```
 
-Kuhn/slab は本体の中で生成するので `plasmasimx mesh` の行は不要。
+Kuhn/slab は本体の中で生成するので `talusx mesh` の行は不要。
 
 ## solver と記録・restart
 
@@ -297,7 +297,7 @@ case 使用時は元入力を `case.input.toml` にコピーする。`run_config
 生成 Kuhn は節点・tet・タグの canonical 内容 hash、外部 mesh はファイル内容 hash。
 分散 slab は各 rank の実際の cell 座標・接続・材料・境界タグを SHA256 にし、その列を再び hash にする。
 この hash は MPI 分割にも依存する。`mesh_hash_kind` で `raw-mesh-v1`、`distributed-cells-v1`、`file-sha256` を区別する。
-Python `plasmasim.open()` は resolved normalization から Units を復元する。
+Python `talus.open()` は resolved normalization から Units を復元する。
 
 restart の物理パラメータ凍結は維持する。元の完全なケースを再指定せず、`run.restart` と
 許可された output/EMA/solver の上書きだけを含む小さなケースを用意する。
