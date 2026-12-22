@@ -1,5 +1,6 @@
 #pragma once
 #include "types.hpp"
+#include <algorithm>
 #include <map>
 #include <unordered_map>
 
@@ -21,6 +22,29 @@ struct Node {
   int boundary;
   PetscInt vertex; // Geometric identity; multiple vertices can share a periodic field DOF.
 };
+// Shared by the full and the traversal cell; inline because every particle
+// evaluates them several times per step.
+inline std::array<double, 4> cell_barycentric(const V3 &origin, const std::array<V3, 4> &grad,
+                                              const V3 &p) {
+  // Subtract the cell-local origin before applying the inverse element map.
+  const V3 d = p - origin;
+  std::array<double, 4> l;
+  for (int i = 1; i < 4; ++i) l[i] = dot(grad[i], d);
+  l[0] = 1 - l[1] - l[2] - l[3];
+  return l;
+}
+inline double cell_barycentric_tolerance(const V3 &origin, const std::array<V3, 4> &grad,
+                                         const V3 &p, double floor) {
+  double error = 0;
+  for (const auto &g : grad) {
+    double scale = 1;
+    for (int d = 0; d < 3; ++d) scale += std::abs(g[d]) * (std::abs(p[d]) + std::abs(origin[d]));
+    error = std::max(error, 8 * std::numeric_limits<double>::epsilon() * scale);
+  }
+  require(is_finite(error) && error < .01,
+          "Cell coordinates cannot resolve particle positions: translate mesh closer to origin");
+  return std::max(floor, error);
+}
 struct Cell {
   PetscInt id = 0;
   PetscInt order = 0; // Stable global position in the initial Morton ordering.
@@ -36,8 +60,10 @@ struct Cell {
   // Zero (e.g. an unprepared hand-built cell) always takes the checked path.
   double walk_error_scale = 0;
   void geometry();
-  std::array<double, 4> barycentric(const V3 &p) const;
-  double barycentric_tolerance(const V3 &p, double floor) const;
+  std::array<double, 4> barycentric(const V3 &p) const { return cell_barycentric(x[0], grad, p); }
+  double barycentric_tolerance(const V3 &p, double floor) const {
+    return cell_barycentric_tolerance(x[0], grad, p, floor);
+  }
   V3 center() const;
   double area(int face) const { return 3 * volume * norm(grad[face]); }
   V3 outward(int face) const { return (-1.0 / norm(grad[face])) * grad[face]; }
@@ -60,8 +86,10 @@ struct WalkCell {
       : x0(c.x[0]), grad(c.grad), neighbor_shift(c.neighbor_shift),
         neighbor_rank(c.neighbor_rank), neighbor_cell(c.neighbor_cell), boundary(c.boundary),
         material(c.material), walk_error_scale(c.walk_error_scale) {}
-  std::array<double, 4> barycentric(const V3 &p) const;
-  double barycentric_tolerance(const V3 &p, double floor) const;
+  std::array<double, 4> barycentric(const V3 &p) const { return cell_barycentric(x0, grad, p); }
+  double barycentric_tolerance(const V3 &p, double floor) const {
+    return cell_barycentric_tolerance(x0, grad, p, floor);
+  }
   V3 outward(int face) const { return (-1.0 / norm(grad[face])) * grad[face]; }
 };
 inline bool valid_floating_tag(int tag) {

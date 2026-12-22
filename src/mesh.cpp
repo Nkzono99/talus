@@ -48,47 +48,9 @@ void Cell::geometry() {
     gradient_norm = std::max(gradient_norm, std::abs(g[0]) + std::abs(g[1]) + std::abs(g[2]));
   walk_error_scale = 64 * std::numeric_limits<double>::epsilon() * gradient_norm;
 }
-std::array<double, 4> Cell::barycentric(const V3 &p) const {
-  // Subtract the cell-local origin before applying the inverse element map.
-  std::array<double, 4> l{};
-  for (int i = 1; i < 4; ++i)
-    l[i] = dot(grad[i], p - x[0]);
-  l[0] = 1 - l[1] - l[2] - l[3];
-  return l;
-}
-double Cell::barycentric_tolerance(const V3 &p, double floor) const {
-  double error = 0;
-  for (const auto &g : grad) {
-    double scale = 1;
-    for (int d = 0; d < 3; ++d)
-      scale += std::abs(g[d]) * (std::abs(p[d]) + std::abs(x[0][d]));
-    error = std::max(error, 8 * std::numeric_limits<double>::epsilon() * scale);
-  }
-  require(is_finite(error) && error < .01,
-          "Cell coordinates cannot resolve particle positions: translate mesh closer to origin");
-  return std::max(floor, error);
-}
 V3 Cell::center() const {
   return .25 * (x[0] + x[1] + x[2] + x[3]);
 }
-std::array<double, 4> WalkCell::barycentric(const V3 &p) const {
-  std::array<double, 4> l{};
-  for (int i = 1; i < 4; ++i) l[i] = dot(grad[i], p - x0);
-  l[0] = 1 - l[1] - l[2] - l[3];
-  return l;
-}
-double WalkCell::barycentric_tolerance(const V3 &p, double floor) const {
-  double error = 0;
-  for (const auto &g : grad) {
-    double scale = 1;
-    for (int d = 0; d < 3; ++d) scale += std::abs(g[d]) * (std::abs(p[d]) + std::abs(x0[d]));
-    error = std::max(error, 8 * std::numeric_limits<double>::epsilon() * scale);
-  }
-  require(is_finite(error) && error < .01,
-          "Cell coordinates cannot resolve particle positions: translate mesh closer to origin");
-  return std::max(floor, error);
-}
-
 RawMesh make_slab(int n, double amplitude, double grading, bool dielectric) {
   require(n >= 2 && n % 2 == 0 && n <= 512, "-n must be even and in [2,512]");
   mpi_count(6 * static_cast<std::size_t>(n) * n * n);

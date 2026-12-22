@@ -156,6 +156,7 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
   field.clear_load();
   require(field.options.floating == physics.floating, "Particle/field floating configuration mismatch");
   field.floating_charge = body_charges();
+  require(mesh.walk_cells.size() >= mesh.cells.size(), "Refresh walk cells after changing mesh topology");
   std::vector<FaceLoad> load(mesh.cells.size());
   const auto ns = physics.species.size();
   if (moments) moments->assign(mesh.cells.size() * ns * 7, 0);
@@ -165,14 +166,18 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
   clock.enter(Phase::accumulate);
   const auto &offsets = index.offsets, &indices = index.indices;
   parallel_for(mesh.cells.size(), [&](std::size_t c) {
+    // Same geometry as mesh.cells[c], in a third of its size.
+    const auto &cell = mesh.walk_cells[c];
+    FaceLoad sum{};
     for (auto j = offsets[c]; j < offsets[c + 1]; ++j) {
       const auto &p = particles[indices[j]];
-      const auto w = mesh.cells[c].barycentric(p.x);
-      require(*std::min_element(w.begin(), w.end()) >=
-                  -mesh.cells[c].barycentric_tolerance(p.x, 1e-9),
-              "Particle outside its owning cell during deposition");
-      for (int i = 0; i < 4; ++i)
-        load[c][i] += p.weight * p.charge * w[i];
+      const auto w = cell.barycentric(p.x);
+      // The tolerance is at least 1e-9; evaluate it only when that is exceeded.
+      if (!(std::min({w[0], w[1], w[2], w[3]}) >= -1e-9))
+        require(*std::min_element(w.begin(), w.end()) >= -cell.barycentric_tolerance(p.x, 1e-9),
+                "Particle outside its owning cell during deposition");
+      const double q = p.weight * p.charge;
+      for (int i = 0; i < 4; ++i) sum[i] += q * w[i];
       if (moments) {
         auto *m = moments->data() + (c * ns + p.species) * 7;
         m[0] += p.weight;
@@ -182,7 +187,7 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
         }
       }
     }
-    field.plasma_load[c] = load[c];
+    field.plasma_load[c] = load[c] = sum;
     for (const auto &f : surface[c])
       for (int i = 0; i < 4; ++i)
         load[c][i] += f[i];
@@ -202,9 +207,10 @@ void ParticleSet::kick(const Field &field, double dt) {
 void ParticleSet::sort_by_cell() {
   const PhaseScope scope(Phase::sort);
   const CellIndex index(particles, mesh.cells.size());
-  std::vector<Particle> sorted(particles.size());
-  parallel_for(sorted.size(), [&](std::size_t i) { sorted[i] = particles[index.indices[i]]; });
-  particles.swap(sorted);
+  // The buffer stays allocated: a fresh one costs more in page faults than the copy.
+  drift_buffer.resize(particles.size());
+  parallel_for(particles.size(), [&](std::size_t i) { drift_buffer[i] = particles[index.indices[i]]; });
+  particles.swap(drift_buffer);
 }
 void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_t kick_count) {
   require(mesh.walk_cells.size() == mesh.cells.size() + mesh.halo_home.size(), "Refresh walk cells after changing mesh topology");
@@ -500,20 +506,23 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
     }
     std::vector<std::vector<WallPacket>> outgoing_walls(mesh.size);
     int flags[2]{};
-    for (int r = 0; r < mesh.size; ++r)
+    for (int r = 0; r < mesh.size; ++r) {
+      if (!outgoing[r].empty()) flags[0] = 1;
       for (const auto &p : outgoing[r])
         if (p.wall_state >= 0) {
           outgoing_walls[r].push_back({p.id, walls.at(p.wall_state)});
           free_walls.push_back(p.wall_state);
           flags[1] = 1;
         }
+    }
     clock.enter(Phase::exchange);
-    active = exchange_records(std::move(outgoing), mesh.comm);
-    flags[0] = !active.empty();
     MPI_Allreduce(MPI_IN_PLACE, flags, 2, MPI_INT, MPI_MAX, mesh.comm);
-    ++exchange_rounds;
-    clock.enter(Phase::route);
     pending = flags[0];
+    if (pending) {
+      active = exchange_records(std::move(outgoing), mesh.comm);
+      ++exchange_rounds;
+    }
+    clock.enter(Phase::route);
     if (flags[1]) {
       const auto received_walls = exchange_records(std::move(outgoing_walls), mesh.comm);
       std::unordered_map<std::uint64_t, int> slots;
