@@ -7,6 +7,7 @@
 #include <set>
 #include <sstream>
 #include <type_traits>
+#include <unordered_map>
 
 namespace ps {
 namespace {
@@ -605,7 +606,74 @@ void Mesh::refresh_local_nodes() {
 }
 void Mesh::refresh_walk_cells() {
   walk_cells.clear();
+  halo_home.clear();
   walk_cells.reserve(cells.size());
   for (const auto &c : cells) walk_cells.emplace_back(c);
+  require(halo_layers >= 0, "halo_layers must be nonnegative");
+  if (size == 1 || halo_layers == 0) return;
+  require(cell_offsets.size() == static_cast<std::size_t>(size + 1) &&
+              cell_offsets[rank + 1] - cell_offsets[rank] == static_cast<PetscInt>(cells.size()),
+          "Halo cells need the current cell offsets");
+  const auto home = [&](PetscInt order) {
+    const int owner = static_cast<int>(
+        std::upper_bound(cell_offsets.begin(), cell_offsets.end(), order) - cell_offsets.begin()) - 1;
+    require(owner >= 0 && owner < size, "Invalid neighbor order");
+    return CellHome{owner, static_cast<int>(order - cell_offsets[owner])};
+  };
+  const auto passes = [](const WalkCell &c, int face) {
+    return c.material == 1 && (c.boundary[face] <= 0 || c.boundary[face] == 40);
+  };
+  struct Request { int rank, cell; };
+  struct Reply {
+    PetscInt order;
+    std::array<PetscInt, 4> neighbor_order;
+    WalkCell cell;
+  };
+  std::vector<std::array<PetscInt, 4>> neighbor_orders;
+  neighbor_orders.reserve(cells.size());
+  for (const auto &c : cells) neighbor_orders.push_back(c.neighbor_order);
+  std::unordered_map<PetscInt, int> halo; // order -> index in walk_cells
+  std::size_t scanned = 0;
+  for (int layer = 0; layer < halo_layers; ++layer) {
+    std::set<PetscInt> missing;
+    for (; scanned < walk_cells.size(); ++scanned)
+      for (int f = 0; f < 4; ++f) {
+        const auto order = neighbor_orders[scanned][f];
+        if (order < 0 || !passes(walk_cells[scanned], f) || halo.count(order) ||
+            (order >= cell_offsets[rank] && order < cell_offsets[rank + 1]))
+          continue;
+        missing.insert(order);
+      }
+    std::vector<std::vector<Request>> requests(size);
+    for (const auto order : missing) {
+      const auto owner = home(order);
+      requests[owner.rank].push_back({rank, owner.cell});
+    }
+    std::vector<std::vector<Reply>> replies(size);
+    for (const auto &request : exchange_records(std::move(requests), comm)) {
+      const auto &c = cells.at(request.cell);
+      replies[request.rank].push_back({cell_offsets[rank] + request.cell, c.neighbor_order, WalkCell(c)});
+    }
+    auto received = exchange_records(std::move(replies), comm);
+    require(received.size() == missing.size(), "Incomplete halo reply");
+    // The layout must not depend on the order in which replies arrive.
+    std::sort(received.begin(), received.end(),
+              [](const Reply &a, const Reply &b) { return a.order < b.order; });
+    for (const auto &reply : received) {
+      halo.emplace(reply.order, mpi_count(walk_cells.size()));
+      walk_cells.push_back(reply.cell);
+      neighbor_orders.push_back(reply.neighbor_order);
+      halo_home.push_back(home(reply.order));
+    }
+  }
+  for (std::size_t i = 0; i < walk_cells.size(); ++i)
+    for (int f = 0; f < 4; ++f) {
+      const auto order = neighbor_orders[i][f];
+      if (order < 0) continue;
+      const auto found = halo.find(order);
+      const auto owner = found == halo.end() ? home(order) : CellHome{rank, found->second};
+      walk_cells[i].neighbor_rank[f] = owner.rank;
+      walk_cells[i].neighbor_cell[f] = owner.cell;
+    }
 }
 } // namespace ps

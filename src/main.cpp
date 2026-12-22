@@ -405,6 +405,8 @@ int main(int argc, char **argv) {
     balance.threshold = real_option("-balance_threshold", balance.threshold);
     balance.min_improvement = real_option("-balance_min_improvement", balance.min_improvement);
     balance.validate();
+    const int halo_layers = int_option("-halo_layers", 4);
+    ps::require(halo_layers >= 0 && halo_layers <= 64, "-halo_layers must be in [0,64]");
     const auto physics =
         restart.empty() ? ps::read_physics(ppc, density, mi, ti, static_cast<std::uint64_t>(seed))
                         : run.physics;
@@ -456,7 +458,7 @@ int main(int argc, char **argv) {
           "-checkpoint_every", "-dt", "-epsilon", "-density", "-ion_mass", "-ion_temperature",
           "-voltage_bottom", "-voltage_top", "-output", "-output_format", "-neutralizing_background",
           "-bem_max_faces", "-bem_matrix_free", "-periodic", "-distributed_mesh", "-nspecies",
-          "-magnetic_field", "-surface_tags", "-init_weight", "-particle_sort_every", "-phase_every",
+          "-magnetic_field", "-surface_tags", "-init_weight", "-particle_sort_every", "-phase_every", "-halo_layers",
           "-photo_shadowing", "-photo_shadow_samples", "-floating_tags"};
       ignored_options.insert(ignored_options.end(), unused.begin(), unused.end());
       char *all_options = nullptr;
@@ -491,6 +493,10 @@ int main(int argc, char **argv) {
                       "-mesh_state keeps the saved periodic topology");
         if (field_options.free_space)
           ps::mark_free_space_boundary(mesh);
+      }
+      if (halo_layers != mesh.halo_layers) {
+        mesh.halo_layers = halo_layers;
+        mesh.refresh_walk_cells();
       }
       double local_plasma_volume = 0;
       for (const auto &cell : mesh.cells)
@@ -610,7 +616,7 @@ int main(int argc, char **argv) {
                << "\nbalance_cell_weight=" << balance.cell_weight
                << "\nbalance_particle_weight=" << balance.particle_weight
                << "\nbalance_walk_weight=" << balance.walk_weight
-               << "\nbalance_threshold=" << balance.threshold
+               << "\nbalance_threshold=" << balance.threshold << "\nhalo_layers=" << mesh.halo_layers
                << "\nbalance_min_improvement=" << balance.min_improvement << '\n';
         config << "particle_sort_every=" << particle_sort_every << '\n';
         config << resolution;
@@ -806,6 +812,7 @@ int main(int argc, char **argv) {
       MPI_Allreduce(MPI_IN_PLACE, phase_max.data(), ps::phase_count, MPI_DOUBLE, MPI_MAX, mesh.comm);
       MPI_Allreduce(MPI_IN_PLACE, phase_sum.data(), ps::phase_count, MPI_DOUBLE, MPI_SUM, mesh.comm);
       const double max_cells = ps::global_max(static_cast<double>(mesh.cells.size()), mesh.comm);
+      const double max_halo = ps::global_max(static_cast<double>(mesh.halo_home.size()), mesh.comm);
       const double max_nodes = ps::global_max(static_cast<double>(mesh.nodes.size()), mesh.comm);
       const double max_particles =
           ps::global_max(static_cast<double>(particles.particles.size()), mesh.comm);
@@ -830,7 +837,7 @@ int main(int argc, char **argv) {
                 << "\nparticle_record_bytes=" << sizeof(ps::Particle)
                 << "\nwall_record_bytes=" << sizeof(ps::ParticleWallState)
                 << "\nmax_rank_wall_record_capacity=" << max_wall_records
-                << "\nmax_local_cells=" << max_cells << "\nmax_local_nodes=" << max_nodes
+                << "\nmax_halo_cells=" << max_halo << "\nmax_local_cells=" << max_cells << "\nmax_local_nodes=" << max_nodes
                 << "\nmax_local_particles=" << max_particles << "\nmesh_seconds=" << mesh_seconds
                 << "\nsetup_seconds=" << setup_seconds << "\nsolve_seconds=" << total_solve
                 << "\ndrift_seconds=" << total_drift << "\nadvance_seconds=" << total_advance

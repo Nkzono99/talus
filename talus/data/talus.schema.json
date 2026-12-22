@@ -1336,6 +1336,12 @@
           "maximum": 2147483647,
           "description": "確認周期（0 で無効）; default=20; normalized unit=none"
         },
+        "halo_layers": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "粒子の飛翔を追うために隣の rank から持つセル幾何の層数（0: rank 境界ごとに送る）; default=4; normalized unit=none"
+        },
         "cell_weight": {
           "type": "number",
           "description": "セルの費用; default=4; normalized unit=none"

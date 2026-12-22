@@ -98,6 +98,7 @@ PS_OPTION("-ema_start", "real", "0", "time", "output.ema.start", "output.ema.sta
 PS_OPTION("-ema_every", "int", "1", "steps", "output.ema.every", "", "output", "run; restart", "指数平均更新周期")
 PS_OPTION("-balance_initial", "bool", "true", "none", "balance.initial", "", "balance", "run; restart", "初期負荷分散")
 PS_OPTION("-balance_every", "int", "20", "none", "balance.every", "", "balance", "run; restart", "確認周期（0 で無効）")
+PS_OPTION("-halo_layers", "int", "4", "none", "balance.halo_layers", "", "balance", "run; restart", "粒子の飛翔を追うために隣の rank から持つセル幾何の層数（0: rank 境界ごとに送る）")
 PS_OPTION("-balance_cell_weight", "real", "4", "none", "balance.cell_weight", "", "balance", "run; restart", "セルの費用")
 PS_OPTION("-balance_particle_weight", "real", "1", "none", "balance.particle_weight", "", "balance", "run; restart", "粒子の費用")
 PS_OPTION("-balance_walk_weight", "real", "1", "none", "balance.walk_weight", "", "balance", "run; restart", "追加セル訪問の費用")

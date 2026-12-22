@@ -55,6 +55,7 @@ struct WalkCell {
   std::array<int, 4> neighbor_rank{}, neighbor_cell{}, boundary{};
   int material = 1;
   double walk_error_scale = 0;
+  WalkCell() = default;
   explicit WalkCell(const Cell &c)
       : x0(c.x[0]), grad(c.grad), neighbor_shift(c.neighbor_shift),
         neighbor_rank(c.neighbor_rank), neighbor_cell(c.neighbor_cell), boundary(c.boundary),
@@ -75,7 +76,13 @@ struct Mesh {
   MeshOptions options;
   V3 lower{}, upper{};
   std::vector<Cell> cells;
+  // Owned cells, followed by halo_layers of plasma cells of other ranks. The halo
+  // holds geometry only: a particle may finish its flight there and is then sent
+  // to the owner once, instead of once per rank boundary it crosses.
   std::vector<WalkCell> walk_cells;
+  struct CellHome { int rank, cell; };
+  std::vector<CellHome> halo_home; // owner of walk_cells[cells.size() + i]
+  int halo_layers = 4;
   std::vector<Node> nodes;
   // Algebraic ownership stays fixed when cells/particles are rebalanced.
   std::vector<Node> field_nodes;
@@ -85,6 +92,7 @@ struct Mesh {
   bool resized_partition = false;
   double hmin = 0;
   void refresh_local_nodes();
+  // Collective for more than one rank: the halo is requested from its owners.
   void refresh_walk_cells();
 };
 RawMesh make_slab(int n, double amplitude = 0, double grading = 1, bool dielectric = true);

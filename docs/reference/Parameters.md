@@ -164,6 +164,7 @@
 |---|---|---|---|---|---|---|
 | -balance_initial | balance.initial | bool | true | none | run; restart | 初期負荷分散 |
 | -balance_every | balance.every | int | 20 | none | run; restart | 確認周期（0 で無効） |
+| -halo_layers | balance.halo_layers | int | 4 | none | run; restart | 粒子の飛翔を追うために隣の rank から持つセル幾何の層数（0: rank 境界ごとに送る） |
 | -balance_cell_weight | balance.cell_weight | real | 4 | none | run; restart | セルの費用 |
 | -balance_particle_weight | balance.particle_weight | real | 1 | none | run; restart | 粒子の費用 |
 | -balance_walk_weight | balance.walk_weight | real | 1 | none | run; restart | 追加セル訪問の費用 |

@@ -49,9 +49,16 @@ struct CellIndex {
 int trace_to_event(Particle &p, const Mesh &mesh,
                    const std::vector<ParticleWallState> &walls) {
   const auto *wall = p.wall_state < 0 ? nullptr : &walls.at(p.wall_state);
+  const auto owned = static_cast<int>(mesh.cells.size());
   if (p.remaining > 0)
-    require(p.cell >= 0 && static_cast<std::size_t>(p.cell) < mesh.cells.size(),
-            "Invalid particle walk cell");
+    require(p.cell >= 0 && p.cell < owned, "Invalid particle walk cell");
+  // The owner of a halo cell receives the particle in the state it would have
+  // had on arrival there, so the segments do not depend on the partition.
+  const auto send_home = [&]() {
+    const auto home = mesh.halo_home[p.cell - owned];
+    p.cell = home.cell;
+    return 4 + home.rank;
+  };
   while (p.remaining > 0) {
     require(++p.crossings <= 100000,
             "Particle exceeded face-crossing budget; reduce dt or improve mesh quality");
@@ -100,7 +107,12 @@ int trace_to_event(Particle &p, const Mesh &mesh,
     if (face < 0) {
       p.x = p.x + p.remaining * p.v;
       p.remaining = 0;
-      return -1;
+      return p.cell < owned ? -1 : send_home();
+    }
+    // Surface events belong to the owner, which repeats this segment.
+    if (p.cell >= owned && c.boundary[face] > 0 && c.boundary[face] != 40) {
+      --p.crossings;
+      return send_home();
     }
     require(fraction <= 1 + 1e-10, "Invalid face intersection");
     p.x = p.x + (std::clamp(fraction, 0., 1.) * p.remaining) * p.v;
@@ -113,7 +125,7 @@ int trace_to_event(Particle &p, const Mesh &mesh,
     p.cell = c.neighbor_cell[face];
     if (rank != mesh.rank)
       return 4 + rank;
-    require(p.cell >= 0 && static_cast<std::size_t>(p.cell) < mesh.cells.size(),
+    require(p.cell >= 0 && static_cast<std::size_t>(p.cell) < mesh.walk_cells.size(),
             "Invalid local particle neighbor");
   }
   return -1;
@@ -195,7 +207,7 @@ void ParticleSet::sort_by_cell() {
   particles.swap(sorted);
 }
 void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_t kick_count) {
-  require(mesh.walk_cells.size() == mesh.cells.size(), "Refresh walk cells after changing mesh topology");
+  require(mesh.walk_cells.size() == mesh.cells.size() + mesh.halo_home.size(), "Refresh walk cells after changing mesh topology");
   static_assert(std::is_trivially_copyable<Particle>::value, "Particle wire format must be POD");
   require(is_finite(dt) && dt > 0, "dt must be positive and finite");
   std::vector<ParticleWallState> walls;
