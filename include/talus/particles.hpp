@@ -65,6 +65,7 @@ struct ParticleSet {
   std::uint64_t dielectric_hits = 0, electrode_hits = 0, migrations = 0;
   std::uint64_t injected = 0, emitted = 0, escaped = 0, reflected = 0;
   std::uint64_t surface_hops = 0, surface_slides = 0;
+  std::uint64_t exchange_rounds = 0; // collective migration rounds of this run, not restart state
   std::size_t peak_wall_records = 0; // transient capacity high-water mark, not restart state
   explicit ParticleSet(const Mesh &m)
       : mesh(m), surface(m.cells.size()), birth_counter(m.cells.size()) {}

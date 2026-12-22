@@ -1,6 +1,7 @@
 #include "talus/particles.hpp"
 #include "talus/parallel.hpp"
 #include "talus/distributed.hpp"
+#include "talus/phases.hpp"
 #include <unordered_map>
 #include <algorithm>
 #include <numeric>
@@ -146,7 +147,10 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
   std::vector<FaceLoad> load(mesh.cells.size());
   const auto ns = physics.species.size();
   if (moments) moments->assign(mesh.cells.size() * ns * 7, 0);
+  auto &clock = phase_clock();
+  const auto caller = clock.enter(Phase::index);
   const CellIndex index(particles, mesh.cells.size());
+  clock.enter(Phase::accumulate);
   const auto &offsets = index.offsets, &indices = index.indices;
   parallel_for(mesh.cells.size(), [&](std::size_t c) {
     for (auto j = offsets[c]; j < offsets[c + 1]; ++j) {
@@ -172,7 +176,9 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
         load[c][i] += f[i];
   });
   field.add_cell_loads(load);
+  clock.enter(Phase::assemble);
   field.assemble_load();
+  clock.enter(caller);
 }
 void ParticleSet::kick(const Field &field, double dt) {
   parallel_for(particles.size(), [&](std::size_t i) {
@@ -182,6 +188,7 @@ void ParticleSet::kick(const Field &field, double dt) {
   });
 }
 void ParticleSet::sort_by_cell() {
+  const PhaseScope scope(Phase::sort);
   const CellIndex index(particles, mesh.cells.size());
   std::vector<Particle> sorted(particles.size());
   parallel_for(sorted.size(), [&](std::size_t i) { sorted[i] = particles[index.indices[i]]; });
@@ -424,6 +431,8 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
     }
     return retry;
   };
+  const PhaseScope scope(Phase::route);
+  auto &clock = phase_clock();
   bool first_round = true;
   int pending = 1;
   while (pending) {
@@ -431,6 +440,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
     if (first_round) {
       first_round = false;
       std::vector<int> terminal(particles.size());
+      clock.enter(Phase::trace);
       parallel_for(particles.size(), [&](std::size_t i) {
         auto &p = particles[i];
         if (!prepared || i < kick_count) {
@@ -446,13 +456,16 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
         }
         terminal[i] = trace_to_event(particles[i], mesh, walls);
       });
+      clock.enter(Phase::route);
       active = route_batch(particles, terminal, true);
     }
     while (!active.empty()) {
       std::vector<int> terminal(active.size());
+      clock.enter(Phase::trace);
       parallel_for(active.size(), [&](std::size_t i) {
         terminal[i] = trace_to_event(active[i], mesh, walls);
       });
+      clock.enter(Phase::route);
       if (walls.empty()) {
         auto retry = route_batch(active, terminal, false);
         active.swap(retry);
@@ -482,9 +495,12 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
           free_walls.push_back(p.wall_state);
           flags[1] = 1;
         }
+    clock.enter(Phase::exchange);
     active = exchange_records(std::move(outgoing), mesh.comm);
     flags[0] = !active.empty();
     MPI_Allreduce(MPI_IN_PLACE, flags, 2, MPI_INT, MPI_MAX, mesh.comm);
+    ++exchange_rounds;
+    clock.enter(Phase::route);
     pending = flags[0];
     if (flags[1]) {
       const auto received_walls = exchange_records(std::move(outgoing_walls), mesh.comm);

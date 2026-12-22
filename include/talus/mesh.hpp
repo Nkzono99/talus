@@ -80,6 +80,9 @@ struct Mesh {
   // Algebraic ownership stays fixed when cells/particles are rebalanced.
   std::vector<Node> field_nodes;
   std::vector<PetscInt> cell_offsets;
+  // A state saved by another number of ranks is read in equal cell counts, which
+  // ignores the particles; the run must rebalance before its first step.
+  bool resized_partition = false;
   double hmin = 0;
   void refresh_local_nodes();
   void refresh_walk_cells();

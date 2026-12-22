@@ -866,6 +866,7 @@ Mesh read_mesh_state(const std::string &path, MPI_Comm comm) try {
   const auto cells = partition(file, "/partition/cells", mesh.global_cells),
              nodes = partition(file, "/partition/nodes", mesh.global_nodes);
   mesh.cell_offsets.assign(cells.begin(), cells.end());
+  mesh.resized_partition = file.shape("/partition/cells").at(0) != static_cast<std::uint64_t>(mesh.size + 1);
   const auto first = cells[mesh.rank], count = cells[mesh.rank + 1] - first, total = cells.back();
   mesh.cells.resize(count);
   auto id = read_values<std::int64_t>(file, "/cells/id", total, first, count);

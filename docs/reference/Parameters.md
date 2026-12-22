@@ -147,6 +147,7 @@
 | -output_every | output.every | int | 0 | steps | run; restart | 追加出力周期（0 は最終のみ） |
 | -output_format | output.format | string | hdf5 | none | run; restart | hdf5 / vtk / both |
 | -checkpoint_every | output.checkpoint_every | int | 0 | steps | run; restart | 追加 HDF5 checkpoint 周期 |
+| -phase_every | output.phase_every | int | 0 | steps | run; restart | phase 別時間 phases.csv の記録周期（0: summary のみ） |
 | -surface_average_start | output.surface_average_start / output.surface_average_start_s | real | 0 | time | run; restart | 面平均開始時刻 |
 | -surface_average_reset_every | output.surface_average_reset_every / output.surface_average_reset_every_s | real | 0 | time | run; restart | 面平均リセット周期 |
 | -surface_flux_filter | output.surface_flux_filter | bool | true | none | run; restart | 表面電場 flux filter |

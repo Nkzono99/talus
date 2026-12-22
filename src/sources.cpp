@@ -1,3 +1,4 @@
+#include "talus/phases.hpp"
 #include "talus/parallel.hpp"
 #include "talus/particles.hpp"
 #include "talus/shadow.hpp"
@@ -318,11 +319,16 @@ void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) {
   const auto kick_count = particles.size();
   update_reservoirs(dt);
   observables.begin_step();
-  inject_sources(field, dt, step);
+  {
+    const PhaseScope scope(Phase::sources);
+    inject_sources(field, dt, step);
+  }
   drift(dt, true, &field, kick_count);
+  const PhaseScope scope(Phase::weights);
   control_weights(field, dt, step);
 }
 std::array<double, 2> ParticleSet::finish_step(const Field &field) {
+  const PhaseScope scope(Phase::kick);
   // Fixed blocks give the same reduction tree at every thread count. Return
   // values explicitly so callers cannot accidentally consume a stale cache
   // after loading a checkpoint, editing particles or repartitioning.

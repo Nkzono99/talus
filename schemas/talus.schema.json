@@ -1242,6 +1242,12 @@
           "maximum": 2147483647,
           "description": "追加 HDF5 checkpoint 周期; default=0; normalized unit=steps"
         },
+        "phase_every": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "phase 別時間 phases.csv の記録周期（0: summary のみ）; default=0; normalized unit=steps"
+        },
         "surface_average_start": {
           "type": "number",
           "description": "面平均開始時刻; default=0; normalized unit=time"

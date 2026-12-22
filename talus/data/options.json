@@ -990,6 +990,17 @@
     "description": "追加 HDF5 checkpoint 周期"
   },
   {
+    "option": "-phase_every",
+    "type": "int",
+    "default": "0",
+    "unit": "steps",
+    "key": "output.phase_every",
+    "physical": "",
+    "section": "output",
+    "modes": "run; restart",
+    "description": "phase 別時間 phases.csv の記録周期（0: summary のみ）"
+  },
+  {
     "option": "-surface_average_start",
     "type": "real",
     "default": "0",
