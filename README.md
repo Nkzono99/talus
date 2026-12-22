@@ -75,7 +75,7 @@ custom PETScは `-DPETSC_DIR=PREFIX` / `-DPETSC_ARCH=ARCH` または
 
 KUDPC ではログインノードからコンパイル・テスト・解析を直接実行しない。
 この変更で確認した環境は SysB gr20001b、PrgEnvIntel/2023、PETSc 3.22.4、parallel HDF5 1.12.2。
-`scripts/kudpc_check_job.py` は SysB に sbatch で投入し、計算ノードで環境を設定して `srun --mpi=pmi2` を実行する。
+`scripts/kudpc_check_job.py` は SysB（`TALUS_KUDPC_SYSTEM`・`TALUS_KUDPC_PARTITION` で変更可）に sbatch で投入し、計算ノードで環境を設定して `srun --mpi=pmi2` を実行する。
 
 ```bash
 export TALUS_ROOT="$PWD"
@@ -243,3 +243,8 @@ bash scripts/check_pcg_kudpc.sh gr20001c runs/pcg_verify
 電位・電場の格子収束、非零 Dirichlet、平面/曲面誘電体、面交差、複数反射、
 rank 間移送、帯電 PIC、冷たいプラズマの振動、途中の再分割による物理状態の一致を検証する。
 残差が収束しない場合や粒子を見失った場合は、結果を続行せず非零終了する。
+
+## ライセンス
+
+[Apache License 2.0](LICENSE)。同梱の `third_party/pcg-cpp`（Apache-2.0 または MIT）と `third_party/tomlplusplus`（MIT）は
+それぞれの条件に従う。

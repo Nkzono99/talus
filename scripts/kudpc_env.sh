@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Source this file; tested on KUDPC SysC with the modules listed below.
+# Source this file. Keeps the KUDPC system that is loaded (SysA, SysB and SysC were tested);
+# TALUS_KUDPC_SYSTEM selects another one, and SysC is the fallback.
 if ! type module >/dev/null 2>&1; then
   source /usr/share/Modules/init/bash
 fi
-if ! module is-loaded SysC >/dev/null 2>&1; then
-  talus_current_system=$(module -t list 2>&1 | awk '/^Sys[A-Z]/{print;exit}')
+talus_current_system=$(module -t list 2>&1 | awk '/^Sys[A-Z]/{print;exit}')
+talus_system=${TALUS_KUDPC_SYSTEM:-${talus_current_system:-SysC}}
+if [[ "$talus_current_system" != "$talus_system" ]]; then
   if [[ -n "$talus_current_system" ]]; then
-    module switch "$talus_current_system" SysC
+    module switch "$talus_current_system" "$talus_system"
   else
-    module load SysC
+    module load "$talus_system"
   fi
 fi
 if ! module is-loaded PrgEnvIntel/2023 >/dev/null 2>&1; then
@@ -35,4 +37,4 @@ done
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
 export OMP_PLACES=${OMP_PLACES:-cores} OMP_PROC_BIND=${OMP_PROC_BIND:-close}
 export OMP_DYNAMIC=FALSE OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-unset talus_current_system talus_current_prgenv talus_include_dirs talus_include
+unset talus_system talus_current_system talus_current_prgenv talus_include_dirs talus_include
