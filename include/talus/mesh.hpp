@@ -75,22 +75,47 @@ struct MeshOptions {
 };
 // Compact traversal view. Cell remains the public construction/I/O/FEM record;
 // this derived cache is rebuilt with local nodes after topology/ownership edits.
-struct WalkCell {
+// Gradients are stored by component so that the four faces are evaluated
+// together; a flight reads the first three cache lines, periodic jumps the rest.
+struct alignas(64) WalkCell {
+  std::array<std::array<double, 4>, 3> slope{}; // slope[component][face]
   V3 x0{};
-  std::array<V3, 4> grad{}, neighbor_shift{};
+  double walk_error_scale = 0;
   std::array<int, 4> neighbor_rank{}, neighbor_cell{}, boundary{};
   int material = 1;
-  double walk_error_scale = 0;
+  int shifted = 0; // any nonzero neighbor_shift
+  std::array<V3, 4> neighbor_shift{};
   WalkCell() = default;
   explicit WalkCell(const Cell &c)
-      : x0(c.x[0]), grad(c.grad), neighbor_shift(c.neighbor_shift),
-        neighbor_rank(c.neighbor_rank), neighbor_cell(c.neighbor_cell), boundary(c.boundary),
-        material(c.material), walk_error_scale(c.walk_error_scale) {}
-  std::array<double, 4> barycentric(const V3 &p) const { return cell_barycentric(x0, grad, p); }
+      : x0(c.x[0]), walk_error_scale(c.walk_error_scale), neighbor_rank(c.neighbor_rank),
+        neighbor_cell(c.neighbor_cell), boundary(c.boundary), material(c.material),
+        neighbor_shift(c.neighbor_shift) {
+    for (int i = 0; i < 4; ++i)
+      for (int d = 0; d < 3; ++d) {
+        slope[d][i] = c.grad[i][d];
+        if (neighbor_shift[i][d] != 0) shifted = 1;
+      }
+  }
+  // grad(face) . p for the four faces, in the operation order of dot().
+  std::array<double, 4> slopes(const V3 &p) const {
+    std::array<double, 4> l;
+    for (int i = 0; i < 4; ++i) l[i] = slope[0][i] * p[0] + slope[1][i] * p[1] + slope[2][i] * p[2];
+    return l;
+  }
+  std::array<double, 4> barycentric(const V3 &p) const {
+    auto l = slopes(p - x0);
+    l[0] = 1 - l[1] - l[2] - l[3];
+    return l;
+  }
   double barycentric_tolerance(const V3 &p, double floor) const {
+    std::array<V3, 4> grad;
+    for (int i = 0; i < 4; ++i) grad[i] = {slope[0][i], slope[1][i], slope[2][i]};
     return cell_barycentric_tolerance(x0, grad, p, floor);
   }
-  V3 outward(int face) const { return (-1.0 / norm(grad[face])) * grad[face]; }
+  V3 outward(int face) const {
+    const V3 grad{slope[0][face], slope[1][face], slope[2][face]};
+    return (-1.0 / norm(grad)) * grad;
+  }
 };
 inline bool valid_floating_tag(int tag) {
   return tag > 0 && tag != 1 && tag != 2 && tag != 10 && tag != 11 &&

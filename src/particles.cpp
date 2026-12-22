@@ -66,9 +66,8 @@ int trace_to_event(Particle &p, const Mesh &mesh,
     require(c.material == 1, "Particle entered dielectric volume");
     const auto endpoint = p.x + p.remaining * p.v;
     const auto a = c.barycentric(p.x);
-    std::array<double, 4> b;
-    for (int i = 0; i < 4; ++i)
-      b[i] = a[i] + p.remaining * dot(c.grad[i], p.v);
+    auto b = c.slopes(p.v);
+    for (int i = 0; i < 4; ++i) b[i] = a[i] + p.remaining * b[i];
     // The full tolerance is bounded by 8 eps (1 + 2 ||grad||_1 M),
     // M=max(|x|, |endpoint|, |origin|). The cached 64 eps bound also
     // covers the different rounding in the affine endpoint expression.
@@ -77,12 +76,14 @@ int trace_to_event(Particle &p, const Mesh &mesh,
       magnitude = std::max({magnitude, std::abs(p.x[d]), std::abs(endpoint[d]), std::abs(c.x0[d])});
     const double bound = c.walk_error_scale * (1 + magnitude);
     const bool checked = c.walk_error_scale == 0 || !is_finite(bound) || bound >= .01;
-    const double minimum = *std::min_element(a.begin(), a.end());
+    const double minimum = std::min(std::min(a[0], a[1]), std::min(a[2], a[3]));
     if (checked || !(minimum >= -1e-8))
       require(minimum >= -c.barycentric_tolerance(p.x, 1e-8), "Particle lost during cell walk");
     const double band = std::max(1e-12, bound);
     double exit_tolerance = 1e-12;
-    if (checked || std::any_of(b.begin(), b.end(), [&](double value) { return std::abs(value) <= band; })) {
+    int near = 0;
+    for (int i = 0; i < 4; ++i) near |= std::abs(b[i]) <= band;
+    if (checked || near) {
       // Near a face, retain the original coordinate expression and tolerance:
       // tangent/sliding paths and periodic ties must not become extra events.
       b = c.barycentric(endpoint);
@@ -119,7 +120,7 @@ int trace_to_event(Particle &p, const Mesh &mesh,
     p.remaining *= std::max(0., 1 - fraction);
     if (c.boundary[face] > 0 && c.boundary[face] != 40)
       return face;
-    p.x = p.x + c.neighbor_shift[face];
+    if (c.shifted) p.x = p.x + c.neighbor_shift[face];
     const int rank = c.neighbor_rank[face];
     require(rank >= 0 && rank < mesh.size, "Missing cell neighbor");
     p.cell = c.neighbor_cell[face];
