@@ -79,19 +79,21 @@ void single_particle(ParticleSet &p, const V3 &x, const V3 &v, double charge = 1
   }
   MPI_Allreduce(&best, &global, 1, MPI_LONG_LONG, MPI_MIN, p.mesh.comm);
   require(global < std::numeric_limits<long long>::max(), "Test particle has no containing cell");
+  // Every rank needs the species: the particle may migrate.
+  auto &species = p.physics.species;
+  const auto found = std::find_if(species.begin(), species.end(),
+                                  [&](const Species &s) { return s.charge == charge && s.mass == 1; });
+  const int index = static_cast<int>(found - species.begin());
+  if (found == species.end()) {
+    species.emplace_back();
+    species.back().charge = charge;
+  }
   if (best == global) {
     Particle a;
     a.x = x;
     a.v = v;
     a.cell = local;
-    auto &species = p.physics.species;
-    const auto found = std::find_if(species.begin(), species.end(),
-                                    [&](const Species &s) { return s.charge == charge && s.mass == 1; });
-    a.species = static_cast<int>(found - species.begin());
-    if (found == species.end()) {
-      species.emplace_back();
-      species.back().charge = charge;
-    }
+    a.species = index;
     p.particles.push_back(a);
   }
 }
