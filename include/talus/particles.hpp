@@ -3,6 +3,7 @@
 #include "models.hpp"
 #include "surface.hpp"
 #include "averages.hpp"
+#include "distributed.hpp"
 
 namespace ps {
 struct Particle {
@@ -42,6 +43,7 @@ struct ParticleSet {
   std::vector<Particle> particles;
   // Reused by stable parallel drift compaction; transient, never checkpointed.
   std::vector<Particle> drift_buffer;
+  RecordExchange<Particle> outgoing; // migrants queued in drift; empty outside it
   std::vector<CellSurface> surface;
   std::vector<std::uint64_t> birth_counter;
   std::vector<unsigned char> weight_selected;

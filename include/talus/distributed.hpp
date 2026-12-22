@@ -70,4 +70,41 @@ std::vector<T> exchange_records(std::vector<std::vector<T>> buckets, MPI_Comm co
                 record, comm);
   return received;
 }
+// Records queued with a destination each; the order within a destination is the
+// order of the pushes. The buffers keep their capacity between exchanges.
+template <class T> struct RecordExchange {
+  std::vector<T> records, packed;
+  std::vector<int> destinations;
+  void push(const T &record, int destination) {
+    records.push_back(record);
+    destinations.push_back(destination);
+  }
+  bool empty() const { return records.empty(); }
+  void exchange(std::vector<T> &received, MPI_Comm comm) {
+    static_assert(std::is_trivially_copyable<T>::value, "MPI record must be POD");
+    int size;
+    MPI_Comm_size(comm, &size);
+    std::vector<int> sc(size), rc(size), sd(size), rd(size);
+    mpi_count(records.size());
+    for (int r : destinations) ++sc.at(r);
+    MPI_Alltoall(sc.data(), 1, MPI_INT, rc.data(), 1, MPI_INT, comm);
+    std::size_t ns = 0, nr = 0;
+    for (int r = 0; r < size; ++r) {
+      sd[r] = mpi_count(ns);
+      rd[r] = mpi_count(nr);
+      ns += sc[r];
+      nr += rc[r];
+    }
+    mpi_count(nr);
+    packed.resize(ns);
+    auto next = sd;
+    for (std::size_t i = 0; i < records.size(); ++i) packed[next[destinations[i]]++] = records[i];
+    records.clear();
+    destinations.clear();
+    received.resize(nr);
+    const MpiRecord<T> type;
+    MPI_Alltoallv(packed.data(), sc.data(), sd.data(), type, received.data(), rc.data(), rd.data(),
+                  type, comm);
+  }
+};
 } // namespace ps

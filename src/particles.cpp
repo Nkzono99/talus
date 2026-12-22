@@ -162,36 +162,51 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
   if (moments) moments->assign(mesh.cells.size() * ns * 7, 0);
   auto &clock = phase_clock();
   const auto caller = clock.enter(Phase::index);
-  const CellIndex index(particles, mesh.cells.size());
-  clock.enter(Phase::accumulate);
-  const auto &offsets = index.offsets, &indices = index.indices;
-  parallel_for(mesh.cells.size(), [&](std::size_t c) {
+  const auto accumulate = [&](std::size_t c, const Particle &p, FaceLoad &sum) {
     // Same geometry as mesh.cells[c], in a third of its size.
     const auto &cell = mesh.walk_cells[c];
-    FaceLoad sum{};
-    for (auto j = offsets[c]; j < offsets[c + 1]; ++j) {
-      const auto &p = particles[indices[j]];
-      const auto w = cell.barycentric(p.x);
-      // The tolerance is at least 1e-9; evaluate it only when that is exceeded.
-      if (!(std::min({w[0], w[1], w[2], w[3]}) >= -1e-9))
-        require(*std::min_element(w.begin(), w.end()) >= -cell.barycentric_tolerance(p.x, 1e-9),
-                "Particle outside its owning cell during deposition");
-      const double q = p.weight * p.charge;
-      for (int i = 0; i < 4; ++i) sum[i] += q * w[i];
-      if (moments) {
-        auto *m = moments->data() + (c * ns + p.species) * 7;
-        m[0] += p.weight;
-        for (int d = 0; d < 3; ++d) {
-          m[1 + d] += p.weight * p.v[d];
-          m[4 + d] += p.weight * p.v[d] * p.v[d];
-        }
+    const auto w = cell.barycentric(p.x);
+    // The tolerance is at least 1e-9; evaluate it only when that is exceeded.
+    if (!(std::min({w[0], w[1], w[2], w[3]}) >= -1e-9))
+      require(*std::min_element(w.begin(), w.end()) >= -cell.barycentric_tolerance(p.x, 1e-9),
+              "Particle outside its owning cell during deposition");
+    const double q = p.weight * p.charge;
+    for (int i = 0; i < 4; ++i) sum[i] += q * w[i];
+    if (moments) {
+      auto *m = moments->data() + (c * ns + p.species) * 7;
+      m[0] += p.weight;
+      for (int d = 0; d < 3; ++d) {
+        m[1 + d] += p.weight * p.v[d];
+        m[4 + d] += p.weight * p.v[d] * p.v[d];
       }
     }
-    field.plasma_load[c] = load[c] = sum;
+  };
+  const auto finish_cell = [&](std::size_t c) {
+    field.plasma_load[c] = load[c];
     for (const auto &f : surface[c])
       for (int i = 0; i < 4; ++i)
         load[c][i] += f[i];
-  });
+  };
+  if (thread_count() == 1) {
+    // Both branches add a cell's particles in storage order, so they agree to
+    // the last bit; this one reads the particles once and in sequence.
+    clock.enter(Phase::accumulate);
+    for (const auto &p : particles) {
+      require(p.cell >= 0 && static_cast<std::size_t>(p.cell) < mesh.cells.size(), "Invalid deposition cell");
+      accumulate(p.cell, p, load[p.cell]);
+    }
+    for (std::size_t c = 0; c < mesh.cells.size(); ++c) finish_cell(c);
+  } else {
+    const CellIndex index(particles, mesh.cells.size());
+    clock.enter(Phase::accumulate);
+    parallel_for(mesh.cells.size(), [&](std::size_t c) {
+      FaceLoad sum{};
+      for (auto j = index.offsets[c]; j < index.offsets[c + 1]; ++j)
+        accumulate(c, particles[index.indices[j]], sum);
+      load[c] = sum;
+      finish_cell(c);
+    });
+  }
   field.add_cell_loads(load);
   clock.enter(Phase::assemble);
   field.assemble_load();
@@ -216,6 +231,8 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
   require(mesh.walk_cells.size() == mesh.cells.size() + mesh.halo_home.size(), "Refresh walk cells after changing mesh topology");
   static_assert(std::is_trivially_copyable<Particle>::value, "Particle wire format must be POD");
   require(is_finite(dt) && dt > 0, "dt must be positive and finite");
+  const PhaseScope scope(Phase::route);
+  auto &clock = phase_clock();
   std::vector<ParticleWallState> walls;
   std::vector<int> free_walls;
   std::vector<Particle> active;
@@ -228,7 +245,6 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
   struct Event { Particle particle; int face; };
   struct WallPacket { std::uint64_t id; ParticleWallState wall; };
   std::vector<Event> deferred;
-  std::vector<std::vector<Particle>> outgoing;
   auto handle = [&](Particle p, int face, std::vector<Particle> &retry) {
     auto wall = p.wall_state < 0 ? ParticleWallState{} : walls.at(p.wall_state);
     auto release_wall = [&]() {
@@ -284,8 +300,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
       return;
     }
     if (face >= 4) {
-      outgoing[face - 4].push_back(p);
-      ++migrations;
+      outgoing.push(p, face - 4);
       return;
     }
     const auto &c = mesh.cells.at(p.cell);
@@ -396,71 +411,68 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
     else
       handle(p, face, retry);
   };
-  // Wall continuations retain their sparse ordered handler. Ordinary resident
-  // and migrated particles use stable parallel destination prefixes.
-  auto route_batch = [&](std::vector<Particle> &input, const std::vector<int> &terminal, bool resident) {
-    const auto blocks = static_cast<std::size_t>(thread_count());
-    // Bucket 0 keeps residents; 1..size are destination ranks. Only sparse
-    // physical events reach the ordered serial handler below.
-    std::vector<std::vector<std::size_t>> cursor(blocks, std::vector<std::size_t>(mesh.size + 1));
-    std::vector<std::vector<std::size_t>> events(blocks);
-    parallel_for(blocks, [&](std::size_t block) {
-      const auto begin = terminal.size() * block / blocks, end = terminal.size() * (block + 1) / blocks;
-      for (auto i = begin; i < end; ++i) {
-        const int face = terminal[i];
-        if (face < 0) ++cursor[block][0];
-        else if (face >= 4) ++cursor[block][face - 3];
-        else events[block].push_back(i);
+  // Trace a batch and sort out each particle while it is still in cache:
+  // finished ones close up in place, migrants are queued, and only the sparse
+  // surface events reach the ordered serial handler. Fixed input blocks keep
+  // the order of all three independent of the OpenMP schedule.
+  auto trace_batch = [&](std::vector<Particle> &input, bool resident, auto &&prepare) {
+    struct Block {
+      std::size_t begin = 0, end = 0;
+      std::vector<Event> events;
+      RecordExchange<Particle> queue;
+    };
+    std::vector<Block> blocks(static_cast<std::size_t>(thread_count()));
+    clock.enter(Phase::trace);
+    parallel_for(blocks.size(), [&](std::size_t b) {
+      auto &block = blocks[b];
+      auto &queue = blocks.size() == 1 ? outgoing : block.queue;
+      block.begin = block.end = input.size() * b / blocks.size();
+      const auto end = input.size() * (b + 1) / blocks.size();
+      for (auto i = block.begin; i < end; ++i) {
+        auto &p = input[i];
+        prepare(p, i);
+        const int face = trace_to_event(p, mesh, walls);
+        if (face < 0) {
+          if (block.end != i) input[block.end] = p;
+          ++block.end;
+        } else if (face >= 4)
+          queue.push(p, face - 4);
+        else
+          block.events.push_back({p, face});
       }
     }, 0);
-    std::vector<std::size_t> counts(mesh.size + 1);
-    counts[0] = resident ? 0 : particles.size();
-    for (int r = 0; r < mesh.size; ++r) counts[r + 1] = outgoing[r].size();
-    for (int bucket = 0; bucket <= mesh.size; ++bucket)
-      for (auto &block : cursor) {
-        const auto n = block[bucket];
-        block[bucket] = counts[bucket];
-        counts[bucket] += n;
-      }
-    for (int r = 0; r < mesh.size; ++r) {
-      migrations += counts[r + 1] - outgoing[r].size();
-      outgoing[r].resize(counts[r + 1]);
+    clock.enter(Phase::route);
+    std::vector<std::size_t> first(blocks.size() + 1);
+    first[0] = resident ? 0 : particles.size();
+    for (std::size_t b = 0; b < blocks.size(); ++b)
+      first[b + 1] = first[b] + (blocks[b].end - blocks[b].begin);
+    if (resident && blocks.size() == 1)
+      particles.resize(first.back());
+    else {
+      auto &kept = resident ? drift_buffer : particles;
+      kept.resize(first.back());
+      parallel_for(blocks.size(), [&](std::size_t b) {
+        std::copy(input.begin() + blocks[b].begin, input.begin() + blocks[b].end, kept.begin() + first[b]);
+      }, 0);
+      if (resident) particles.swap(drift_buffer);
     }
+    if (blocks.size() > 1)
+      for (auto &block : blocks) {
+        outgoing.records.insert(outgoing.records.end(), block.queue.records.begin(), block.queue.records.end());
+        outgoing.destinations.insert(outgoing.destinations.end(), block.queue.destinations.begin(),
+                                     block.queue.destinations.end());
+      }
     std::vector<Particle> retry;
-    for (const auto &block : events)
-      for (auto i : block) route(input[i], terminal[i], retry);
-    const bool compact = !resident || counts[0] != particles.size();
-    const bool inplace = resident && blocks == 1;
-    if (resident && compact && !inplace) drift_buffer.resize(counts[0]);
-    if (!resident) particles.resize(counts[0]);
-    auto &kept = resident && !inplace ? drift_buffer : particles;
-    parallel_for(blocks, [&](std::size_t block) {
-      auto &next = cursor[block];
-      const auto begin = terminal.size() * block / blocks, end = terminal.size() * (block + 1) / blocks;
-      for (auto i = begin; i < end; ++i) {
-        const int face = terminal[i];
-        if (face < 0 && compact) kept[next[0]++] = input[i];
-        else if (face >= 4) outgoing[face - 4][next[face - 3]++] = input[i];
-      }
-    }, 0);
-    if (resident && compact) {
-      if (inplace) particles.resize(counts[0]);
-      else particles.swap(drift_buffer);
-    }
+    for (const auto &block : blocks)
+      for (const auto &event : block.events) route(event.particle, event.face, retry);
     return retry;
   };
-  const PhaseScope scope(Phase::route);
-  auto &clock = phase_clock();
   bool first_round = true;
   int pending = 1;
   while (pending) {
-    outgoing.assign(mesh.size, {});
     if (first_round) {
       first_round = false;
-      std::vector<int> terminal(particles.size());
-      clock.enter(Phase::trace);
-      parallel_for(particles.size(), [&](std::size_t i) {
-        auto &p = particles[i];
+      active = trace_batch(particles, true, [&](Particle &p, std::size_t i) {
         if (!prepared || i < kick_count) {
           p.remaining = dt;
           p.crossings = 0;
@@ -472,54 +484,45 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
           p.end_kick = .5 * dt;
           p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, p.charge / p.mass, .5 * dt);
         }
-        terminal[i] = trace_to_event(particles[i], mesh, walls);
       });
-      clock.enter(Phase::route);
-      active = route_batch(particles, terminal, true);
     }
     while (!active.empty()) {
+      if (walls.empty()) {
+        active = trace_batch(active, false, [](Particle &, std::size_t) {});
+        continue;
+      }
       std::vector<int> terminal(active.size());
       clock.enter(Phase::trace);
       parallel_for(active.size(), [&](std::size_t i) {
         terminal[i] = trace_to_event(active[i], mesh, walls);
       });
       clock.enter(Phase::route);
-      if (walls.empty()) {
-        auto retry = route_batch(active, terminal, false);
-        active.swap(retry);
-        continue;
-      }
       std::size_t completed = 0;
-      std::vector<std::size_t> counts(mesh.size);
-      for (std::size_t i = 0; i < terminal.size(); ++i) {
-        if (terminal[i] >= 4) ++counts[terminal[i] - 4];
+      for (std::size_t i = 0; i < terminal.size(); ++i)
         if (terminal[i] < 0 && (active[i].wall_state < 0 ||
             walls.at(active[i].wall_state).wall_mode != 1)) ++completed;
-      }
       particles.reserve(particles.size() + completed);
-      for (int r = 0; r < mesh.size; ++r)
-        outgoing[r].reserve(outgoing[r].size() + counts[r]);
       std::vector<Particle> retry;
       for (std::size_t i = 0; i < active.size(); ++i)
         route(active[i], terminal[i], retry);
       active.swap(retry);
     }
     std::vector<std::vector<WallPacket>> outgoing_walls(mesh.size);
-    int flags[2]{};
-    for (int r = 0; r < mesh.size; ++r) {
-      if (!outgoing[r].empty()) flags[0] = 1;
-      for (const auto &p : outgoing[r])
-        if (p.wall_state >= 0) {
-          outgoing_walls[r].push_back({p.id, walls.at(p.wall_state)});
-          free_walls.push_back(p.wall_state);
-          flags[1] = 1;
-        }
-    }
+    int flags[2]{outgoing.empty() ? 0 : 1, 0};
+    if (!walls.empty())
+      for (std::size_t i = 0; i < outgoing.records.size(); ++i) {
+        const auto &p = outgoing.records[i];
+        if (p.wall_state < 0) continue;
+        outgoing_walls[outgoing.destinations[i]].push_back({p.id, walls.at(p.wall_state)});
+        free_walls.push_back(p.wall_state);
+        flags[1] = 1;
+      }
+    migrations += outgoing.records.size();
     clock.enter(Phase::exchange);
     MPI_Allreduce(MPI_IN_PLACE, flags, 2, MPI_INT, MPI_MAX, mesh.comm);
     pending = flags[0];
     if (pending) {
-      active = exchange_records(std::move(outgoing), mesh.comm);
+      outgoing.exchange(active, mesh.comm);
       ++exchange_rounds;
     }
     clock.enter(Phase::route);
