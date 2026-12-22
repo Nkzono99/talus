@@ -5,3 +5,7 @@
 # 場の精度・長時間の捕捉・FEM-BEMは対象ケースで収束確認すること。
 -ksp_initial_guess_nonzero true
 -ksp_rtol 1e-8
+# GAMG の粗視化。本番の空洞（79 万セル、32 rank、2026-12-23）で反復 16.9 → 8 回、Poisson 18.8 → 12〜13 ms/step。
+# 収束判定は変えないので、解の差は rtol の範囲。初期推定（-ksp_guess_type fischer / pod）は上乗せにならなかった。
+-pc_gamg_threshold 0.02
+-pc_gamg_aggressive_coarsening 2

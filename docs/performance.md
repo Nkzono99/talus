@@ -15,6 +15,22 @@ rtol=1e-6の同一RHS解に対する電位L2相対差が約1.2e-6で、電荷収
 その値より2桁厳しくした。長時間の捕捉・対象形状で収束確認を行う。
 今回のdielectric・40stepでは、rtol=1e-11のwarm startに対する電位L2相対差は
 7.40e-10、最大絶対差は1.25e-11だった。ID/RNG/イベント数は一致した。
+GAMGの粗視化も指定する（`-pc_gamg_threshold 0.02`、`-pc_gamg_aggressive_coarsening 2`）。
+本番の空洞（79万セル、gr10451aの32 rank、再開後30 step、各1回）の比較:
+
+| 設定 | 平均反復 | Poisson ms/step |
+|---|---:|---:|
+| PETScの既定 | 16.9 | 18.8 |
+| aggressive 2 のみ | 19.2 | 19.2 |
+| threshold 0.02 | 7.7 | 14.2 |
+| threshold 0.02 + aggressive 2 | 8.0 | 12.8 |
+| threshold 0.05 + aggressive 2 | 6.0 | 12.3 |
+| threshold 0.02 + aggressive 2 + Fischer初期推定 | 8.1 | 12.4 |
+
+同じ設定でも別のjobでは11.5〜13.4 msと揺れるので、下の3つの差は区別できない。0.05は反復が最も少ないが、
+粗い格子の行列が重くrank間の偏りも大きいため、0.02にした。前処理の組み立ては起動時の1回だけ（0.16秒）。
+過去の解を使う初期推定は、反復を減らさず、checkpointから再開したときにビット単位で続かなくなるので使わない。
+
 FEM–BEMへはこの通常Poisson用options fileを直接適用せず、
 `-exterior_ksp_rtol` で別途精度を検査する。
 
