@@ -188,7 +188,7 @@ parallel HDF5 C library が必要。PETSc 自体の HDF5 有効化には依存�
 全粒子・全体積 mesh・全電位を root へ集約しない。
 [HDF Group の parallel HDF5](https://support.hdfgroup.org/documentation/hdf5/latest/_intro_par_h_d_f5.html)。
 
-`-output_format hdf5` が既定。`vtk` は従来形式、`both` は両方。
+`-output_format hdf5` が既定。`vtk` は従来形式、`both` は両方、`none` は最終 state も含めて書かない（計時用。`-checkpoint_every` の保存は残る）。
 HDF5 は保存単位ごとに `state_00000020.h5` と ParaView 用 `.xdmf` を作る。
 `-output_every N` で通常出力、`-checkpoint_every N` で追加の HDF5 保存を行う。
 同じ step に重なる場合は一度だけ保存する。現行schema v2の完了したHDF5 stateは再開可能。
@@ -227,11 +227,12 @@ KUDPC ではそれぞれ別の `tssrun ... --rsc p=4:t=1:c=1` / `p=2:t=1:c=1` �
 元の physics options file を再指定しない。mesh、dt、種、表面則などの上書きは拒否し、
 保存設定を復元する。出力先、保存間隔、最終 step、負荷分散、solver options は変更可能。
 負荷分散と solver の実行制御は checkpoint の物理設定に含めず、再開時の指定または
-既定値を使う。初期の再分割は再開時には行わず、`-balance_every` の時点で調整する。
+既定値を使う。同じ rank 数の再開では保存した分割をそのまま使い、`-balance_every` の時点で調整する。
 診断 CSV は再開先に新しく作り、保存時点を先頭行とする。累積収支は引き継ぐ。
 
 同じ rank 数なら保存した分割を復元し、異なる rank 数なら Morton 区間と場 DOF を
-再配分して分散読込する。粒子は新しいセル owner へ移送する。
+再配分して分散読込する。粒子は新しいセル owner へ移送し、最初の step の前に粒子の仕事量で
+分割し直す（`-balance_initial false` で止められる）。
 Poisson 行列・preconditioner は再構築し、保存した粒子・面電荷から場を再度解く。
 粒子 ID は元のセル ID とセル別32-bit出生カウンタの組合せ。負荷分散でカウンタも移す。
 一セルの累積生成数が2^32に達した場合は継続せずエラーにする。

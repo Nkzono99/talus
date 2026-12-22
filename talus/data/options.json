@@ -976,7 +976,7 @@
     "physical": "",
     "section": "output",
     "modes": "run; restart",
-    "description": "hdf5 / vtk / both"
+    "description": "hdf5 / vtk / both / none（none は最終 state も書かない。計時用）"
   },
   {
     "option": "-checkpoint_every",

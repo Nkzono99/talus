@@ -386,8 +386,9 @@ int main(int argc, char **argv) {
       ignored_options.push_back("-bem_matrix_free");
     } else if (field_options.bem_matrix_free)
       ignored_options.push_back("-bem_max_faces");
-    ps::require(format == "hdf5" || format == "vtk" || format == "both",
-                "-output_format must be hdf5, vtk or both");
+    // "none" also skips the final state (timing runs); -checkpoint_every still writes.
+    ps::require(format == "hdf5" || format == "vtk" || format == "both" || format == "none",
+                "-output_format must be hdf5, vtk, both or none");
     if (rank == 0)
       ps::require(!std::filesystem::exists(output + "/diagnostics.csv"),
                   "Output already contains a run; choose a new -output directory");
