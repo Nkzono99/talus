@@ -163,7 +163,7 @@ void connect_faces(Mesh &m, int n, bool free_space) {
         response.rank = other.rank;
         response.neighbor = other.cell;
         response.order = other.order;
-        response.boundary = periodic ? 40 : r.material != other.material ? 30 : 0;
+        response.boundary = periodic ? 40 : plasma_interface(r.material, other.material) ? 30 : 0;
       }
       replies[r.rank].push_back(response);
     }

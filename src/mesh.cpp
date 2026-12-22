@@ -182,8 +182,8 @@ RawMesh read_gmsh(const std::string &path) {
         std::string extra;
         require(bool(s) && !(s >> extra), "Invalid element connectivity");
         if (type == 4) {
-          require(physical == 1 || physical == 2,
-                  "Volume physical tags must be 1 (plasma) or 2 (dielectric)");
+          require(valid_material(physical),
+                  "Volume physical tags must be 1 (plasma) or 2..999 (dielectrics)");
           m.cells.push_back({v, physical});
         } else if (type == 2) {
           require(physical == 10 || physical == 11 || physical == 20 || physical == 30 ||
@@ -277,7 +277,7 @@ Mesh distribute(RawMesh raw, MPI_Comm comm, MeshOptions options) {
       auto &cell = cells[c];
       cell.id = c;
       cell.material = raw.cells[c].material;
-      require(cell.material == 1 || cell.material == 2, "Unsupported material");
+      require(valid_material(cell.material), "Unsupported material");
       auto key = raw.cells[c].v;
       std::sort(key.begin(), key.end());
       require(unique_cells.insert(key).second, "Duplicate tetrahedron");
@@ -403,7 +403,7 @@ Mesh distribute(RawMesh raw, MPI_Comm comm, MeshOptions options) {
       const int tag = tagged == raw.faces.end() ? 0 : tagged->second;
       if (refs.size() == 2) {
         const int a = refs[0].first, b = refs[1].first;
-        const bool interface = cells[a].material != cells[b].material;
+        const bool interface = plasma_interface(cells[a].material, cells[b].material);
         require(tag == 0 || (tag == 30 && interface),
                 "Interior surface tag must match a plasma/dielectric interface");
         for (int side = 0; side < 2; ++side) {

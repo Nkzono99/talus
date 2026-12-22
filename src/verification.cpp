@@ -155,6 +155,59 @@ void dielectric_sheet(MPI_Comm comm) {
   if (m.rank == 0)
     std::cout << "dielectric_sheet phi_max=" << maximum << '\n';
 }
+// Two dielectrics of different permittivity under a vacuum gap. The exact
+// potential is linear in each layer, so P1 elements reproduce it.
+void layered_dielectric(MPI_Comm comm) {
+  // The slab interface is at .35; half of the solid gets its own tag.
+  constexpr double contact_height = .175;
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  RawMesh raw;
+  if (rank == 0) {
+    raw = make_slab(8, 0, 1);
+    for (auto &c : raw.cells) {
+      double z = 0;
+      for (auto v : c.v) z += raw.points[v][2] / 4;
+      if (z < contact_height) c.material = 3;
+    }
+  }
+  const auto m = distribute(raw, comm);
+  bool refused = false;
+  try {
+    Field unlisted(m, 4);
+  } catch (const std::exception &) {
+    refused = true;
+  }
+  check(refused, "a volume tag without a permittivity is refused", comm);
+  FieldOptions options;
+  options.material_epsilon = {9};
+  Field f(m, 4, [](const Node &node) { return node.boundary == 11 ? 1. : 0.; }, options);
+  ParticleSet p(m);
+  p.deposit(f);
+  f.solve();
+  const double flux = 1 / (contact_height / 9 + contact_height / 4 + .65);
+  double error = 0;
+  int contact = 0, contact_faces = 0, surface = 0;
+  for (std::size_t i = 0; i < m.cells.size(); ++i) {
+    const auto &c = m.cells[i];
+    const double eps = c.material == 3 ? 9 : c.material == 2 ? 4 : 1;
+    error = finite_max(error, norm(f.electric[i] - V3{0, 0, -flux / eps}));
+    for (int face = 0; face < 4; ++face) {
+      if (c.boundary[face] == 30) ++surface;
+      bool plane = true;
+      for (int k = 0; k < 4; ++k)
+        plane = plane && (k == face || std::abs(c.x[k][2] - contact_height) < 1e-12);
+      contact_faces += plane;
+      if (plane && c.boundary[face] != 0) ++contact;
+    }
+  }
+  check(global_max(error, comm) < 1e-9 && std::abs(f.energy() - .5 * flux) < 1e-9,
+        "layered dielectrics carry one displacement and their own field", comm);
+  check(global_sum(contact, comm) == 0 && global_sum(contact_faces, comm) == 4 * 8 * 8 &&
+            global_sum(surface, comm) == 4 * 8 * 8,
+        "dielectrics in contact have no surface between them", comm);
+  if (rank == 0) std::cout << "PASS layered_dielectric\n";
+}
 std::array<double, 2> curved_interface(int n, MPI_Comm comm) {
   auto m = test_mesh(n, comm, true, .12, 1.4);
   Field f(m, 4, [](const Node &node) { return node.x[2] * node.x[2]; });
@@ -530,6 +583,7 @@ void verify(MPI_Comm comm) {
   if (rank == 0)
     std::cout << "PASS linear_field_and_pusher\n";
   dielectric_sheet(comm);
+  layered_dielectric(comm);
   if (rank == 0)
     std::cout << "PASS dielectric_sheet\n";
   auto coarse = manufactured(4, comm), medium = manufactured(8, comm),

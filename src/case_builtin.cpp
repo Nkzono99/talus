@@ -54,7 +54,7 @@ Body body(const toml::table &p,double size,int tag) {
   Body b;b.kind=p["kind"].value_or(std::string{});b.name=p["name"].value_or(std::string{});
   b.center=vector(p,"center",{});b.size=number(p,"surface_size",size);
   const auto model=p["surface_model"].value_or(std::string("insulator"));
-  b.material=model=="insulator"?2:0;b.tag=model=="insulator"?30:model=="wall"?20:tag;
+  b.material=model=="insulator"?p["volume_tag"].value_or(2):0;b.tag=model=="insulator"?30:model=="wall"?20:tag;
   if(b.kind=="box")b.r=.5*vector(p,"size",{});
   else if(b.kind=="ellipsoid")b.r=vector(p,"radii",{});
   else {const double radius=number(p,"radius",0);b.r={radius,radius,b.kind=="cylinder"?.5*number(p,"height",0):radius};}
@@ -398,7 +398,7 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
   for(const auto &n:*m["parts"].as_array()) {
     const auto &p=*n.as_table();const auto kind=p["kind"].value_or(std::string{}),model=p["surface_model"].value_or(std::string("insulator"));
     const int tag=model=="conductor"?conductor++:model=="wall"?20:30;
-    if(kind=="ground"){ground=true;groundmat=model=="insulator"?2:0;groundtag=tag;continue;}
+    if(kind=="ground"){ground=true;groundmat=model=="insulator"?p["volume_tag"].value_or(2):0;groundtag=tag;continue;}
     require(kind=="sphere"||kind=="ellipsoid"||kind=="cylinder"||kind=="box","builtin supports simple bodies and flat ground only");
     auto b=body(p,small,tag);require(b.size>0&&b.size<=bulk,"part.surface_size must be positive and <= bulk_size");
     for(int a=0;a<3;++a)require(b.lower[a]>lo[a]&&b.upper[a]<hi[a],b.name+": body must be strictly inside domain box");
@@ -624,7 +624,9 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
       const double sa=side(records[i].cell),sb=side(records[i+1].cell);
       require(sa!=0&&sb!=0&&(sa<0)!=(sb<0),"builtin overlapping cells at a shared face");
       const int b=regions[records[i+1].cell];
-      if(a!=b&&material(a)!=material(b)&&(material(a)||material(b)))raw.faces[f]=tag(a==0?b:b==0?a:material(a)==0?a:b);
+      // Hole, plasma and solid; two dielectrics in contact have no surface.
+      const auto phase=[](int m){return std::min(m,2);};
+      if(a!=b&&phase(material(a))!=phase(material(b)))raw.faces[f]=tag(a==0?b:b==0?a:material(a)==0?a:b);
     }else {
       int axis=-1,side=0;for(int k=0;k<3;++k)for(int s=0;s<2;++s){const double x=s?hi[k]:lo[k];if(raw.points[f[0]][k]==x&&raw.points[f[1]][k]==x&&raw.points[f[2]][k]==x){axis=k;side=s;}}
       require(axis>=0,"builtin interior crack: unmatched face");

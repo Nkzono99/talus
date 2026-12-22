@@ -108,7 +108,24 @@ current_density_a_m2 = 4.5e-6
 
 部品の `material="regolith"` は named material の表面則を継承する。
 `surfaces.<部品名>` はその値を局所上書きする。emission の粒子種は `name` で参照する。
-すべての誘電体の比誘電率は `fields.epsilon_r` で共通。
+誘電体の比誘電率は `fields.epsilon_r`。ground と物体（boulder、obj、sphere、ellipsoid、cylinder、box）は、部品の
+`epsilon_r` で別の値を持てる。
+
+```toml
+[fields]
+epsilon_r = 4.0       # 部品に epsilon_r が無い誘電体すべて（体積タグ 2）
+[[mesh.parts]]
+kind = "ground"
+[[mesh.parts]]
+kind = "boulder"
+epsilon_r = 7.5       # 体積タグ 3。値の違うものから順に 3, 4, … を割り当てる
+```
+
+pit や crater などの地形は ground の一部なので、値は ground に付ける。地面に埋まった物体は、地面より下の部分も物体の値を持つ
+（builtin は地面に載る物体だけを扱うので、埋めるときは gmsh になる）。違う誘電体が接する面は表面にならず、電荷はたまらない。
+表面則は従来どおり、誘電体の表面（タグ 30）で共通。
+体積タグ 3 以上を持つ Gmsh メッシュを直接読むときは `fields.material_epsilon_r = [7.5, 11.0]`
+（`-material_epsilon 7.5,11`）で、タグ 3, 4, … の順に値を渡す。値の無いタグがあれば起動時に止まる。
 現行ソルバーの誘電体界面は共通 tag 30 なので、異なる名前の insulator に矛盾した表面則は指定できない。
 conductor のタグは部品順に 100 から割り当てる。`fields.floating_surfaces` に名前を指定する。
 `fields.floating.<name>.charge_c` が初期自由電荷。

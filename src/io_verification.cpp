@@ -169,8 +169,11 @@ void verify_state_io(MPI_Comm comm, const std::string &directory) {
     field.solve();
     RunState sparse_state = state;
     sparse_state.initial_charge = sparse.plasma_charge();
+    sparse_state.field.material_epsilon = {2.5, 7};
     write_state(mesh, field, sparse, sparse_state, directory + "/sparse.h5");
     const auto saved = read_run_state(directory + "/sparse.h5", comm);
+    check(saved.field.material_epsilon == std::vector<double>{2.5, 7},
+          "permittivity by volume tag survives a checkpoint", comm);
     auto copy = read_mesh_state(directory + "/sparse.h5", comm);
     Field f(copy);
     ParticleSet p(copy);
@@ -193,6 +196,7 @@ void verify_state_io(MPI_Comm comm, const std::string &directory) {
   write_state(mesh, field, particles, state, directory + "/checkpoint.h5");
   {
     const auto restored = read_run_state(directory + "/checkpoint.h5", comm);
+    check(restored.field.material_epsilon.empty(), "a state without volume tags above 2 stays without them", comm);
     auto copy = read_mesh_state(directory + "/checkpoint.h5", comm);
     Field f(copy, restored.epsilon);
     ParticleSet p(copy);

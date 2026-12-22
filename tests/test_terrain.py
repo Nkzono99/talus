@@ -59,7 +59,7 @@ def inspect_mesh(path, periodic=(True, True)):
     for face, mats in faces.items():
         assert len(mats) in (1, 2)
         if len(mats) == 2:
-            if mats[0] != mats[1]:
+            if (mats[0] == 1) != (mats[1] == 1):
                 assert tagged.pop(face) == 30
             else:
                 assert face not in tagged
@@ -209,6 +209,26 @@ boundary_tag=10
         self.assertLess(r['volume']['2'], 32.)
         self.assertGreater(r['tag_areas']['10'], 16.)
         inspect_mesh(self.output)
+
+    def test_buried_boulder_keeps_its_own_material(self):
+        feature = '''[[features]]
+shape="boulder"
+center=[0.0,0.0]
+radius=0.4
+burial_fraction=0.25
+'''
+        plain = self.build(features=feature)
+        volume, area, _ = inspect_mesh(self.output)
+        own = self.build(features=feature + 'volume_tag=3\n')
+        volumes, areas, _ = inspect_mesh(self.output)
+        # The whole ball, buried cap included, leaves the ground's material.
+        self.assertAlmostEqual(volumes[2] + volumes[3], volume[2], places=6)
+        self.assertAlmostEqual(volumes[1], volume[1], places=6)
+        self.assertLess(volumes[2], 32.)
+        ball = 4 * math.pi * .4**3 / 3
+        self.assertTrue(.8 * ball < volumes[3] < ball, volumes[3] / ball)
+        self.assertAlmostEqual(areas[30], area[30], places=6)
+        self.assertEqual(own['solid_tets'], plain['solid_tets'])
 
     def test_nonperiodic_open_and_bottom_wall(self):
         for mode in ('gmsh', 'kuhn'):

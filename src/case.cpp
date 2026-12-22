@@ -298,6 +298,8 @@ CaseConfig CaseConfig::read(const std::string &filename) {
     c.data->scene["domain"].as_table()->insert("periodic_axes",axes);
   }
   auto mesh=*c.data->scene["mesh"].as_table();mesh.erase("cache");mesh.erase("file");mesh.erase("write");mesh.erase("only");
+  // The mesh depends on the volume tags, not on the permittivities behind them.
+  if(auto parts=mesh["parts"].as_array())for(auto &p:*parts)p.as_table()->erase("epsilon_r");
   // Canonical normalized scene includes normalization and OBJ content; changing
   // a referenced surface or the physical length scale invalidates its cache.
   std::string external;

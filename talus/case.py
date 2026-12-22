@@ -47,19 +47,20 @@ def legacy_scene(path, terrain):
     if terrain:
         ground=next(p for p in parts if p['kind']=='ground')
         model=ground.get('surface_model','insulator')
-        g={'kind':'dielectric' if model=='insulator' else 'hole','eps_r':float(result['options'].get('-epsilon',1))}
+        g={'kind':'dielectric' if model=='insulator' else 'hole','eps_r':float(ground.get('epsilon_r',result['options'].get('-epsilon',1)))}
+        if 'volume_tag' in ground:g['volume_tag']=ground['volume_tag']
         if model!='insulator':g['boundary_tag']=result['surfaces'][ground['name']]
         else:g['bottom_tag']=result['surfaces'][m.get('boundaries',{}).get('bottom','bottom')]
         features=[];bodies=[]
         for p in parts:
             if p['kind']=='ground':continue
             if p['kind'] in ('sphere','ellipsoid','cylinder','box'):
-                o={k:v for k,v in p.items() if k not in ('kind','generator','surface_model','material','center','rotation')}
+                o={k:v for k,v in p.items() if k not in ('kind','generator','surface_model','material','epsilon_r','center','rotation')}
                 o.update(shape=p['kind'],position=p['center'],rotation_deg=p.get('rotation',[0,0,0]))
                 if p.get('surface_model','insulator')!='insulator':o.update(surface_model=p['surface_model'],boundary_tag=result['surfaces'][p['name']])
                 bodies.append(o)
                 continue
-            f={k:v for k,v in p.items() if k not in ('kind','generator','surface_model','material')}
+            f={k:v for k,v in p.items() if k not in ('kind','generator','surface_model','material','epsilon_r')}
             f['shape']=p['kind']
             if 'rotation' in f:f['rotation_deg']=f.pop('rotation')
             if p.get('surface_model','insulator')!='insulator':
@@ -73,7 +74,7 @@ def legacy_scene(path, terrain):
     else:
         objects=[]
         for p in parts:
-            o={k:v for k,v in p.items() if k not in ('kind','generator','surface_model','material','center','rotation')}
+            o={k:v for k,v in p.items() if k not in ('kind','generator','surface_model','material','epsilon_r','center','rotation')}
             o.update(shape=p['kind'],position=p.get('center',[0,0,0]),rotation_deg=p.get('rotation',[0,0,0]))
             if p.get('surface_model','insulator')!='insulator':o.update(surface_model=p['surface_model'],boundary_tag=result['surfaces'][p['name']])
             objects.append(o)

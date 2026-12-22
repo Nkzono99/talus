@@ -247,6 +247,30 @@ surface_model='conductor'
         for tag,center in ((100,[.25,.5,.5]),(101,[.75,.5,.5])):
             ids=sorted({v for f,t in faces.items() if t==tag for v in f});self.assertGreater(len(ids),50,tag)
             self.assertLess(float(np.abs(shape_value('sphere',center,.12)(p[ids])).max()),1e-9,tag)
+    def test_permittivity_by_part(self):
+        # A box resting on the ground: the contact between the two dielectrics
+        # has no surface, everything facing the plasma keeps tag 30.
+        text=scene('box',h=.08,ground=True,rotation=(0.,0.,0.),z=.175)
+        plain,_=generate(self.directory,text,'plain')
+        own,resolved=generate(self.directory,text+'epsilon_r=9.0\n','own')
+        self.assertEqual(resolved['options']['-material_epsilon'],'9')
+        self.assertTrue(np.array_equal(plain[1][:,:4],own[1][:,:4]))
+        self.assertEqual(sorted(set(own[1][:,4].tolist())),[1,2,3])
+        self.assertTrue(np.array_equal(plain[1][:,4]==1,own[1][:,4]==1))
+        self.assertEqual(plain[2],own[2])
+        z=own[0][own[1][own[1][:,4]==3][:,:4]][:,:,2]
+        self.assertGreater(float(z.min()),-1e-12)
+        # Equal values share one tag; the mesh does not depend on the value.
+        both=text.replace("name='ground'\n","name='ground'\nepsilon_r=9.0\n")+'epsilon_r=9.0\n'
+        shared,resolved=generate(self.directory,both,'shared')
+        self.assertEqual(sorted(set(shared[1][:,4].tolist())),[1,3])
+        _,other=generate(self.directory,both.replace('9.0','5.0'),'other')
+        self.assertEqual(resolved['cache_key'],other['cache_key'])
+        for bad in ('epsilon_r=0.0\n',"epsilon_r=2.0\n"):
+            path=Path(self.directory)/'bad.toml'
+            path.write_text((text if bad.startswith('epsilon_r=0') else text.replace("surface_model='insulator'","surface_model='conductor'"))+bad)
+            run=subprocess.run([os.environ['TALUS_CASE_TOOL'],str(path)],capture_output=True,text=True)
+            self.assertNotEqual(run.returncode,0);self.assertIn('epsilon_r',run.stderr)
     def test_axis_aligned_features(self):
         for rotation in ((0.,0.,0.),(90.,0.,90.)):
             mesh,_=generate(self.directory,scene('box',h=.065,rotation=rotation))
