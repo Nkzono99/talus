@@ -125,19 +125,19 @@ V3 jitter(const Cell &c, const V3 &x, double fraction, Random &rng) {
   }
   return (fraction * scale) * d;
 }
-long double potential_energy(const Field &f, const Particle &p) {
+long double potential_energy(const Field &f, const Particle &p, double charge) {
   const auto &c = f.mesh.cells[p.cell];
   const auto b = c.barycentric(p.x);
   long double phi = 0;
   for (int k = 0; k < 4; ++k)
     phi += static_cast<long double>(b[k]) * f.potential[c.node[k]];
-  return static_cast<long double>(p.charge) * p.weight * phi;
+  return static_cast<long double>(charge) * p.weight * phi;
 }
-long double particle_kinetic(const Particle &p) {
+long double particle_kinetic(const Particle &p, double mass) {
   long double v2 = 0;
   for (double v : p.v)
     v2 += static_cast<long double>(v) * v;
-  return .5L * p.mass * p.weight * v2;
+  return .5L * mass * p.weight * v2;
 }
 V3 velocity_bin(const V3 &v, const Species &s, const V3 &width) {
   V3 key{};
@@ -275,7 +275,6 @@ void ParticleSet::control_weights(const Field &field, double dt, std::uint64_t s
           auto child = create_particle(ci, si, parent.x, parent.v, parent.weight / number);
           // Retain the parent's unfinished final kick, including a surface/source substep.
           child.end_kick = parent.end_kick;
-          child.segment_electric = parent.segment_electric;
           child.crossings = parent.crossings;
           child.wall_state = parent.wall_state;
           group.push_back(child);
@@ -285,10 +284,10 @@ void ParticleSet::control_weights(const Field &field, double dt, std::uint64_t s
           group[start + j].x = parent.x + d;
           group[start + j + 1].x = parent.x - d;
         }
-        long double du = -potential_energy(field, parent), dk = -particle_kinetic(parent);
+        long double du = -potential_energy(field, parent, charge(parent)), dk = -particle_kinetic(parent, mass(parent));
         for (auto j = start; j < group.size(); ++j) {
-          du += potential_energy(field, group[j]);
-          dk += particle_kinetic(group[j]);
+          du += potential_energy(field, group[j], charge(group[j]));
+          dk += particle_kinetic(group[j], mass(group[j]));
         }
         weight_potential_change += static_cast<double>(du);
         weight_kinetic_change += static_cast<double>(dk);
@@ -352,8 +351,8 @@ void ParticleSet::control_weights(const Field &field, double dt, std::uint64_t s
                 x[d] += static_cast<long double>(p.weight) * p.x[d];
                 v[d] += static_cast<long double>(p.weight) * p.v[d];
               }
-              du -= potential_energy(field, p);
-              dk -= particle_kinetic(p);
+              du -= potential_energy(field, p, charge(p));
+              dk -= particle_kinetic(p, mass(p));
             }
             V3 center{}, mean{}, delta{};
             for (int d = 0; d < 3; ++d) {
@@ -387,9 +386,8 @@ void ParticleSet::control_weights(const Field &field, double dt, std::uint64_t s
               auto p = create_particle(ci, si, center + sign * offset, mean + sign * delta,
                                        static_cast<double>(total / 2));
               p.end_kick = .5 * dt;
-              p.segment_electric = field.electric[ci];
-              du += potential_energy(field, p);
-              dk += particle_kinetic(p);
+              du += potential_energy(field, p, charge(p));
+              dk += particle_kinetic(p, mass(p));
               result.push_back(p);
             }
             ++weight_merges;

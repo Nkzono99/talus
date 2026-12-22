@@ -16,12 +16,12 @@ V3 face_position(const Cell &cell, int face, Random &rng) {
       x = x + weights[j++] * cell.x[i];
   return x;
 }
-void prepare_birth(Particle &p, const Field *field, const V3 &magnetic, double remaining) {
+void prepare_birth(Particle &p, const Field *field, const V3 &magnetic, double charge_mass,
+                   double remaining) {
   p.remaining = remaining;
   if (field) {
-    p.segment_electric = field->electric.at(p.cell);
     p.end_kick = .5 * remaining;
-    p.v = boris_velocity(p.v, p.segment_electric, magnetic, p.charge / p.mass, p.end_kick);
+    p.v = boris_velocity(p.v, field->electric.at(p.cell), magnetic, charge_mass, p.end_kick);
   }
 }
 } // namespace
@@ -82,8 +82,6 @@ Particle ParticleSet::create_particle(int ci, int si, const V3 &x, const V3 &v, 
   p.x = x;
   p.v = v;
   p.weight = weight;
-  p.charge = s.charge;
-  p.mass = s.mass;
   return p;
 }
 void ParticleSet::initialize(Physics model) {
@@ -168,7 +166,7 @@ void ParticleSet::surface_transfer(int ci, int face, const V3 &x, double charge)
 }
 void ParticleSet::emit_electrons(int ci, int face, const V3 &x, double remaining,
                                  double temperature, std::uint64_t number, Random &rng,
-                                 const Field *field, std::vector<Particle> &created, SurfaceEvent kind) {
+                                 const Field *field, std::vector<Flight> &created, SurfaceEvent kind) {
   if (number == 0)
     return;
   const auto &c = mesh.cells.at(ci);
@@ -180,12 +178,12 @@ void ParticleSet::emit_electrons(int ci, int face, const V3 &x, double remaining
   for (std::uint64_t i = 0; i < number; ++i) {
     auto p = create_particle(ci, law.emitted_species, x, incoming_velocity(s, inward, rng),
                              s.macro_weight);
-    surface_transfer(ci, face, x, -p.charge * p.weight);
-    emitted_energy += .5 * p.mass * p.weight * dot(p.v, p.v);
+    surface_transfer(ci, face, x, -charge(p) * p.weight);
+    emitted_energy += .5 * mass(p) * p.weight * dot(p.v, p.v);
     ++emitted;
-    observables.record(c, face, law.emitted_species, kind, p.charge * p.weight);
-    prepare_birth(p, field, physics.magnetic, remaining);
-    created.push_back(p);
+    observables.record(c, face, law.emitted_species, kind, charge(p) * p.weight);
+    prepare_birth(p, field, physics.magnetic, charge_mass(p), remaining);
+    created.push_back({p, field ? field->electric.at(ci) : V3{}});
   }
 }
 void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t step, bool reverse_faces) {
@@ -282,15 +280,15 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
       for (auto &birth : source.births) {
         const auto &s = physics.species[birth.species];
         auto p = create_particle(source.cell, birth.species, birth.x, birth.v, s.macro_weight);
-        birth.charge = p.charge * p.weight;
-        birth.energy = .5 * p.mass * p.weight * dot(p.v, p.v);
+        birth.charge = charge(p) * p.weight;
+        birth.energy = .5 * mass(p) * p.weight * dot(p.v, p.v);
         if (birth.kind != injected_event) {
           const auto tag = c.boundary[source.face];
           if (!floating_charge.count(tag) && tag != 10 && tag != 11)
-            surface_transfer(source.cell, source.face, birth.x, -p.charge * p.weight);
+            surface_transfer(source.cell, source.face, birth.x, -charge(p) * p.weight);
         }
-        observables.record(c, source.face, birth.species, birth.kind, p.charge * p.weight);
-        prepare_birth(p, &field, physics.magnetic, birth.remaining);
+        observables.record(c, source.face, birth.species, birth.kind, charge(p) * p.weight);
+        prepare_birth(p, &field, physics.magnetic, charge_mass(p), birth.remaining);
         particles[next++] = p;
       }
     }
@@ -340,14 +338,13 @@ std::array<double, 2> ParticleSet::finish_step(const Field &field) {
     for (auto i = block * block_size; i < end; ++i) {
       auto &p = particles[i];
       require(p.remaining == 0, "Cannot finish a particle still in flight");
-      p.v = boris_velocity(p.v, field.electric.at(p.cell), physics.magnetic, p.charge / p.mass,
+      p.v = boris_velocity(p.v, field.electric.at(p.cell), physics.magnetic, charge_mass(p),
                            p.end_kick);
       p.end_kick = 0;
-      p.segment_electric = {};
       p.wall_state = -1;
       require(is_finite(dot(p.v, p.v)), "Nonfinite particle velocity");
-      sum[0] += p.weight * p.charge;
-      sum[1] += .5 * p.mass * p.weight * dot(p.v, p.v);
+      sum[0] += p.weight * charge(p);
+      sum[1] += .5 * mass(p) * p.weight * dot(p.v, p.v);
     }
   }, 0);
   std::array<double, 2> result{};

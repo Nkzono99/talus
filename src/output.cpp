@@ -151,7 +151,7 @@ void write_output(const Mesh &m, const Field &f, const ParticleSet &p, const std
   for (const auto &a : p.particles) {
     particles << a.id << ',' << a.species << ',' << m.cells[a.cell].id << ',' << a.x[0] << ','
               << a.x[1] << ',' << a.x[2] << ',' << a.v[0] << ',' << a.v[1] << ',' << a.v[2] << ','
-              << a.weight << ',' << a.charge << ',' << a.mass << '\n';
+              << a.weight << ',' << p.charge(a) << ',' << p.mass(a) << '\n';
     particles.flush();
   }
   particles.close();

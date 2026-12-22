@@ -171,7 +171,7 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
     if (!(std::min({w[0], w[1], w[2], w[3]}) >= -1e-9))
       require(*std::min_element(w.begin(), w.end()) >= -cell.barycentric_tolerance(p.x, 1e-9),
               "Particle outside its owning cell during deposition");
-    const double q = p.weight * p.charge;
+    const double q = p.weight * charge(p);
     for (int i = 0; i < 4; ++i) sum[i] += q * w[i];
     if (moments) {
       auto *m = moments->data() + (c * ns + p.species) * 7;
@@ -216,7 +216,7 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
 void ParticleSet::kick(const Field &field, double dt) {
   parallel_for(particles.size(), [&](std::size_t i) {
     auto &p = particles[i];
-    p.v = boris_velocity(p.v, field.electric.at(p.cell), physics.magnetic, p.charge / p.mass, dt);
+    p.v = boris_velocity(p.v, field.electric.at(p.cell), physics.magnetic, charge_mass(p), dt);
     require(is_finite(dot(p.v, p.v)), "Nonfinite particle velocity");
   });
 }
@@ -236,17 +236,17 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
   auto &clock = phase_clock();
   std::vector<ParticleWallState> walls;
   std::vector<int> free_walls;
-  std::vector<Particle> active;
+  std::vector<Flight> active;
   require(kick_count <= particles.size() && (kick_count == 0 || field), "Invalid initial kick range");
   // Finish migration to the next surface event before assigning secondary IDs.
   // Each generation then consumes cell birth counters in parent-ID order,
   // independent of rank ownership, arrival order, and OpenMP scheduling.
   const bool ordered_births = std::any_of(physics.surfaces.begin(), physics.surfaces.end(),
       [](const auto &entry) { return entry.second.yield_max > 0; });
-  struct Event { Particle particle; int face; };
+  struct Event { Flight particle; int face; };
   struct WallPacket { std::uint64_t id; ParticleWallState wall; };
   std::vector<Event> deferred;
-  auto handle = [&](Particle p, int face, std::vector<Particle> &retry) {
+  auto handle = [&](Flight p, int face, std::vector<Flight> &retry) {
     auto wall = p.wall_state < 0 ? ParticleWallState{} : walls.at(p.wall_state);
     auto release_wall = [&]() {
       if (p.wall_state >= 0) free_walls.push_back(p.wall_state);
@@ -289,7 +289,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
         // from its endpoint; no fictitious surface event beyond that edge.
         p.segment_electric = field->electric.at(p.cell);
         p.end_kick = .5 * p.remaining;
-        p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, p.charge / p.mass,
+        p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, charge_mass(p),
                              p.end_kick);
         retry_particle();
         return;
@@ -308,7 +308,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
     const int boundary = c.boundary[face];
     const auto hit_velocity = field
                                   ? boris_velocity(p.v, p.segment_electric, physics.magnetic,
-                                                   p.charge / p.mass, p.end_kick - p.remaining)
+                                                   charge_mass(p), p.end_kick - p.remaining)
                                   : p.v;
     // A different wall may interrupt a hop. Its event uses the elapsed hop
     // time, then restores the unspent part of the full timestep.
@@ -323,12 +323,12 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
     require(wall.zero_elapsed_hits < 16,
             "Zero-elapsed surface re-hit loop after reflection; hop/slide invariant failed");
     wall.last_hit_remaining = p.remaining;
-    const double hit_energy = .5 * p.mass * dot(hit_velocity, hit_velocity);
+    const double hit_energy = .5 * mass(p) * dot(hit_velocity, hit_velocity);
     if (physics.reservoir(boundary)) {
-      external_charge -= p.charge * p.weight;
+      external_charge -= charge(p) * p.weight;
       external_energy -= hit_energy * p.weight;
       ++escaped;
-      observables.record(c, face, p.species, escaped_event, p.charge * p.weight);
+      observables.record(c, face, p.species, escaped_event, charge(p) * p.weight);
       release_wall();
       return;
     }
@@ -353,16 +353,16 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
       reflection_heat += law.energy_loss * hit_energy * p.weight;
       p.v = std::sqrt(1 - law.energy_loss) * p.v;
       ++reflected;
-      observables.record(c, face, p.species, reflected_event, p.charge * p.weight);
+      observables.record(c, face, p.species, reflected_event, charge(p) * p.weight);
       if (field) {
         const auto reflected_velocity = p.v;
         p.segment_electric = field->electric.at(p.cell);
         p.end_kick = .5 * p.remaining;
-        p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, p.charge / p.mass,
+        p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, charge_mass(p),
                              p.end_kick);
         if (dot(p.v, normal) > 0 && p.remaining > 0) {
           const double u = -dot(reflected_velocity, normal);
-          const double acceleration = p.charge / p.mass * dot(p.segment_electric, normal);
+          const double acceleration = charge_mass(p) * dot(p.segment_electric, normal);
           const double tau = acceleration > 0 ? 2 * u / acceleration : 0;
           wall.wall_normal = normal;
           if (acceleration > 0 && u > 0 && tau >= 1e-6 * dt &&
@@ -371,10 +371,10 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
             p.remaining = tau;
             p.end_kick = .5 * tau;
             p.v = boris_velocity(reflected_velocity, p.segment_electric, physics.magnetic,
-                                 p.charge / p.mass, p.end_kick);
+                                 charge_mass(p), p.end_kick);
             p.v = p.v - dot(p.v, normal) * normal;
             wall.hop_velocity = boris_velocity(reflected_velocity, p.segment_electric,
-                                            physics.magnetic, p.charge / p.mass, tau);
+                                            physics.magnetic, charge_mass(p), tau);
             // E sets the parabolic normal return. For B != 0 retain the
             // Boris tangent update, with the prescribed normal return u.
             if (dot(physics.magnetic, physics.magnetic) > 0)
@@ -385,7 +385,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
           } else {
             const double vn = dot(p.v, normal);
             p.v = p.v - vn * normal;
-            sliding_heat += .5 * p.mass * p.weight * vn * vn;
+            sliding_heat += .5 * mass(p) * p.weight * vn * vn;
             wall.wall_mode = 2;
             ++surface_slides;
           }
@@ -394,8 +394,8 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
       p.random_state = rng.state();
       retry_particle();
     } else {
-      surface_transfer(p.cell, face, p.x, p.charge * p.weight);
-      observables.record(c, face, p.species, absorbed_event, p.charge * p.weight);
+      surface_transfer(p.cell, face, p.x, charge(p) * p.weight);
+      observables.record(c, face, p.species, absorbed_event, charge(p) * p.weight);
       if (boundary == 10 || boundary == 11)
         ++electrode_hits;
       else
@@ -404,7 +404,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
       release_wall();
     }
   };
-  auto route = [&](const Particle &p, int face, std::vector<Particle> &retry) {
+  auto route = [&](const Flight &p, int face, std::vector<Flight> &retry) {
     const bool hop_end = face < 0 && p.wall_state >= 0 &&
                          walls.at(p.wall_state).wall_mode == 1;
     if (ordered_births && ((face >= 0 && face < 4) || hop_end))
@@ -416,11 +416,11 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
   // finished ones close up in place, migrants are queued, and only the sparse
   // surface events reach the ordered serial handler. Fixed input blocks keep
   // the order of all three independent of the OpenMP schedule.
-  auto trace_batch = [&](std::vector<Particle> &input, bool resident, auto &&prepare) {
+  auto trace_batch = [&](auto &input, bool resident, auto &&prepare) {
     struct Block {
       std::size_t begin = 0, end = 0;
       std::vector<Event> events;
-      RecordExchange<Particle> queue;
+      RecordExchange<Flight> queue;
     };
     std::vector<Block> blocks(static_cast<std::size_t>(thread_count()));
     clock.enter(Phase::trace);
@@ -431,15 +431,15 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
       const auto end = input.size() * (b + 1) / blocks.size();
       for (auto i = block.begin; i < end; ++i) {
         auto &p = input[i];
-        prepare(p, i);
+        const V3 electric = prepare(p, i);
         const int face = trace_to_event(p, mesh, walls);
         if (face < 0) {
           if (block.end != i) input[block.end] = p;
           ++block.end;
         } else if (face >= 4)
-          queue.push(p, face - 4);
+          queue.push({p, electric}, face - 4);
         else
-          block.events.push_back({p, face});
+          block.events.push_back({{p, electric}, face});
       }
     }, 0);
     clock.enter(Phase::route);
@@ -463,7 +463,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
         outgoing.destinations.insert(outgoing.destinations.end(), block.queue.destinations.begin(),
                                      block.queue.destinations.end());
       }
-    std::vector<Particle> retry;
+    std::vector<Flight> retry;
     for (const auto &block : blocks)
       for (const auto &event : block.events) route(event.particle, event.face, retry);
     return retry;
@@ -480,16 +480,18 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
           p.end_kick = 0;
           p.wall_state = -1;
         }
+        // A prepared birth starts in its birth cell, like every resident.
+        const V3 electric = field ? field->electric.at(p.cell) : V3{};
         if (i < kick_count) {
-          p.segment_electric = field->electric.at(p.cell);
           p.end_kick = .5 * dt;
-          p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, p.charge / p.mass, .5 * dt);
+          p.v = boris_velocity(p.v, electric, physics.magnetic, charge_mass(p), .5 * dt);
         }
+        return electric;
       });
     }
     while (!active.empty()) {
       if (walls.empty()) {
-        active = trace_batch(active, false, [](Particle &, std::size_t) {});
+        active = trace_batch(active, false, [](Flight &p, std::size_t) { return p.segment_electric; });
         continue;
       }
       std::vector<int> terminal(active.size());
@@ -503,7 +505,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
         if (terminal[i] < 0 && (active[i].wall_state < 0 ||
             walls.at(active[i].wall_state).wall_mode != 1)) ++completed;
       particles.reserve(particles.size() + completed);
-      std::vector<Particle> retry;
+      std::vector<Flight> retry;
       for (std::size_t i = 0; i < active.size(); ++i)
         route(active[i], terminal[i], retry);
       active.swap(retry);
@@ -558,7 +560,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
 double ParticleSet::plasma_charge() const {
   double q = 0;
   for (const auto &p : particles)
-    q += p.weight * p.charge;
+    q += p.weight * charge(p);
   return global_sum(q, mesh.comm);
 }
 double ParticleSet::surface_charge() const {
@@ -578,7 +580,7 @@ std::map<int, double> ParticleSet::body_charges() const {
 double ParticleSet::kinetic_energy() const {
   double k = 0;
   for (const auto &p : particles)
-    k += .5 * p.mass * p.weight * dot(p.v, p.v);
+    k += .5 * mass(p) * p.weight * dot(p.v, p.v);
   return global_sum(k, mesh.comm);
 }
 std::uint64_t ParticleSet::count() const {

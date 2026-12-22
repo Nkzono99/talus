@@ -211,7 +211,7 @@ void source_order(MPI_Comm comm) {
     const auto &a = serial.particles[i], &b = reversed.particles[i];
     same = a.id == b.id && a.random_state == b.random_state && a.x == b.x && a.v == b.v &&
            a.species == b.species && a.cell == b.cell && a.remaining == b.remaining &&
-           a.end_kick == b.end_kick && a.segment_electric == b.segment_electric;
+           a.end_kick == b.end_kick;
     fingerprint ^= a.id * 0x9e3779b97f4a7c15ULL ^ a.random_state[0] ^ a.random_state[1];
   }
   const auto count = serial.count();
@@ -221,8 +221,8 @@ void source_order(MPI_Comm comm) {
   // finalization; parallel workers must not change the addition order.
   double external = 0, electrode = 0;
   for (const auto &p : serial.particles) {
-    if (p.x[2] > .5) external += p.charge * p.weight;
-    else electrode += -p.charge * p.weight;
+    if (p.x[2] > .5) external += serial.charge(p) * p.weight;
+    else electrode += -serial.charge(p) * p.weight;
   }
   check(serial.external_charge == external && serial.electrode_charge == electrode,
         "source scalar charge ledgers follow the canonical birth stream", comm);
@@ -248,9 +248,8 @@ void particle_passes(MPI_Comm comm) {
 #endif
   // Independent unfused first half kick; includes cross-cell/rank trajectories.
   for (auto &p : reference.particles) {
-    p.segment_electric = a.electric.at(p.cell);
     p.end_kick = .5 * dt;
-    p.v = boris_velocity(p.v, p.segment_electric, reference.physics.magnetic, p.charge / p.mass, .5 * dt);
+    p.v = boris_velocity(p.v, a.electric.at(p.cell), reference.physics.magnetic, reference.charge_mass(p), .5 * dt);
     p.remaining = dt; p.crossings = 0; p.wall_state = -1;
   }
   reference.drift(dt, true, &a);

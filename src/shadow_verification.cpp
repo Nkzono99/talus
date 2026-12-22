@@ -153,7 +153,7 @@ void distributed(MPI_Comm comm) {
   ParticleSet p(m); p.configure(model);
   double floor = 0, full = 0;
   std::uint64_t fingerprint = 0;
-  bool good = sizeof(Particle) == 152;
+  bool good = sizeof(Particle) == 112;
   for (const auto &c : m.cells) for (int f = 0; f < 4; ++f) {
     if (!observable_face(c,f) || c.boundary[f] != 30) continue;
     const auto t = shadow_triangle(c,f);
