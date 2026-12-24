@@ -16,6 +16,7 @@ struct FieldOptions {
   std::vector<int> reservoir_tags{};
   bool warm_start = false; // Runtime solver policy; appended to preserve aggregate initializers.
   std::vector<double> material_epsilon{}; // Relative permittivity of volume tags 3, 4, ...
+  int plane_tag = 0; // Reservoir potential that set_plane_potential may change during the run; 0: none
 };
 class Exterior;
 class Field {
@@ -71,7 +72,16 @@ public:
   void restore_potential();
   double energy() const;
   double load_sum() const;
+  // Potential of options.plane_tag for the following solves.
+  void set_plane_potential(double value);
+  // Integral of the outward normal field over that plane, from the nodal balance of the last
+  // solve: the charge next to the plane is included, so no extrapolation is needed. Collective.
+  double plane_flux() const;
 private:
+  std::vector<PetscInt> plane_nodes; // sorted geometric ids of the whole plane
+  std::vector<std::size_t> plane_entries; // 4 * cell + corner of the local cells that touch it
+  std::vector<PetscInt> plane_owned;
+  Vec plane_lift = nullptr, fixed_lift = nullptr; // per unit plane potential, and of the other electrodes
   std::vector<std::size_t> node_offsets, node_entries;
 };
 } // namespace ps

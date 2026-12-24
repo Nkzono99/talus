@@ -26,18 +26,23 @@ jobs:
         shell: bash -el {0}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Nkzono99/sheath-model
+          ref: v0.15.0
+          path: sheath-model
       - uses: mamba-org/setup-micromamba@v2
         with:
           environment-name: talus
           cache-environment: true
           create-args: >-
-            python=3.12 cmake make pkg-config cxx-compiler c-compiler openmpi
+            python=3.12 cmake make pkg-config cxx-compiler c-compiler fortran-compiler openmpi
             petsc=3.22.*=real* hdf5=*=mpi_openmpi* openssl
             numpy h5py matplotlib-base pillow jsonschema python-gmsh
       - name: Build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=mpicxx -DCMAKE_C_COMPILER=mpicc \
-            -DPETSC_DIR="$CONDA_PREFIX" -DPython3_EXECUTABLE="$(command -v python)"
+            -DTALUS_SHEATH_MODEL="$PWD/sheath-model" -DPETSC_DIR="$CONDA_PREFIX" -DPython3_EXECUTABLE="$(command -v python)"
           cmake --build build -j4
       - name: Generated reference and mutation list are up to date
         run: |

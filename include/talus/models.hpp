@@ -18,7 +18,7 @@ struct Species {
 };
 struct Reservoir {
   std::optional<double> potential;
-  bool density_matched = false;
+  bool density_matched = false, outer_sheath = false;
   double layer_width = 1, layer_offset = 0, tau = 100, max_scale = 100;
 };
 struct SurfaceLaw {
@@ -40,6 +40,27 @@ struct WeightControl {
   std::vector<int> surface_tags; // Empty: all plasma cells; otherwise center-to-triangle distance.
   void validate(const std::vector<Species> &) const;
 };
+// Coupling of the outer_sheath reservoir to a one-dimensional sheath above it (outer_sheath.hpp).
+// Normalized units; an empty value stands for the default written next to it.
+struct SheathOptions {
+  std::string outer_model = "zhao", closure = "combined", initial_branch = "auto", initial_order;
+  double reference_density_m3 = 0, reference_temperature_ev = 0; // the units behind the normalization
+  int electron_species = 0, ion_species = 1;
+  int update_interval = 2000, update_start = 0; // steps
+  bool init_from_profile = true, barrier_reflection = true, reservoir_injection = true;
+  double height = 0; // of the plane above the surface; 0: plasma volume / plane area
+  double initial_emission_density = 0, initial_emission_temperature = 0; // 0: from the surface laws
+  double column_height = 0;
+  double ion_pressure_factor = 1, upstream_band_tolerance = 0;
+  double source_relaxation = .5, field_relaxation = .3, potential_relaxation = .5;
+  double current_sigma = .02, combined_max_chi2 = 10, hold_chi_j = 3;
+  int hold_max_windows = 10;
+  std::optional<double> upstream_field_floor; // .002 V/m
+  std::optional<double> field_sigma;          // .005 V/m
+  std::optional<double> scan_span, scan_step, max_step; // .6, .01, .1 V
+  void validate() const;
+};
+inline constexpr const char *sheath_models[] = {"zhao", "crossflow", "rarefaction", "finite_column", "presheath"};
 struct Physics {
   WeightControl weights;
   bool equal_weight = true;
@@ -51,10 +72,12 @@ struct Physics {
   std::map<int, SurfaceLaw> surfaces;
   std::map<int, double> floating; // tag -> initial total charge, normalized units
   std::map<int, Reservoir> reservoirs;
+  SheathOptions sheath;
   V3 magnetic{}; // Uniform, fixed B, in me/(e*t0).
   std::uint64_t seed = 42;
   SurfaceLaw surface(int tag) const;
   bool reservoir(int tag) const;
+  int sheath_tag() const; // the outer_sheath reservoir, or 0
   void validate() const;
   std::string options() const;
 };
@@ -71,6 +94,10 @@ V3 maxwell_velocity(const Species &, Random &);
 // inward must be a unit normal; diagonal Cartesian covariance T_i/m.
 double incoming_flux(const Species &, const V3 &inward);
 V3 incoming_velocity(const Species &, const V3 &inward, Random &);
+// The same distribution given its speed along inward.
+V3 velocity_at_normal_speed(const Species &, const V3 &inward, double speed, Random &);
+double normal_temperature(const Species &, const V3 &direction);
+double flux_speed(double mean, double sigma, Random &);
 V3 cosine_direction(const V3 &inward, Random &);
 std::uint64_t stochastic_count(double expected, Random &);
 } // namespace ps

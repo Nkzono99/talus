@@ -1,0 +1,82 @@
+#:schema ../schemas/talus.schema.json
+# 平らな月面と太陽風。箱の上端（高さ 12 m）を、その上に続く 1 次元シースの解につなぐ。
+# TALUS_SHEATH_MODEL を付けた build が要る（docs/reservoirs.md「上端を外側のシースにつなぐ」）。
+[normalization]
+number_density_cm3 = 8.7
+temperature_ev = 12.0
+
+[run]
+dt = 0.02
+steps = 40000
+
+[domain]
+box_min_m = [0.0, 0.0, -2.0]
+box_max_m = [3.0, 3.0, 12.0]
+periodic_axes = ["x", "y"]
+
+[mesh]
+mode = "kuhn"
+surface_size_m = 0.5
+bulk_size_m = 1.0
+
+[mesh.boundary_models]
+bottom = "wall"
+
+[[mesh.parts]]
+kind = "ground"
+name = "regolith"
+
+[[particles.species]]
+name = "electron"
+charge_e = -1.0
+mass_me = 1.0
+[particles.species.distribution]
+number_density_cm3 = 8.7
+temperature_ev = 12.0
+drift_velocity_m_s = [0.0, 0.0, -4.68e5]
+[particles.species.sampling]
+ppc = 16
+[particles.species.inflow]
+surfaces = ["top"]
+
+[[particles.species]]
+name = "ion"
+charge_e = 1.0
+mass_me = 1836.15
+[particles.species.distribution]
+number_density_cm3 = 8.7
+temperature_ev = 0.0
+drift_velocity_m_s = [0.0, 0.0, -4.68e5]
+[particles.species.sampling]
+ppc = 16
+[particles.species.inflow]
+surfaces = ["top"]
+
+[[particles.species]]
+name = "photoelectron"
+charge_e = -1.0
+mass_me = 1.0
+[particles.species.distribution]
+number_density_cm3 = 0.0
+temperature_ev = 2.2
+[particles.species.sampling]
+ppc = 0
+particles_per_reference_volume = 16
+reference_volume_m3 = 0.1
+
+[surfaces.regolith.emission]
+species = "photoelectron"
+current_density_a_m2 = 2.55e-6
+temperature_ev = 2.2
+sun_direction = [0.0, 0.0, -1.0]
+
+[particles.reservoir.top]
+mode = "outer_sheath"
+
+[sheath]
+outer_model = "zhao"
+update_interval_steps = 1000
+update_start_step = 1000
+
+[output]
+every = 10000

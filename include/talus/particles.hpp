@@ -4,6 +4,7 @@
 #include "surface.hpp"
 #include "averages.hpp"
 #include "distributed.hpp"
+#include "outer_sheath.hpp"
 
 namespace ps {
 struct Particle {
@@ -45,6 +46,11 @@ struct ReservoirLayer {
     return c.material == 1 && distance >= offset && distance < offset + width;
   }
 };
+// The plane formed by all faces of an open tag; fails unless they are coplanar exterior plasma faces.
+struct OpenPlane {
+  V3 point{}, outward{};
+};
+OpenPlane open_plane(const Mesh &, int tag, const std::string &purpose);
 struct ParticleSet {
   const Mesh &mesh;
   std::vector<Particle> particles;
@@ -66,6 +72,7 @@ struct ParticleSet {
   // Replicated scalar controller state; independent of cell/rank ownership.
   std::map<std::pair<int, int>, ReservoirFeedback> reservoir_feedback; // (tag,species)
   std::map<int, ReservoirLayer> reservoir_layers;
+  std::unique_ptr<OuterSheath> sheath; // set by configure when a reservoir is an outer_sheath
   SurfaceObservables observables;
   ExponentialAverages averages;
   ChargeSum electrode_charge, external_charge;

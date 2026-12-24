@@ -19,6 +19,7 @@ ctest --output-on-failure             # 全部（slow を含む）
 | `floating_mpi4` | 浮遊導体の容量、周期、電荷の収支、再開 |
 | `hybrid_mpi2_omp4` | thread の数によらない結果、分散した格子の生成 |
 | `io_mpi4`、`weights_mpi2_omp4`、`averages_*` | HDF5 と再開、粒子の分割と併合、時間平均 |
+| `sheath_serial`、`_mpi4` | 外側のシースとの接合。流入の分布、面で戻る条件、面の電場、更新、再開（`TALUS_SHEATH_MODEL` を付けた build だけ） |
 | `case_*` | ケースの読み取り、単位、エラー |
 | `builtin_*`、`python_geometry`、`python_terrain` | 格子の生成 |
 | `python_package`、`python_sheath_reservoir` | Python の解析、流入の準備 |
@@ -40,12 +41,13 @@ CMake に `-DPython3_EXECUTABLE=... -DTALUS_PYTHON_FIXTURES=...` で渡す。見
 
 ## 変異テスト
 
-試験が誤りを見つけられるかを、わざと壊したコードで確かめる。`tests/physics_mutants.py` に、符号の取り違えや項の抜けなど 122 か所を定義してある。
+試験が誤りを見つけられるかを、わざと壊したコードで確かめる。`tests/physics_mutants.py` に、符号の取り違えや項の抜けなど 135 か所を定義してある。
 
 ```bash
 python3 -B tests/mutation_campaign.py --check              # 置き換える場所が今のコードに 1 つずつあるか（数秒）
 python tests/mutation_campaign.py --work DIR               # 全部。build と試験を繰り返す
 python tests/mutation_campaign.py --work DIR --only M04 N16
+python tests/mutation_campaign.py --work DIR --sheath-model /path/to/sheath-model   # S01〜S13 も試す
 ```
 
 - コードの写しに 1 つずつ変異を入れ、build して試験を流す。どの試験も落ちなければ、その誤りは見逃される
@@ -60,6 +62,7 @@ python tests/mutation_campaign.py --work DIR --only M04 N16
 ```bash
 export TALUS_PYTHON=/path/to/venv/bin/python TALUS_FIXTURES=/path/to/fixtures
 export PETSC_DIR=/path/to/optimized-petsc                  # 省略すると module の PETSc
+export TALUS_SHEATH_MODEL=/path/to/sheath-model             # 省略すると外側のシースの試験を飛ばす
 sbatch -p gr10451a -t 0:40:00 --rsc p=32:t=1:c=1 -o check.log \
   scripts/check_all_kudpc.sh "$PWD" /shared/check HEAD     # 続けて ctest の引数を渡せる
 ```
