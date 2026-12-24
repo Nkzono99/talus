@@ -131,6 +131,8 @@ P2のP201〜P210はghost寄与の欠落、reverse scatterのADD/INSERT取り違�
 cell indexの粒子重複、融合診断の速度・macro weight欠落、初段kick欠落、
 出生確定時の飛行時間欠落、移送bucketの粒子取り違え、外部電荷・floating放出電荷の符号を破壊する。
 campaignのhybrid検査は2 MPI ranks × 4 OpenMP threadsで新しい並列経路を通す。
+V01〜V05はAVX-512の粒子カーネルを壊す。AVX-512のある計算機ではscalar版の飛翔・割り付け・半kickがふだん走らないので、
+scalar側を壊すN32・M10・M17・P204〜P206も、両者をビット単位で比べる `-verify` が受け持つ。AVX-512の無い計算機ではV01〜V04は検出できない。
 floating検査は吸収と放出の各直後に符号付き電荷変化を照合し、相殺後の台帳だけを検査しない。
 EMAはalpha/減衰/W/Kdt、各粒子モーメントのmacro weight・体積・数密度除算、中心分散・質量、
 面流束の時間・面積・未更新stepの電荷、sigma符号、consistent/raw fluxの取り違えを個別に破壊する。

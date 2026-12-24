@@ -174,6 +174,32 @@ SEEを使わない計算にこのイベント同期は追加しない。
 
 「後」は `cases/production.opts` の GAMG の設定を含む。設定を既定のままにすると U1 54.6、Fine 96.7。
 
+## AVX-512 の粒子カーネル
+
+AVX-512（F、DQ、VL）のある CPU では、飛翔・割り付け・最後の半 kick を粒子 8 個ずつ処理する（`src/particle_kernels.cpp`）。
+CPU は実行時に調べるので、実行ファイルは 1 つでよい。使ったほうは `run_config.txt` の `particle_kernels`（`avx512` か `scalar`）に出る。
+`-particle_simd false` で止められる。
+
+- 演算とその順序は scalar 版と同じで、積和（FMA）は使わない。1 rank の結果はビット単位で一致する。`-verify` が両方を走らせて比べる。
+- 壁、周期面、rank 境界、面の許容幅に入った粒子は、その場の状態で scalar の `trace_to_event` に渡す。検査と許容は 1 か所のまま。
+- 割り付けは 1 thread で、時間平均の moment を取らない step だけ。割り付けと半 kick は種が 8 以下、半 kick は磁場のないときだけ。ほかは scalar 版が動く。
+- コンパイラの自動ベクトル化はこのファイルでは止める。icpx 2023.2 は行の読み込みを gather に変え、半 kick が scalar 版より遅くなった。
+
+2026-12-24 の前後（b549dfa と 5958898、icpx 2023.2）。上の表と同じ state・32 rank・1ノード・測り方で、同じ job で2回ずつ。
+内訳は速いほうの回、ms/step、rank の平均。
+
+| 段階 | U1（12万セル）前 | 後 | Fine（79万セル）前 | 後 |
+|---|---:|---:|---:|---:|
+| 飛翔（trace） | 21.6 | 17.4 | 42.3 | 25.3 |
+| 振り分けと交換（route、exchange） | 7.7 | 6.5 | 8.7 | 6.3 |
+| 割り付け（accumulate、assemble） | 6.9 | 5.1 | 9.4 | 7.5 |
+| kick | 5.4 | 4.7 | 6.1 | 5.2 |
+| そのほか | 7.9 | 7.8 | 20.8 | 21.1 |
+| 合計（2回） | 49.5、52.0 | 41.5、41.9 | 87.3、89.1 | 65.4、65.8 |
+
+1 コアの 1 粒子あたりの時間は `particle_benchmark`（`cmake --build build --target particle_benchmark`）で測る。Xeon Gold 6346 では
+飛翔が 91 → 48 ns（1 step に 2.2 セル、セルあたり 14 粒子）、67 → 37 ns（1.6 セル、120 粒子）だった。
+
 ## rank 境界のセルの写し
 
 `-halo_layers N`（既定 4）は、担当区間の外側 N 層のセルの形と隣接関係を各 rank に写しておく。
