@@ -2,6 +2,7 @@
 #include "case_internal.hpp"
 #include "talus/options.hpp"
 #include "talus/balance.hpp"
+#include "talus/log_files.hpp"
 #include "talus/output.hpp"
 #include "talus/parallel.hpp"
 #include "talus/particle_kernels.hpp"
@@ -631,18 +632,18 @@ int main(int argc, char **argv) {
       const double setup_seconds = ps::global_max(MPI_Wtime() - start, mesh.comm);
       if (rank == 0)
         std::filesystem::create_directories(output);
-      std::ofstream diagnostic, balance_log, surface_log, reservoir_log, phase_log;
+      ps::LogFiles logs;
+      std::ostream none(nullptr); // only rank 0 has logs
+      std::ostream *diagnostic = &none, *balance_log = &none, *surface_log = &none, *reservoir_log = &none, *phase_log = &none;
       std::uint64_t rebalances = initial_balance.changed ? 1 : 0;
       std::uint64_t moved_cells = initial_balance.moved_cells,
                     moved_particles = initial_balance.moved_particles;
       const auto log_balance = [&](int step, const ps::BalanceResult &result) {
         if (rank == 0) {
-          balance_log << step << ',' << result.changed << ',' << result.before.work_imbalance << ','
+          *balance_log << step << ',' << result.changed << ',' << result.before.work_imbalance << ','
                       << result.after.work_imbalance << ',' << result.before.particle_imbalance
                       << ',' << result.after.particle_imbalance << ',' << result.moved_cells << ','
                       << result.moved_particles << ',' << result.seconds << '\n';
-          balance_log.flush();
-          ps::require(bool(balance_log), "Load balance log write failed");
         }
       };
       if (rank == 0) {
@@ -700,35 +701,30 @@ int main(int argc, char **argv) {
         }
         case_args.write_resolved(output, !input.empty()?input:!mesh_state.empty()?mesh_state:restart);
         ps::require(bool(physics_config), "Physics configuration write failed");
-        diagnostic.open(output + "/diagnostics.csv");
+        diagnostic = &logs.open(output + "/diagnostics.csv");
         if (!particles.reservoir_feedback.empty()) {
-          reservoir_log.open(output + "/reservoir.csv");
-          ps::require(bool(reservoir_log), "Cannot write reservoir diagnostics CSV");
-          reservoir_log << std::setprecision(17)
+          reservoir_log = &logs.open(output + "/reservoir.csv");
+          *reservoir_log << std::setprecision(17)
                         << "step,time,tag,species,updates,sample_time,measured_density,target_density,log_scale,flux_scale,layer_volume,saturated\n";
         }
         if (phase_every > 0) {
-          phase_log.open(output + "/phases.csv");
-          ps::require(bool(phase_log), "Cannot write phase times CSV");
-          phase_log << "step,steps,ranks";
+          phase_log = &logs.open(output + "/phases.csv");
+          *phase_log << "step,steps,ranks";
           for (int i = 0; i < ps::phase_count; ++i)
-            phase_log << ',' << ps::phase_name(i) << "_mean," << ps::phase_name(i) << "_max";
-          phase_log << '\n';
+            *phase_log << ',' << ps::phase_name(i) << "_mean," << ps::phase_name(i) << "_max";
+          *phase_log << '\n';
         }
-        surface_log.open(output + "/surface.csv");
-        ps::require(bool(surface_log), "Cannot write surface observables CSV");
-        ps::require(bool(diagnostic), "Cannot write diagnostics");
-        diagnostic << std::setprecision(17);
-        diagnostic << "step,time,particles,q_plasma,q_surface,q_electrode,charge_defect,kinetic_"
+        surface_log = &logs.open(output + "/surface.csv");
+        *diagnostic << std::setprecision(17);
+        *diagnostic << "step,time,particles,q_plasma,q_surface,q_electrode,charge_defect,kinetic_"
                       "energy,field_energy,absorbed_kinetic_energy,ksp_iterations,poisson_relative_"
                       "residual,solve_seconds,drift_seconds,q_external,external_energy,emitted_"
                       "energy,reflection_heat,q_background,surface_hops,surface_slides,sliding_heat";
         for (const auto &body : field.floating_charge)
-          diagnostic << ",floating_" << body.first << "_charge,floating_" << body.first << "_potential";
-        diagnostic << ",weight_splits,weight_children,weight_merges,weight_removed,weight_potential_change,weight_kinetic_change\n";
-        balance_log.open(output + "/load_balance.csv");
-        ps::require(bool(balance_log), "Cannot write load balance log");
-        balance_log << std::setprecision(17)
+          *diagnostic << ",floating_" << body.first << "_charge,floating_" << body.first << "_potential";
+        *diagnostic << ",weight_splits,weight_children,weight_merges,weight_removed,weight_potential_change,weight_kinetic_change\n";
+        balance_log = &logs.open(output + "/load_balance.csv");
+        *balance_log << std::setprecision(17)
                     << "step,changed,work_before,work_after,particles_before,particles_after,"
                        "moved_cells,moved_particles,seconds\n";
         std::cout << "mesh: " << mesh.global_cells << " cells, " << mesh.global_nodes << " nodes, "
@@ -813,7 +809,7 @@ int main(int argc, char **argv) {
         ps::require(std::abs(field.load_sum() - qp - qs) < 1e-10 * charge_scale,
                     "Deposited charge mismatch");
         if (rank == 0) {
-          diagnostic << step << ',' << step * dt << ',' << count << ',' << qp << ',' << qs << ','
+          *diagnostic << step << ',' << step * dt << ',' << count << ',' << qp << ',' << qs << ','
                      << qe << ',' << defect << ',' << kinetic << ',' << energy << ',' << absorbed
                      << ',' << field.iterations << ',' << field.relative_residual << ','
                      << solve_time << ',' << drift_time << ',' << q_external << ','
@@ -821,33 +817,30 @@ int main(int argc, char **argv) {
                      << field.neutralizing_charge << ',' << hop_events[0] << ',' << hop_events[1]
                      << ',' << sliding_heat;
           for (const auto &body : field.floating_charge)
-            diagnostic << ',' << body.second << ',' << field.floating_potential.at(body.first);
-          for(auto count:weight_counts) diagnostic << ',' << count;
-          diagnostic << ',' << weight_du << ',' << weight_dk;
-          diagnostic << '\n';
-          diagnostic.flush();
-          ps::require(bool(diagnostic), "Diagnostics write failed");
+            *diagnostic << ',' << body.second << ',' << field.floating_potential.at(body.first);
+          for(auto count:weight_counts) *diagnostic << ',' << count;
+          *diagnostic << ',' << weight_du << ',' << weight_dk;
+          *diagnostic << '\n';
           for (const auto &entry : particles.reservoir_feedback) {
             const auto [tag, si] = entry.first;
             const auto &state = entry.second;
             const auto &s = particles.physics.species[si];
-            reservoir_log << step << ',' << step * dt << ',' << tag << ',' << si << ','
+            *reservoir_log << step << ',' << step * dt << ',' << tag << ',' << si << ','
                           << state.updates << ',' << (state.updates ? (step - 1) * dt : 0) << ','
                           << state.measured_density << ',' << s.inflow_target_density.value_or(s.inflow().density)
                           << ',' << state.log_scale << ',' << std::exp(state.log_scale) << ','
                           << particles.reservoir_layers.at(tag).volume << ','
                           << (std::abs(state.log_scale) >= std::log(particles.physics.reservoirs.at(tag).max_scale)) << '\n';
           }
-          if (!particles.reservoir_feedback.empty()) {
-            reservoir_log.flush();
-            ps::require(bool(reservoir_log), "Reservoir diagnostics write failed");
-          }
         }
         const bool snapshot = step == steps || (every > 0 && step % every == 0);
-        particles.observables.csv(mesh, surface_log, step, step * dt, step == initial_step);
+        particles.observables.csv(mesh, *surface_log, step, step * dt, step == initial_step);
         const bool checkpoint =
             checkpoint_every > 0 && step > initial_step && step % checkpoint_every == 0;
         const ps::PhaseScope output_scope(ps::Phase::output);
+        // The logs hold every step up to a state before the state is written.
+        if (snapshot || checkpoint) logs.drain();
+        else logs.commit();
         if (snapshot && (format == "vtk" || format == "both"))
           ps::write_output(mesh, field, particles, output, step);
         if ((snapshot && (format == "hdf5" || format == "both")) || checkpoint) {
@@ -864,15 +857,14 @@ int main(int argc, char **argv) {
           MPI_Reduce(interval.data(), interval_max.data(), ps::phase_count, MPI_DOUBLE, MPI_MAX, 0, mesh.comm);
           MPI_Reduce(interval.data(), interval_sum.data(), ps::phase_count, MPI_DOUBLE, MPI_SUM, 0, mesh.comm);
           if (rank == 0) {
-            phase_log << step << ',' << phase_every << ',' << mesh.size;
+            *phase_log << step << ',' << phase_every << ',' << mesh.size;
             for (int i = 0; i < ps::phase_count; ++i)
-              phase_log << ',' << interval_sum[i] / mesh.size << ',' << interval_max[i];
-            phase_log << '\n';
-            phase_log.flush();
-            ps::require(bool(phase_log), "Phase times write failed");
+              *phase_log << ',' << interval_sum[i] / mesh.size << ',' << interval_max[i];
+            *phase_log << '\n';
           }
         }
       }
+      logs.drain();
       ps::phase_clock().stop();
       auto phase_max = ps::phase_clock().seconds, phase_sum = phase_max;
       MPI_Allreduce(MPI_IN_PLACE, phase_max.data(), ps::phase_count, MPI_DOUBLE, MPI_MAX, mesh.comm);

@@ -15,6 +15,7 @@ Poisson 方程式を解き、誘電体と浮遊導体の表面にたまる電荷
 | `src/field.cpp`、`exterior.cpp` | 剛性行列、CG + GAMG、浮遊導体、自由空間境界 |
 | `src/mesh.cpp`、`distributed_mesh.cpp`、`balance.cpp` | 格子、Morton 順の分割、負荷分散 |
 | `src/state_io.cpp`、`main.cpp` | checkpoint、時間ループと診断 |
+| `src/log_files.cpp` | 診断の CSV を裏のスレッドで書く |
 | `src/*_verification.cpp`、`tests/` | 組込の検証と CTest。本体と同じ関数を使う |
 | `include/talus/options.def` | 全オプションの登録。変えたら `python3 scripts/generate_case_reference.py` |
 | `talus/` | 解析の Python package（配布名 `talus-pic`、CLI は `talusx`） |
