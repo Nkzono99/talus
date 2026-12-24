@@ -2076,7 +2076,7 @@
     "physical": "mesh.surface_size_m",
     "section": "geometry",
     "modes": "case",
-    "description": "表面の格子幅"
+    "description": "表面の格子幅（mesh.sizing = auto では自動）"
   },
   {
     "option": "",
@@ -2087,7 +2087,29 @@
     "physical": "mesh.bulk_size_m",
     "section": "geometry",
     "modes": "case",
-    "description": "遠方の最大格子幅"
+    "description": "遠方の最大格子幅（mesh.sizing = auto では自動）"
+  },
+  {
+    "option": "",
+    "type": "string",
+    "default": "auto without surface_size/bulk_size/dx; otherwise manual",
+    "unit": "none",
+    "key": "mesh.sizing",
+    "physical": "",
+    "section": "geometry",
+    "modes": "case",
+    "description": "auto / manual。auto は書かれていない格子幅をデバイ長と形から決める"
+  },
+  {
+    "option": "",
+    "type": "real",
+    "default": "1",
+    "unit": "none",
+    "key": "mesh.refine",
+    "physical": "",
+    "section": "geometry",
+    "modes": "case",
+    "description": "自動で決めた格子幅をこの数で割る"
   },
   {
     "option": "",
@@ -2252,7 +2274,7 @@
     "physical": "",
     "section": "geometry",
     "modes": "case",
-    "description": "ground/slab/rectangular_pit/cylindrical_pit/trench/step/crater/boulder/obj/sphere/ellipsoid/cylinder/box"
+    "description": "ground/slab/rectangular_pit/cylindrical_pit/trench/step/crater/boulder/obj/sphere/ellipsoid/cylinder/tube/box/plate"
   },
   {
     "option": "",
@@ -2363,6 +2385,105 @@
     "section": "geometry",
     "modes": "case",
     "description": "掘削深さ"
+  },
+  {
+    "option": "",
+    "type": "real",
+    "default": "required for tube",
+    "unit": "length",
+    "key": "mesh.parts.<i>.inner_radius",
+    "physical": "mesh.parts.<i>.inner_radius_m",
+    "section": "geometry",
+    "modes": "case",
+    "description": "tube の内半径"
+  },
+  {
+    "option": "",
+    "type": "real",
+    "default": "required for plate",
+    "unit": "length",
+    "key": "mesh.parts.<i>.thickness",
+    "physical": "mesh.parts.<i>.thickness_m",
+    "section": "geometry",
+    "modes": "case",
+    "description": "plate の厚さ"
+  },
+  {
+    "option": "",
+    "type": "real",
+    "default": "0",
+    "unit": "length",
+    "key": "mesh.parts.<i>.hole_radius",
+    "physical": "mesh.parts.<i>.hole_radius_m",
+    "section": "geometry",
+    "modes": "case",
+    "description": "plate の円い穴の半径"
+  },
+  {
+    "option": "",
+    "type": "string",
+    "default": "z",
+    "unit": "none",
+    "key": "mesh.parts.<i>.axis",
+    "physical": "",
+    "section": "geometry",
+    "modes": "case",
+    "description": "plate に垂直な軸 x/y/z"
+  },
+  {
+    "option": "",
+    "type": "real",
+    "default": "1",
+    "unit": "none",
+    "key": "mesh.parts.<i>.waist",
+    "physical": "",
+    "section": "geometry",
+    "modes": "case",
+    "description": "穴の深さの中ほどの広さと口の広さの比"
+  },
+  {
+    "option": "",
+    "type": "string",
+    "default": "unset",
+    "unit": "none",
+    "key": "mesh.parts.<i>.body",
+    "physical": "",
+    "section": "geometry",
+    "modes": "case",
+    "description": "同じ名前の部品をつないで 1 つの物体（導体）にする"
+  },
+  {
+    "option": "",
+    "type": "reals",
+    "default": "unset",
+    "unit": "length",
+    "key": "mesh.parts.<i>.profile_x",
+    "physical": "mesh.parts.<i>.profile_x_m",
+    "section": "geometry",
+    "modes": "case",
+    "description": "ground の断面の折れ線の横座標"
+  },
+  {
+    "option": "",
+    "type": "reals",
+    "default": "unset",
+    "unit": "length",
+    "key": "mesh.parts.<i>.profile_z",
+    "physical": "mesh.parts.<i>.profile_z_m",
+    "section": "geometry",
+    "modes": "case",
+    "description": "ground の断面の折れ線の高さ"
+  },
+  {
+    "option": "",
+    "type": "string",
+    "default": "x",
+    "unit": "none",
+    "key": "mesh.parts.<i>.profile_axis",
+    "physical": "",
+    "section": "geometry",
+    "modes": "case",
+    "description": "ground の断面の横座標の軸 x/y"
   },
   {
     "option": "",

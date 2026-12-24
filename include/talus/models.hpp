@@ -93,6 +93,13 @@ inline V3 boris_velocity(const V3 &v, const V3 &e, const V3 &b, double qm, doubl
 V3 maxwell_velocity(const Species &, Random &);
 // inward must be a unit normal; diagonal Cartesian covariance T_i/m.
 double incoming_flux(const Species &, const V3 &inward);
+// Relative growth of the temperature per unit time by numerical heating, for a species that stays in cells with
+// the given mean of 1/h^2, h = (6 V)^(1/3). noise is the sum of n q^2 w over all species. The coefficient was
+// measured in periodic plasmas for v dt/h = 0.1-3.2 and h = 0.06-1 Debye lengths (docs/validation.md).
+double heating_rate(const Species &, double temperature, double noise, double mean_inverse_h2, double dt);
+// Density and temperature of the electrons that the strongest surface emits, next to that surface: a flux F that
+// leaves and returns as a half Maxwellian has the density 2 F / sqrt(2 T / (pi m)).
+std::array<double, 2> emitted_population(const Physics &, std::size_t species);
 V3 incoming_velocity(const Species &, const V3 &inward, Random &);
 // The same distribution given its speed along inward.
 V3 velocity_at_normal_speed(const Species &, const V3 &inward, double speed, Random &);

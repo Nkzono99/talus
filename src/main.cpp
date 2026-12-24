@@ -2,6 +2,7 @@
 #include "case_internal.hpp"
 #include "talus/options.hpp"
 #include "talus/balance.hpp"
+#include "talus/log_files.hpp"
 #include "talus/output.hpp"
 #include "talus/parallel.hpp"
 #include "talus/particle_kernels.hpp"
@@ -82,8 +83,15 @@ void verification_options(bool allow, bool regular, bool exterior) {
   }
   validate_unused_options(allow);
 }
-std::string numerical_report(const ps::Mesh &mesh, const ps::Physics &model, double dt) {
+std::string numerical_report(const ps::Mesh &mesh, const ps::Physics &model, double dt, double duration) {
   double hmax = 0, surface_min = std::numeric_limits<double>::max(), volume_min = surface_min;
+  std::set<int> emitters;
+  for (const auto &entry : model.surfaces)
+    if (entry.second.photo_flux > 0 || entry.second.thermal_flux > 0) emitters.insert(entry.first);
+  // The surfaces whose cells count below: those that emit, or else the dielectrics and floating conductors.
+  const auto counted = [&](int tag) { return emitters.empty() ? tag == 30 || ps::valid_floating_tag(tag) : emitters.count(tag) > 0; };
+  // Plasma volume and its integrals of 1/h and 1/h^2, then the same over the area of these surfaces; h = (6 V)^(1/3).
+  std::array<double, 7> sums{}; // the last one: volume^2 of the plasma cells
   for (const auto &c : mesh.cells) {
     double h = std::numeric_limits<double>::max();
     for (const auto &g : c.grad)
@@ -91,11 +99,23 @@ std::string numerical_report(const ps::Mesh &mesh, const ps::Physics &model, dou
     hmax = std::max(hmax, h);
     if (c.material == 1) {
       volume_min = std::min(volume_min, c.volume);
-      for (int tag : c.boundary)
-        if (tag > 0 && tag != 40)
+      double area = 0;
+      for (int face = 0; face < 4; ++face)
+        if (c.boundary[face] > 0 && c.boundary[face] != 40) {
           surface_min = std::min(surface_min, c.volume);
+          if (counted(c.boundary[face])) area += 3 * c.volume * ps::norm(c.grad[face]);
+        }
+      const double edge = std::cbrt(6 * c.volume);
+      sums[6] += c.volume * c.volume;
+      for (int k = 0; k < 2; ++k) {
+        const double weight = k == 0 ? c.volume : area;
+        sums[3 * k] += weight;
+        sums[3 * k + 1] += weight / edge;
+        sums[3 * k + 2] += weight / (edge * edge);
+      }
     }
   }
+  MPI_Allreduce(MPI_IN_PLACE, sums.data(), 7, MPI_DOUBLE, MPI_SUM, mesh.comm);
   hmax = ps::global_max(hmax, mesh.comm);
   MPI_Allreduce(MPI_IN_PLACE, &surface_min, 1, MPI_DOUBLE, MPI_MIN, mesh.comm);
   MPI_Allreduce(MPI_IN_PLACE, &volume_min, 1, MPI_DOUBLE, MPI_MIN, mesh.comm);
@@ -111,10 +131,27 @@ std::string numerical_report(const ps::Mesh &mesh, const ps::Physics &model, dou
   out << std::setprecision(17) << "h_min=" << mesh.hmin << "\nh_max=" << hmax
       << "\nsmallest_surface_cell_volume=" << surface_min
       << "\nsurface_cell_fallback_to_volume=" << !has_surface << '\n';
+  if (sums[3] == 0) std::copy_n(sums.begin(), 3, sums.begin() + 3);
+  // Noise of the space charge, sum of n q^2 w: in the plasma, and next to a surface that emits.
+  double noise = 0, surface_noise = 0;
+  for (std::size_t i = 0; i < model.species.size(); ++i) {
+    const auto &s = model.species[i];
+    // With volume-proportional weights, heavy particles of large cells move into small ones.
+    const double weight = model.equal_weight || s.ppc == 0 ? s.macro_weight : std::max(s.macro_weight, s.density * sums[6] / sums[0] / s.ppc);
+    noise += s.density * s.charge * s.charge * weight;
+    surface_noise += (s.density * weight + ps::emitted_population(model, i)[0] * s.macro_weight) * s.charge * s.charge;
+  }
+  out << "h_plasma_mean=" << sums[0] / sums[1] << "\nh_surface_mean=" << sums[3] / sums[4] << '\n';
   for (std::size_t i = 0; i < model.species.size(); ++i) {
     const auto &s = model.species[i];
     const auto prefix = "species_" + std::to_string(i) + "_";
     const double temperature = (s.temperature[0] + s.temperature[1] + s.temperature[2]) / 3;
+    const auto emitted = ps::emitted_population(model, i);
+    const double surface_temperature = emitted[0] > s.density ? emitted[1] : temperature;
+    // Upper bounds for particles that stay in the box, or next to the surface, during the whole run.
+    const double heating = s.density > 0 ? duration * ps::heating_rate(s, temperature, noise, sums[2] / sums[0], dt) : 0;
+    const double surface_heating = duration * ps::heating_rate(s, surface_temperature, surface_noise, sums[5] / sums[3], dt);
+    const double self_energy = surface_temperature > 0 ? .12 * s.charge * s.charge * s.macro_weight * sums[4] / sums[3] / surface_temperature : 0;
     const double thermal = std::sqrt(*std::max_element(s.temperature.begin(), s.temperature.end()) / s.mass);
     const double drift = ps::norm(s.drift), thermal_ratio = thermal * dt / mesh.hmin;
     const double expected = s.density * surface_min / s.macro_weight;
@@ -128,7 +165,13 @@ std::string numerical_report(const ps::Mesh &mesh, const ps::Physics &model, dou
         << prefix << "macro_weight=" << s.macro_weight << '\n'
         << prefix << "expected_particles_smallest_surface_cell=" << expected << '\n'
         << prefix << "self_field_scale=" << self_field << '\n'
-        << prefix << "sheath_field_scale=" << sheath_field << '\n';
+        << prefix << "sheath_field_scale=" << sheath_field << '\n'
+        << prefix << "heating_over_run_plasma=" << heating << '\n'
+        << prefix << "heating_over_run_surface=" << surface_heating << '\n'
+        << prefix << "self_energy_over_temperature_surface=" << self_energy << '\n';
+    if (emitted[0] > 0)
+      out << prefix << "emitted_density=" << emitted[0] << '\n'
+          << prefix << "emitted_debye_over_h_surface=" << std::sqrt(emitted[1] / (emitted[0] * s.charge * s.charge)) * sums[4] / sums[3] << '\n';
     if (s.density > 0 && temperature > 0)
       out << prefix << "h_min_over_lambda_D="
           << mesh.hmin * std::sqrt(s.density * s.charge * s.charge / temperature) << '\n'
@@ -142,6 +185,13 @@ std::string numerical_report(const ps::Mesh &mesh, const ps::Physics &model, dou
       out << "WARNING: " << s.name << " expected macro particles per smallest surface cell < 1.\n";
     if (sheath_field > 0 && self_field > .1 * sheath_field)
       out << "WARNING: " << s.name << " single-particle self field exceeds 10% of sheath scale.\n";
+    if (std::max(heating, surface_heating) > .1)
+      out << "WARNING: " << s.name << " particles that stay for the whole run may heat up numerically by "
+          << std::lround(100 * std::max(heating, surface_heating)) << "%; use a smaller dt or more particles.\n";
+    if (self_energy > .05)
+      out << "WARNING: " << s.name << " self energy of one macro particle at the surface exceeds 5% of the temperature; use more particles.\n";
+    if (emitted[0] > 0 && emitted[1] / (emitted[0] * s.charge * s.charge) < sums[3] / sums[4] * sums[3] / sums[4])
+      out << "WARNING: " << s.name << " Debye length at the emitting surface is smaller than the surface cells.\n";
   }
   return out.str();
 }
@@ -597,22 +647,22 @@ int main(int argc, char **argv) {
       // Preserve the checkpoint field exactly. Re-solving here perturbs the
       // warm-start trajectory and prevents bit-identical same-rank continuation.
       if (restart.empty()) field.solve();
-      const auto resolution = numerical_report(mesh, particles.physics, dt);
+      const auto resolution = numerical_report(mesh, particles.physics, dt, (steps - initial_step) * dt);
       const double setup_seconds = ps::global_max(MPI_Wtime() - start, mesh.comm);
       if (rank == 0)
         std::filesystem::create_directories(output);
-      std::ofstream diagnostic, balance_log, surface_log, reservoir_log, phase_log, sheath_log, spectrum_log;
+      ps::LogFiles logs;
+      std::ostream none(nullptr); // only rank 0 has logs
+      std::ostream *diagnostic = &none, *balance_log = &none, *surface_log = &none, *reservoir_log = &none, *phase_log = &none, *sheath_log = &none, *spectrum_log = &none;
       std::uint64_t rebalances = initial_balance.changed ? 1 : 0;
       std::uint64_t moved_cells = initial_balance.moved_cells,
                     moved_particles = initial_balance.moved_particles;
       const auto log_balance = [&](int step, const ps::BalanceResult &result) {
         if (rank == 0) {
-          balance_log << step << ',' << result.changed << ',' << result.before.work_imbalance << ','
+          *balance_log << step << ',' << result.changed << ',' << result.before.work_imbalance << ','
                       << result.after.work_imbalance << ',' << result.before.particle_imbalance
                       << ',' << result.after.particle_imbalance << ',' << result.moved_cells << ','
                       << result.moved_particles << ',' << result.seconds << '\n';
-          balance_log.flush();
-          ps::require(bool(balance_log), "Load balance log write failed");
         }
       };
       if (rank == 0) {
@@ -670,47 +720,41 @@ int main(int argc, char **argv) {
         }
         case_args.write_resolved(output, !input.empty()?input:!mesh_state.empty()?mesh_state:restart);
         ps::require(bool(physics_config), "Physics configuration write failed");
-        diagnostic.open(output + "/diagnostics.csv");
+        diagnostic = &logs.open(output + "/diagnostics.csv");
         if (!particles.reservoir_feedback.empty()) {
-          reservoir_log.open(output + "/reservoir.csv");
-          ps::require(bool(reservoir_log), "Cannot write reservoir diagnostics CSV");
-          reservoir_log << std::setprecision(17)
+          reservoir_log = &logs.open(output + "/reservoir.csv");
+          *reservoir_log << std::setprecision(17)
                         << "step,time,tag,species,updates,sample_time,measured_density,target_density,log_scale,flux_scale,layer_volume,saturated\n";
         }
         if (particles.sheath) {
-          sheath_log.open(output + "/sheath.csv");
-          spectrum_log.open(output + "/sheath_spectrum.csv");
-          sheath_log << std::setprecision(17);
-          spectrum_log << std::setprecision(17);
-          particles.sheath->csv_header(sheath_log);
-          particles.sheath->spectrum_header(spectrum_log);
-          if (restart.empty()) particles.sheath->csv(sheath_log, initial_step * dt);
-          ps::require(sheath_log.flush() && spectrum_log.flush(), "Cannot write outer sheath diagnostics CSV");
+          sheath_log = &logs.open(output + "/sheath.csv");
+          spectrum_log = &logs.open(output + "/sheath_spectrum.csv");
+          *sheath_log << std::setprecision(17);
+          *spectrum_log << std::setprecision(17);
+          particles.sheath->csv_header(*sheath_log);
+          particles.sheath->spectrum_header(*spectrum_log);
+          if (restart.empty()) particles.sheath->csv(*sheath_log, initial_step * dt);
           std::cout << "outer sheath: plane at height " << particles.sheath->height() << ", potential "
                     << particles.sheath->potential() << '\n';
         }
         if (phase_every > 0) {
-          phase_log.open(output + "/phases.csv");
-          ps::require(bool(phase_log), "Cannot write phase times CSV");
-          phase_log << "step,steps,ranks";
+          phase_log = &logs.open(output + "/phases.csv");
+          *phase_log << "step,steps,ranks";
           for (int i = 0; i < ps::phase_count; ++i)
-            phase_log << ',' << ps::phase_name(i) << "_mean," << ps::phase_name(i) << "_max";
-          phase_log << '\n';
+            *phase_log << ',' << ps::phase_name(i) << "_mean," << ps::phase_name(i) << "_max";
+          *phase_log << '\n';
         }
-        surface_log.open(output + "/surface.csv");
-        ps::require(bool(surface_log), "Cannot write surface observables CSV");
-        ps::require(bool(diagnostic), "Cannot write diagnostics");
-        diagnostic << std::setprecision(17);
-        diagnostic << "step,time,particles,q_plasma,q_surface,q_electrode,charge_defect,kinetic_"
+        surface_log = &logs.open(output + "/surface.csv");
+        *diagnostic << std::setprecision(17);
+        *diagnostic << "step,time,particles,q_plasma,q_surface,q_electrode,charge_defect,kinetic_"
                       "energy,field_energy,absorbed_kinetic_energy,ksp_iterations,poisson_relative_"
                       "residual,solve_seconds,drift_seconds,q_external,external_energy,emitted_"
                       "energy,reflection_heat,q_background,surface_hops,surface_slides,sliding_heat";
         for (const auto &body : field.floating_charge)
-          diagnostic << ",floating_" << body.first << "_charge,floating_" << body.first << "_potential";
-        diagnostic << ",weight_splits,weight_children,weight_merges,weight_removed,weight_potential_change,weight_kinetic_change\n";
-        balance_log.open(output + "/load_balance.csv");
-        ps::require(bool(balance_log), "Cannot write load balance log");
-        balance_log << std::setprecision(17)
+          *diagnostic << ",floating_" << body.first << "_charge,floating_" << body.first << "_potential";
+        *diagnostic << ",weight_splits,weight_children,weight_merges,weight_removed,weight_potential_change,weight_kinetic_change\n";
+        balance_log = &logs.open(output + "/load_balance.csv");
+        *balance_log << std::setprecision(17)
                     << "step,changed,work_before,work_after,particles_before,particles_after,"
                        "moved_cells,moved_particles,seconds\n";
         std::cout << "mesh: " << mesh.global_cells << " cells, " << mesh.global_nodes << " nodes, "
@@ -752,9 +796,8 @@ int main(int argc, char **argv) {
           solve_time = ps::global_max(MPI_Wtime() - start, mesh.comm);
           particle_diagnostics = particles.finish_step(field);
           if (particles.sheath && particles.sheath->end_step(field, step, dt) && rank == 0) {
-            particles.sheath->csv(sheath_log, step * dt);
-            particles.sheath->spectrum(spectrum_log);
-            ps::require(sheath_log.flush() && spectrum_log.flush(), "Outer sheath diagnostics write failed");
+            particles.sheath->csv(*sheath_log, step * dt);
+            particles.sheath->spectrum(*spectrum_log);
           }
           {
             const ps::PhaseScope scope(ps::Phase::sample);
@@ -800,7 +843,7 @@ int main(int argc, char **argv) {
         ps::require(std::abs(field.load_sum() - qp - qs) < 1e-10 * charge_scale,
                     "Deposited charge mismatch");
         if (rank == 0) {
-          diagnostic << step << ',' << step * dt << ',' << count << ',' << qp << ',' << qs << ','
+          *diagnostic << step << ',' << step * dt << ',' << count << ',' << qp << ',' << qs << ','
                      << qe << ',' << defect << ',' << kinetic << ',' << energy << ',' << absorbed
                      << ',' << field.iterations << ',' << field.relative_residual << ','
                      << solve_time << ',' << drift_time << ',' << q_external << ','
@@ -808,33 +851,30 @@ int main(int argc, char **argv) {
                      << field.neutralizing_charge << ',' << hop_events[0] << ',' << hop_events[1]
                      << ',' << sliding_heat;
           for (const auto &body : field.floating_charge)
-            diagnostic << ',' << body.second << ',' << field.floating_potential.at(body.first);
-          for(auto count:weight_counts) diagnostic << ',' << count;
-          diagnostic << ',' << weight_du << ',' << weight_dk;
-          diagnostic << '\n';
-          diagnostic.flush();
-          ps::require(bool(diagnostic), "Diagnostics write failed");
+            *diagnostic << ',' << body.second << ',' << field.floating_potential.at(body.first);
+          for(auto count:weight_counts) *diagnostic << ',' << count;
+          *diagnostic << ',' << weight_du << ',' << weight_dk;
+          *diagnostic << '\n';
           for (const auto &entry : particles.reservoir_feedback) {
             const auto [tag, si] = entry.first;
             const auto &state = entry.second;
             const auto &s = particles.physics.species[si];
-            reservoir_log << step << ',' << step * dt << ',' << tag << ',' << si << ','
+            *reservoir_log << step << ',' << step * dt << ',' << tag << ',' << si << ','
                           << state.updates << ',' << (state.updates ? (step - 1) * dt : 0) << ','
                           << state.measured_density << ',' << s.inflow_target_density.value_or(s.inflow().density)
                           << ',' << state.log_scale << ',' << std::exp(state.log_scale) << ','
                           << particles.reservoir_layers.at(tag).volume << ','
                           << (std::abs(state.log_scale) >= std::log(particles.physics.reservoirs.at(tag).max_scale)) << '\n';
           }
-          if (!particles.reservoir_feedback.empty()) {
-            reservoir_log.flush();
-            ps::require(bool(reservoir_log), "Reservoir diagnostics write failed");
-          }
         }
         const bool snapshot = step == steps || (every > 0 && step % every == 0);
-        particles.observables.csv(mesh, surface_log, step, step * dt, step == initial_step);
+        particles.observables.csv(mesh, *surface_log, step, step * dt, step == initial_step);
         const bool checkpoint =
             checkpoint_every > 0 && step > initial_step && step % checkpoint_every == 0;
         const ps::PhaseScope output_scope(ps::Phase::output);
+        // The logs hold every step up to a state before the state is written.
+        if (snapshot || checkpoint) logs.drain();
+        else logs.commit();
         if (snapshot && (format == "vtk" || format == "both"))
           ps::write_output(mesh, field, particles, output, step);
         if ((snapshot && (format == "hdf5" || format == "both")) || checkpoint) {
@@ -851,15 +891,14 @@ int main(int argc, char **argv) {
           MPI_Reduce(interval.data(), interval_max.data(), ps::phase_count, MPI_DOUBLE, MPI_MAX, 0, mesh.comm);
           MPI_Reduce(interval.data(), interval_sum.data(), ps::phase_count, MPI_DOUBLE, MPI_SUM, 0, mesh.comm);
           if (rank == 0) {
-            phase_log << step << ',' << phase_every << ',' << mesh.size;
+            *phase_log << step << ',' << phase_every << ',' << mesh.size;
             for (int i = 0; i < ps::phase_count; ++i)
-              phase_log << ',' << interval_sum[i] / mesh.size << ',' << interval_max[i];
-            phase_log << '\n';
-            phase_log.flush();
-            ps::require(bool(phase_log), "Phase times write failed");
+              *phase_log << ',' << interval_sum[i] / mesh.size << ',' << interval_max[i];
+            *phase_log << '\n';
           }
         }
       }
+      logs.drain();
       ps::phase_clock().stop();
       auto phase_max = ps::phase_clock().seconds, phase_sum = phase_max;
       MPI_Allreduce(MPI_IN_PLACE, phase_max.data(), ps::phase_count, MPI_DOUBLE, MPI_MAX, mesh.comm);

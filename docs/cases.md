@@ -30,7 +30,7 @@ box_min_m = [0.0, 0.0, -5.0]
 box_max_m = [8.0, 8.0, 20.0]
 periodic_axes = ["x", "y"]
 
-[mesh]
+[mesh]                                # 省略すれば、幅はデバイ長と形から決まる
 surface_size_m = 0.5                  # 表面の近くの格子幅
 bulk_size_m = 1.5                     # 離れた所の格子幅
 distance_max_m = 5.0                  # ここまでに bulk_size へ広げる

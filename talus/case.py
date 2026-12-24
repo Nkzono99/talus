@@ -39,26 +39,32 @@ def schema_check(path):
         raise ValueError('Schema: '+'.'.join(map(str,exc.absolute_path))+': '+exc.message) from exc
     return config
 
+def terrain_scene(result):
+    """Ground, plates and laterally periodic boxes need the generator that matches opposite sides."""
+    s=result['scene'];return any(p['kind'] in ('ground','plate') for p in s['mesh'].get('parts',[])) or bool({'x','y'}&set(s['domain'].get('periodic_axes',[])))
+
 def legacy_scene(path, terrain):
     """Internal adapter to the existing OCC kernels, never an alternate input schema."""
     result=resolve(path);s=result['scene'];d=s['domain'];m=dict(s['mesh']);parts=m.pop('parts',[])
     sizes={k:v for k,v in m.items() if k in ('mode','surface_size','bulk_size','distance_min','distance_max','z_grading','fine_height','growth','solid_growth','dx','min_sicn','max_tets')}
     lo=d.get('box_min',[0.,0.,-1. if terrain else 0.]);hi=d.get('box_max',[1.,1.,2. if terrain else 1.])
     if terrain:
-        ground=next(p for p in parts if p['kind']=='ground')
+        ground=next((p for p in parts if p['kind']=='ground'),{'name':None,'surface_model':'none'})
         model=ground.get('surface_model','insulator')
-        g={'kind':'dielectric' if model=='insulator' else 'hole','eps_r':float(ground.get('epsilon_r',result['options'].get('-epsilon',1)))}
+        g={'kind':'none'} if model=='none' else {'kind':'dielectric' if model=='insulator' else 'hole','eps_r':float(ground.get('epsilon_r',result['options'].get('-epsilon',1)))}
         if 'volume_tag' in ground:g['volume_tag']=ground['volume_tag']
-        if model!='insulator':g['boundary_tag']=result['surfaces'][ground['name']]
+        if 'profile_x' in ground:g.update(profile=[list(p) for p in zip(ground['profile_x'],ground['profile_z'])],profile_axis=ground.get('profile_axis','x'))
+        if model not in ('insulator','none'):g['boundary_tag']=result['surfaces'][ground['name']]
         else:g['bottom_tag']=result['surfaces'][m.get('boundaries',{}).get('bottom','bottom')]
-        features=[];bodies=[]
+        features=[];bodies=[];plates=[]
         for p in parts:
             if p['kind']=='ground':continue
-            if p['kind'] in ('sphere','ellipsoid','cylinder','box'):
+            if p['kind'] in ('sphere','ellipsoid','cylinder','tube','box','plate') or (model=='none' and p['kind']=='obj'):
                 o={k:v for k,v in p.items() if k not in ('kind','generator','surface_model','material','epsilon_r','center','rotation')}
-                o.update(shape=p['kind'],position=p['center'],rotation_deg=p.get('rotation',[0,0,0]))
+                o.update(position=p.get('center',[0,0,0]))
+                if p['kind']!='plate':o.update(shape=p['kind'],rotation_deg=p.get('rotation',[0,0,0]))
                 if p.get('surface_model','insulator')!='insulator':o.update(surface_model=p['surface_model'],boundary_tag=result['surfaces'][p['name']])
-                bodies.append(o)
+                (plates if p['kind']=='plate' else bodies).append(o)
                 continue
             f={k:v for k,v in p.items() if k not in ('kind','generator','surface_model','material','epsilon_r')}
             f['shape']=p['kind']
@@ -68,9 +74,10 @@ def legacy_scene(path, terrain):
             features.append(f)
         sizes['mode']=result['mesh_mode']
         raw={'domain':{'x':lo[:1]+hi[:1],'y':[lo[1],hi[1]],'z_bottom':lo[2],'z_top':hi[2],
-                       'periodic':[a in d.get('periodic_axes',[]) for a in ('x','y')],'top_tag':result['surfaces'][m.get('boundaries',{}).get('top','top')]},
+                       'periodic':[a in d.get('periodic_axes',[]) for a in ('x','y')],'top_tag':result['surfaces'][m.get('boundaries',{}).get('top','top')],'side_tag':result['surfaces'][m.get('boundaries',{}).get('sides','sides')]},
              'ground':g,'mesh':sizes,'features':features}
         if bodies:raw['bodies']=bodies
+        if plates:raw['plates']=plates
     else:
         objects=[]
         for p in parts:
@@ -94,16 +101,25 @@ def mesh(path,binary=None):
         if proc.returncode:raise ValueError(proc.stderr)
     elif result['mesh_mode']=='gmsh':
         from .meshing import make_terrain,make_geometry
-        terrain=any(p['kind']=='ground' for p in result['scene']['mesh'].get('parts',[]))
+        terrain=terrain_scene(result)
         (make_terrain if terrain else make_geometry).generate(path,output,quiet=True)
     else:raise ValueError('slab is generated inside talus; no cache prebuild is needed')
     return output
+
+def sizing_text(result):
+    """The automatic mesh sizes in one line per part, in metres when the case has a normalization."""
+    s=result.get('mesh_sizing')
+    if not s:return ''
+    u,unit=(result['scales']['length'],' m') if 'length' in result.get('scales',{}) else (1.,' lambda_D')
+    rows=[f"mesh ({result['mesh_mode']}): about {s['estimated_tetrahedra']:,} tetrahedra; bulk size {s['bulk_size']*u:.4g}{unit}, reached {s['distance_max']*u:.4g}{unit} from a surface; Debye length {s['debye_length']*u:.4g}{unit}"]
+    if 'kuhn_dx' in s:rows.append(f"  Kuhn edge length {s['kuhn_dx']*u:.4g}{unit}, the largest that fits every wall and depth")
+    return '\n'.join(rows+[f"  {p['name']}: {p['size']*u:.4g}{unit} ({p['limited_by']})" for p in s['parts']])
 
 def estimates(result):
     s=result['scene'];m=s['mesh'];d=s['domain'];lo=d.get('box_min',[0,0,0]);hi=d.get('box_max',[1,1,1])
     volume=1.
     for a,b in zip(lo,hi):volume*=b-a
-    h=m.get('dx',m.get('surface_size',.1));cells=max(6,int(6*volume/h**3))
+    h=m.get('dx',m.get('surface_size',.1));cells=result.get('mesh_sizing',{}).get('estimated_tetrahedra') or max(6,int(6*volume/h**3))
     particles=0.
     opts=result['options'];count=int(opts.get('-nspecies',2))
     for i in range(count):
@@ -147,7 +163,7 @@ def main(argv):
         # Gmsh-specific geometry contracts also run during lint without meshing.
         if result['mesh_mode']=='gmsh':
             from .meshing import make_terrain,make_geometry
-            terrain=any(p['kind']=='ground' for p in result['scene']['mesh'].get('parts',[]))
+            terrain=terrain_scene(result)
             (make_terrain if terrain else make_geometry).read_scene(path)
         result['estimates']=estimates(result)
         result['values']={}
@@ -162,6 +178,6 @@ def main(argv):
                     break
             result['values'][option]=row
         if args.command=='inspect' or args.json:print(json.dumps(result,indent=2,ensure_ascii=False))
-        else:print('status=ok checks=toml,schema,preflight\n'+json.dumps(result['estimates'],ensure_ascii=False))
+        else:print('status=ok checks=toml,schema,preflight\n'+json.dumps(result['estimates'],ensure_ascii=False)+('\n'+sizing_text(result) if result.get('mesh_sizing') else ''))
         return 0
     except (ValueError,OSError,RuntimeError,ImportError,KeyError) as exc:parser.exit(2,f'talusx: {exc}\n')

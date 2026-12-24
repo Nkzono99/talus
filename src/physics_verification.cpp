@@ -466,6 +466,41 @@ void warm_start_policy(MPI_Comm comm) {
   }
   pass(comm, "solver_initial_guess_policy");
 }
+// Electrons and ions of density 4 (plasma frequency 2, Debye length 1/2) in a periodic unit cube.
+void numerical_heating(MPI_Comm comm) {
+  const double dt = .05, weight = .005;
+  const int n = 8, steps = 3000, skip = 200;
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  MeshOptions options;
+  options.periodic = {1, 1, 1};
+  auto mesh = distribute(rank == 0 ? make_slab(n, 0, 1, false) : RawMesh{}, comm, options);
+  Field field(mesh, 1, {});
+  auto model = empty_model();
+  for (auto &s : model.species) {
+    s.density = 4;
+    s.ppc = 1;
+    s.macro_weight = weight;
+  }
+  model.species[1].mass = 100;
+  const double expected = heating_rate(model.species[0], 1, 2 * 4 * weight, n * n, dt) * (steps - skip) * dt;
+  ParticleSet p(mesh);
+  p.initialize(model);
+  p.deposit(field);
+  field.solve();
+  double start = 0;
+  for (int step = 1; step <= steps; ++step) {
+    p.advance(field, dt, step);
+    p.deposit(field);
+    field.solve();
+    p.finish_step(field);
+    if (step == skip) start = p.kinetic_energy() + field.energy();
+  }
+  const double measured = (p.kinetic_energy() + field.energy() - start) / (1.5 * 4);
+  PS_PETSC(PetscPrintf(comm, "NUMERICAL_HEATING measured=%.6g expected=%.6g\n", measured, expected));
+  check(measured > .3 * expected && measured < 2 * expected, "numerical_heating_rate", comm);
+  pass(comm, "numerical_heating_rate");
+}
 } // namespace
 void verify_physics(MPI_Comm comm) {
   impact_and_bounce(comm);
@@ -477,6 +512,7 @@ void verify_physics(MPI_Comm comm) {
   reservoir_timing_and_temperature(comm);
   flux_sampler_moments(comm);
   warm_start_policy(comm);
+  numerical_heating(comm);
   pass(comm, "analytic_physics");
 }
 } // namespace ps

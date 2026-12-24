@@ -719,19 +719,27 @@
         },
         "surface_size": {
           "type": "number",
-          "description": "表面の格子幅; default=0.08*span; normalized unit=length"
+          "description": "表面の格子幅（mesh.sizing = auto では自動）; default=0.08*span; normalized unit=length"
         },
         "surface_size_m": {
           "type": "number",
-          "description": "表面の格子幅; default=0.08*span; normalized unit=length"
+          "description": "表面の格子幅（mesh.sizing = auto では自動）; default=0.08*span; normalized unit=length"
         },
         "bulk_size": {
           "type": "number",
-          "description": "遠方の最大格子幅; default=0.25*span; normalized unit=length"
+          "description": "遠方の最大格子幅（mesh.sizing = auto では自動）; default=0.25*span; normalized unit=length"
         },
         "bulk_size_m": {
           "type": "number",
-          "description": "遠方の最大格子幅; default=0.25*span; normalized unit=length"
+          "description": "遠方の最大格子幅（mesh.sizing = auto では自動）; default=0.25*span; normalized unit=length"
+        },
+        "sizing": {
+          "type": "string",
+          "description": "auto / manual。auto は書かれていない格子幅をデバイ長と形から決める; default=auto without surface_size/bulk_size/dx; otherwise manual; normalized unit=none"
+        },
+        "refine": {
+          "type": "number",
+          "description": "自動で決めた格子幅をこの数で割る; default=1; normalized unit=none"
         },
         "distance_min": {
           "type": "number",
@@ -820,7 +828,7 @@
               },
               "kind": {
                 "type": "string",
-                "description": "ground/slab/rectangular_pit/cylindrical_pit/trench/step/crater/boulder/obj/sphere/ellipsoid/cylinder/box; default=required; normalized unit=none"
+                "description": "ground/slab/rectangular_pit/cylindrical_pit/trench/step/crater/boulder/obj/sphere/ellipsoid/cylinder/tube/box/plate; default=required; normalized unit=none"
               },
               "generator": {
                 "type": "string",
@@ -907,6 +915,74 @@
               "depth_m": {
                 "type": "number",
                 "description": "掘削深さ; default=required for pit/trench/crater; normalized unit=length"
+              },
+              "inner_radius": {
+                "type": "number",
+                "description": "tube の内半径; default=required for tube; normalized unit=length"
+              },
+              "inner_radius_m": {
+                "type": "number",
+                "description": "tube の内半径; default=required for tube; normalized unit=length"
+              },
+              "thickness": {
+                "type": "number",
+                "description": "plate の厚さ; default=required for plate; normalized unit=length"
+              },
+              "thickness_m": {
+                "type": "number",
+                "description": "plate の厚さ; default=required for plate; normalized unit=length"
+              },
+              "hole_radius": {
+                "type": "number",
+                "description": "plate の円い穴の半径; default=0; normalized unit=length"
+              },
+              "hole_radius_m": {
+                "type": "number",
+                "description": "plate の円い穴の半径; default=0; normalized unit=length"
+              },
+              "axis": {
+                "type": "string",
+                "description": "plate に垂直な軸 x/y/z; default=z; normalized unit=none"
+              },
+              "waist": {
+                "type": "number",
+                "description": "穴の深さの中ほどの広さと口の広さの比; default=1; normalized unit=none"
+              },
+              "body": {
+                "type": "string",
+                "description": "同じ名前の部品をつないで 1 つの物体（導体）にする; default=unset; normalized unit=none"
+              },
+              "profile_x": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "ground の断面の折れ線の横座標; default=unset; normalized unit=length"
+              },
+              "profile_x_m": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "ground の断面の折れ線の横座標; default=unset; normalized unit=length"
+              },
+              "profile_z": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "ground の断面の折れ線の高さ; default=unset; normalized unit=length"
+              },
+              "profile_z_m": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "ground の断面の折れ線の高さ; default=unset; normalized unit=length"
+              },
+              "profile_axis": {
+                "type": "string",
+                "description": "ground の断面の横座標の軸 x/y; default=x; normalized unit=none"
               },
               "rotation": {
                 "type": "array",

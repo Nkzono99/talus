@@ -19,7 +19,7 @@ except ImportError:
 import gmsh
 import numpy as np
 
-from .make_geometry import _table, _number, _object_volumes, _surfaces
+from .make_geometry import _table, _number, _object_volumes, _surfaces, join_bodies, sized_surfaces
 from .obj_surface import read_obj
 from .terrain_mesh import kuhn, check_periodic, measure, write_msh
 
@@ -90,26 +90,31 @@ def _normalize_scene(path, raw):
         if not math.isfinite(result):
             raise ValueError(f'{key}: normalized length must be finite')
         return result
-    d = _table(raw.get('domain', {}), {'x', 'y', 'z_bottom', 'z_top', 'periodic', 'top_tag'}, 'domain')
+    d = _table(raw.get('domain', {}), {'x', 'y', 'z_bottom', 'z_top', 'periodic', 'top_tag', 'side_tag'}, 'domain')
+    bare = raw.get('ground', {}).get('kind') == 'none'  # bodies and plates in a box without ground
     domain = {key: [v * factor for v in vector(d.get(key, [0., 1.]), 2, f'domain.{key}')]
               for key in ('x', 'y')}
     if any(domain[k][0] >= domain[k][1] for k in ('x', 'y')):
         raise ValueError('domain.x and domain.y must be increasing intervals')
     domain['z_bottom'] = length(d.get('z_bottom', -1.), 'domain.z_bottom')
-    domain['z_top'] = length(d.get('z_top', 2.), 'domain.z_top', True)
-    if domain['z_bottom'] >= 0:
-        raise ValueError('domain.z_bottom must be strictly below ground z=0')
+    domain['z_top'] = length(d.get('z_top', 2.), 'domain.z_top', not bare)
+    if domain['z_bottom'] >= (domain['z_top'] if bare else 0):
+        raise ValueError('domain.z_bottom must be strictly below ' + ('z_top' if bare else 'ground z=0'))
     periodic = d.get('periodic', [True, True])
     if not isinstance(periodic, list) or len(periodic) != 2:
         raise ValueError('domain.periodic: expected two booleans [x,y]')
     domain['periodic'] = [boolean(v, 'domain.periodic') for v in periodic]
     domain['top_tag'] = choice(d.get('top_tag', 11), (11, 50), 'domain.top_tag')
-    g = _table(raw.get('ground', {}), {'kind', 'eps_r', 'boundary_tag', 'bottom_tag', 'volume_tag'}, 'ground')
-    ground = {'kind': choice(g.get('kind', 'dielectric'), ('dielectric', 'hole'), 'ground.kind'),
+    domain['side_tag'] = choice(d.get('side_tag', 20), (20, 50), 'domain.side_tag')
+    g = _table(raw.get('ground', {}), {'kind', 'eps_r', 'boundary_tag', 'bottom_tag', 'volume_tag', 'profile', 'profile_axis'}, 'ground')
+    ground = {'kind': choice(g.get('kind', 'dielectric'), ('dielectric', 'hole', 'none'), 'ground.kind'),
               'eps_r': _number(g.get('eps_r', 1.), 'ground.eps_r', True),
               'volume_tag': int(g.get('volume_tag', 2)),
               'boundary_tag': hole_tag(g.get('boundary_tag', 20), 'ground.boundary_tag'),
               'bottom_tag': choice(g.get('bottom_tag', 10), (10, 20), 'ground.bottom_tag')}
+    if 'profile' in g:  # (horizontal, height) points from one side of the box to the other, uniform along the other axis
+        ground['profile'] = [[v * factor for v in vector(p, 2, 'ground.profile')] for p in g['profile']]
+        ground['profile_axis'] = choice(g.get('profile_axis', 'x'), ('x', 'y'), 'ground.profile_axis')
     if ground['kind'] == 'dielectric' and 'boundary_tag' in g:
         raise ValueError('ground.boundary_tag is only valid for kind="hole"; dielectric interface is tag 30')
     if ground['kind'] == 'hole' and 'bottom_tag' in g:
@@ -125,7 +130,7 @@ def _normalize_scene(path, raw):
         raise ValueError('require 0 < mesh.surface_size <= mesh.bulk_size')
     if not 0 <= mesh['distance_min'] < mesh['distance_max']:
         raise ValueError('require 0 <= mesh.distance_min < mesh.distance_max')
-    if not 0 <= mesh['fine_height'] < domain['z_top']:
+    if not 0 <= mesh['fine_height'] < (math.inf if bare else domain['z_top']):
         raise ValueError('mesh.fine_height must be >=0 and below domain.z_top')
     mesh['z_grading'] = boolean(m.get('z_grading', False), 'mesh.z_grading')
     for key, default in (('growth', 1.1), ('solid_growth', 1.2)):
@@ -146,23 +151,29 @@ def _normalize_scene(path, raw):
     features = raw.get('features', [])
     if not isinstance(features, list):
         raise ValueError('features must be an array of tables')
-    allowed = {'cylindrical_pit': {'radius', 'depth', 'rim_radius'},
-               'rectangular_pit': {'size', 'depth', 'rim_radius'},
-               'trench': {'size', 'depth', 'rim_radius'}, 'step': {'size', 'height'},
+    allowed = {'cylindrical_pit': {'radius', 'depth', 'rim_radius', 'waist'},
+               'rectangular_pit': {'size', 'depth', 'rim_radius', 'waist'},
+               'trench': {'size', 'depth', 'rim_radius', 'waist'}, 'step': {'size', 'height'},
                'crater': {'radius', 'depth', 'rim_width', 'rim_height'},
                'boulder': {'radius', 'radii', 'burial_fraction', 'contact_depth', 'material', 'boundary_tag', 'on', 'volume_tag'},
                'obj': {'path', 'scale', 'rotation_deg', 'burial_fraction', 'contact_depth', 'material', 'boundary_tag', 'on', 'volume_tag'}}
     normalized, names = [], {}
     for i, f in enumerate(features):
         label = f'features[{i}]'
-        _table(f, set().union(*allowed.values()) | {'name', 'shape', 'center'}, label)
+        _table(f, set().union(*allowed.values()) | {'name', 'shape', 'center', 'surface_size'}, label)
         shape = choice(f.get('shape'), tuple(allowed), f'{label}.shape')
-        _table(f, allowed[shape] | {'name', 'shape', 'center'}, label)
+        _table(f, allowed[shape] | {'name', 'shape', 'center', 'surface_size'}, label)
         name = f.get('name', f'feature_{i}')
         if not isinstance(name, str) or not name.strip() or name in names:
             raise ValueError(f'{label}.name must be a unique nonempty string')
         center = [v * factor for v in vector(f.get('center'), 2, f'{name}.center')]
         item = {'name': name, 'shape': shape, 'center': center}
+        if 'surface_size' in f:
+            item['surface_size'] = length(f['surface_size'], f'{name}.surface_size', True)
+            if item['surface_size'] > mesh['bulk_size']:
+                raise ValueError(f'{name}.surface_size must not exceed mesh.bulk_size')
+        if 'waist' in f:
+            item['waist'] = _number(f['waist'], f'{name}.waist', True)
         for key in ('radius', 'depth', 'height', 'rim_radius', 'rim_width', 'rim_height'):
             if key in f:
                 item[key] = length(f[key], f'{name}.{key}', key in ('radius', 'depth'))
@@ -243,8 +254,9 @@ def _normalize_scene(path, raw):
             if low[2] <= domain['z_bottom'] or high[2] >= domain['z_top']:
                 raise ValueError(f'{name}: solid must stay above z_bottom and below top reservoir')
         else:
-            radius = item.get('radius', 0) + item.get('rim_width', 0) + item.get('rim_radius', 0)
-            widths = [s / 2 + item.get('rim_radius', 0) for s in item['size']] if 'size' in item else [radius] * 2
+            widest = max(1., item.get('waist', 1.))
+            radius = item.get('radius', 0) * widest + item.get('rim_width', 0) + item.get('rim_radius', 0)
+            widths = [s / 2 * widest + item.get('rim_radius', 0) for s in item['size']] if 'size' in item else [radius] * 2
             item['bounds'] = [center[0] - widths[0], center[1] - widths[1],
                               center[0] + widths[0], center[1] + widths[1]]
         for axis, key in enumerate(('x', 'y')):
@@ -269,6 +281,22 @@ def _normalize_scene(path, raw):
         result['bodies']=normalize_bodies(path,{'domain':{'min':[domain['x'][0],domain['y'][0],domain['z_bottom']],
             'max':[domain['x'][1],domain['y'][1],domain['z_top']]},
             'mesh':{k:mesh[k] for k in ('surface_size','bulk_size','distance_min','distance_max')},'objects':raw['bodies']})['objects']
+    result['plates'] = []
+    for i, p in enumerate(raw.get('plates', [])):
+        _table(p, {'name', 'axis', 'position', 'thickness', 'hole_radius', 'surface_size', 'surface_model', 'boundary_tag', 'volume_tag', 'body'}, f'plates[{i}]')
+        axis = choice(p.get('axis', 'z'), ('x', 'y', 'z'), f"{p['name']}.axis")
+        plate = {**p, 'axis': axis, 'position': vector(p['position'], 3, f"{p['name']}.center"), 'thickness': _number(p['thickness'], f"{p['name']}.thickness", True),
+                 'hole_radius': _number(p.get('hole_radius', 0.), f"{p['name']}.hole_radius"), 'surface_size': _number(p.get('surface_size', mesh['surface_size']), f"{p['name']}.surface_size", True)}
+        limits = [domain['x'], domain['y'], [domain['z_bottom'], domain['z_top']]]
+        a = 'xyz'.index(axis)
+        if not limits[a][0] < plate['position'][a] - plate['thickness'] / 2 < plate['position'][a] + plate['thickness'] / 2 < limits[a][1]:
+            raise ValueError(f"{p['name']}: the plate must lie inside the box along {axis}")
+        for b in range(3):
+            if b != a and plate['hole_radius'] and not limits[b][0] < plate['position'][b] - plate['hole_radius'] < plate['position'][b] + plate['hole_radius'] < limits[b][1]:
+                raise ValueError(f"{p['name']}: the hole must lie inside the plate")
+        result['plates'].append(plate)
+    if bare and not result.get('bodies') and not result['plates']:
+        raise ValueError('a scene without ground needs a body or a plate')
     return result
 
 
@@ -308,13 +336,56 @@ def _round_rim(ground, feature, tolerance):
         raise ValueError(f"{feature['name']}: rim rounding failed; reduce rim_radius: {error}") from error
 
 
+def _waisted_pit(f, top):
+    """Pit whose width changes with depth: full at the mouth and the floor, `waist` times that halfway down."""
+    occ = gmsh.model.occ
+    x, y = f['center']; depth, waist = f['depth'], f['waist']
+    if f['shape'] == 'cylindrical_pit':  # r^2 is quadratic in depth: a hyperboloid (waist < 1) or an ellipsoid (waist > 1)
+        s = np.linspace(-1, 1, 41); r = f['radius'] * np.sqrt(waist**2 + (1 - waist**2) * s**2)
+        wall = [occ.addPoint(x + a, y, z) for a, z in zip(r, (s - 1) * depth / 2)]
+        axis = [occ.addPoint(x, y, -depth), occ.addPoint(x, y, top), occ.addPoint(x + f['radius'], y, top)]
+        curves = [occ.addLine(axis[0], wall[0]), occ.addBSpline(wall) if waist == 1 else occ.addSpline(wall), occ.addLine(wall[-1], axis[2]),
+                  occ.addLine(axis[2], axis[1]), occ.addLine(axis[1], axis[0])]
+        tool = volumes(occ.revolve([(2, occ.addPlaneSurface([occ.addCurveLoop(curves)]))], x, y, 0, 0, 0, 1, 2 * math.pi))
+        return tool, math.pi * depth * f['radius']**2 * (1 + 2 * waist**2) / 3
+    wx, wy = f['size']
+    def ring(z, scale):
+        p = [occ.addPoint(x + a * wx * scale / 2, y + b * wy * scale / 2, z) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        return occ.addCurveLoop([occ.addLine(p[i], p[(i + 1) % 4]) for i in range(4)])
+    tool = [(3, occ.addBox(x - wx / 2, y - wy / 2, 0, wx, wy, top))]
+    for a, b in ((-depth, -depth / 2), (-depth / 2, 0)):
+        tool += volumes(occ.addThruSections([ring(z, waist if z == -depth / 2 else 1) for z in (a, b)], makeSolid=True, makeRuled=True))
+    return tool, wx * wy * depth * (1 + waist + waist**2) / 3
+
+
+def _plate(p, domain):
+    occ = gmsh.model.occ
+    a = 'xyz'.index(p['axis']); limits = [domain['x'], domain['y'], [domain['z_bottom'], domain['z_top']]]
+    low = [v[0] for v in limits]; size = [v[1] - v[0] for v in limits]
+    low[a] = p['position'][a] - p['thickness'] / 2; size[a] = p['thickness']
+    plate = [(3, occ.addBox(*low, *size))]
+    if p['hole_radius']:
+        start = list(p['position']); start[a] = low[a] - p['thickness']; along = [0., 0., 0.]; along[a] = 3 * p['thickness']
+        plate = _cut(plate, [(3, occ.addCylinder(*start, *along, p['hole_radius']))])
+    return [v for _, v in plate]
+
+
 def build_occ(scene):
     occ = gmsh.model.occ
     d, g, sizing = scene['domain'], scene['ground'], scene['mesh']
     x0, x1 = d['x']; y0, y1 = d['y']
     bottom, top = d['z_bottom'], d['z_top']
     tolerance = max(2e-6, 1e-7 * max(x1 - x0, y1 - y0, top - bottom))
-    ground = [(3, occ.addBox(x0, y0, bottom, x1 - x0, y1 - y0, -bottom))]
+    if g['kind'] == 'none':
+        ground = []
+    elif 'profile' in g:
+        across = g['profile_axis'] == 'y'; line = g['profile']; start, end = d['x' if across else 'y']
+        corner = lambda a, z: occ.addPoint(*((start, a, z) if across else (a, start, z)))
+        p = [corner(a, z) for a, z in [[line[0][0], bottom]] + line + [[line[-1][0], bottom]]]
+        face = occ.addPlaneSurface([occ.addCurveLoop([occ.addLine(p[i], p[(i + 1) % len(p)]) for i in range(len(p))])])
+        ground = volumes(occ.extrude([(2, face)], *((end - start, 0, 0) if across else (0, end - start, 0))))
+    else:
+        ground = [(3, occ.addBox(x0, y0, bottom, x1 - x0, y1 - y0, -bottom))]
     details, objects = [], []
     for f in scene['features']:
         shape = f['shape']; x, y = f['center']
@@ -327,7 +398,10 @@ def build_occ(scene):
             details.append({**f, **info})
             continue
         info = dict(f)
-        if shape == 'cylindrical_pit':
+        if 'waist' in f:
+            tool, info['analytic_excavation_volume'] = _waisted_pit(f, top)
+            ground = _cut(ground, tool)
+        elif shape == 'cylindrical_pit':
             tool = [(3, occ.addCylinder(x, y, -f['depth'], 0, 0, f['depth'] + top, f['radius']))]
             info['analytic_excavation_volume'] = math.pi * f['radius']**2 * f['depth']
             ground = _cut(ground, tool)
@@ -355,15 +429,18 @@ def build_occ(scene):
             info.pop('analytic_excavation_volume', None)
         details.append(info)
     body_sizes = {}
-    for obj in scene.get('bodies',[]):
-        tags,info=_object_volumes(obj)
+    bodies = scene.get('bodies', []) + scene.get('plates', [])
+    built = [_plate(obj, d) if 'axis' in obj else None for obj in bodies]
+    built = [(tags, {}) if tags else _object_volumes(obj) for obj, tags in zip(bodies, built)]
+    for obj, tags, info in zip(*join_bodies(bodies, [t for t, _ in built], [i for _, i in built])):
+        joined = [o for o in bodies if o is obj or o['name'] == obj['name'] or (obj.get('body') and o.get('body') == obj['body'])]
         for v in tags:
             bounds=occ.getBoundingBox(3,v)
-            if bounds[0]<=x0 or bounds[1]<=y0 or bounds[2]<=bottom or bounds[3]>=x1 or bounds[4]>=y1 or bounds[5]>=top:
+            if not any('axis' in o for o in joined) and (bounds[0]<=x0 or bounds[1]<=y0 or bounds[2]<=bottom or bounds[3]>=x1 or bounds[4]>=y1 or bounds[5]>=top):
                 raise ValueError(f"{obj['name']}: body must be inside terrain domain")
         feature=dict(obj,material='dielectric' if obj.get('surface_model','insulator')=='insulator' else 'hole',boundary_tag=obj.get('boundary_tag',30))
-        objects.append((feature,[(3,v) for v in tags]));details.append({**obj,**info})
-        body_sizes[len(objects)-1] = obj['surface_size']
+        objects.append((feature,[(3,v) for v in tags]));details.append({**{k: v for k, v in obj.items() if k != 'part_sizes'}, **info})
+        body_sizes[len(objects)-1] = obj
     # Fragment all sources together. Overlap with the ground is intentional;
     # all interfaces are shared, and holes take precedence in buried portions.
     domain = (3, occ.addBox(x0, y0, bottom, x1-x0, y1-y0, top-bottom))
@@ -385,15 +462,21 @@ def build_occ(scene):
             for surface in _surfaces(pieces):
                 hole_tags[surface] = tag
 
-    assign(set().union(*mapped[:len(ground)]), g['kind'], g['boundary_tag'],
-           g.get('volume_tag', 2))
+    if ground:
+        assign(set().union(*mapped[:len(ground)]), g['kind'], g['boundary_tag'],
+               g.get('volume_tag', 2))
     offset = len(ground)
-    body_surfaces = []
+    body_surfaces, taken = [], []
     for index, (f, entities) in enumerate(objects):
         pieces = set().union(*mapped[offset:offset + len(entities)])
         assign(pieces, f['material'], f['boundary_tag'], f.get('volume_tag', 2))
         if index in body_sizes:
-            body_surfaces.append((sorted(_surfaces(pieces)), body_sizes[index]))
+            own = _surfaces(pieces)
+            for other, volumes_, surfaces_ in taken:
+                if pieces & volumes_ or own & surfaces_:
+                    raise ValueError(f"{f['name']} and {other}: bodies overlap or touch; leave a gap, or give them the same body name")
+            taken.append((f['name'], pieces, own))
+            body_surfaces += sized_surfaces(body_sizes[index], own)
         offset += len(entities)
     solid = {v: m for v, m in solid.items() if v not in holes}
     plasma = domain_volumes - set(solid) - holes
@@ -412,7 +495,7 @@ def build_occ(scene):
             for surface in _surfaces([v]):
                 owners.setdefault(surface, []).append(mat)
     groups = {10: [], 11: [], 20: [], 30: [], 50: []}
-    lateral = {0: [[], []], 1: [[], []]}
+    lateral, sides = {0: [[], []], 1: [[], []]}, set()
     for surface, mats in owners.items():
         if len(mats) == 2:
             if (mats[0] == 1) != (mats[1] == 1):
@@ -434,7 +517,7 @@ def build_occ(scene):
                 if d['periodic'][a]:
                     lateral[a][s].append(surface)
                 else:
-                    groups[20].append(surface)
+                    groups[d['side_tag']].append(surface); sides.add(surface)
             elif surface in hole_tags:
                 groups.setdefault(hole_tags[surface], []).append(surface)
             else:
@@ -463,24 +546,22 @@ def build_occ(scene):
     for tag, entities in groups.items():
         if entities:
             gmsh.model.addPhysicalGroup(2, entities, tag)
-    terrain_surfaces = [s for s in groups[30]] + [s for tag in groups if tag not in (11, 30, 50) for s in groups[tag]
-                        if abs(occ.getCenterOfMass(2, s)[2] - bottom) > tolerance]
-    fields = []
-    if terrain_surfaces:
-        distance = gmsh.model.mesh.field.add('Distance')
-        gmsh.model.mesh.field.setNumbers(distance, 'SurfacesList', terrain_surfaces)
-        gmsh.model.mesh.field.setNumber(distance, 'Sampling', 100)
-        threshold = gmsh.model.mesh.field.add('Threshold')
-        for key, value in (('InField', distance), ('SizeMin', sizing['surface_size']),
-                           ('SizeMax', sizing['bulk_size']), ('DistMin', sizing['distance_min']),
-                           ('DistMax', sizing['distance_max'])):
-            gmsh.model.mesh.field.setNumber(threshold, key, value)
-        fields.append(threshold)
-    # Simple bodies keep their own surface_size, as in make_geometry.py.
-    for surfaces, size in body_surfaces:
+    # Size fields start at the ground and the features; bodies have their own, and the box faces have none.
+    skip = sides.union(*(own for _, _, own in taken))
+    terrain_surfaces = [s for s in groups[30] if s not in skip] + [s for tag in groups if tag not in (11, 30, 50) for s in groups[tag]
+                        if s not in skip and abs(occ.getCenterOfMass(2, s)[2] - bottom) > tolerance]
+    # One field per size: the ground, the pits and stones that ask for a finer one, and each body.
+    fields, sized = [], [(terrain_surfaces, sizing['surface_size'])] if terrain_surfaces else []
+    for f in scene['features']:
+        if f.get('surface_size', sizing['surface_size']) != sizing['surface_size']:
+            low, high = np.array(f['bounds'][:2]) - tolerance, np.array(f['bounds'][2:]) + tolerance
+            boxes = {s: np.array(occ.getBoundingBox(2, s)) for s in terrain_surfaces}
+            sized.append(([s for s, q in boxes.items() if np.all(q[:2] > low) and np.all(q[3:5] < high)], f['surface_size']))
+    span = max(x1 - x0, y1 - y0)
+    for surfaces, size in sized + body_surfaces:
         distance = gmsh.model.mesh.field.add('Distance')
         gmsh.model.mesh.field.setNumbers(distance, 'SurfacesList', surfaces)
-        gmsh.model.mesh.field.setNumber(distance, 'Sampling', 100)
+        gmsh.model.mesh.field.setNumber(distance, 'Sampling', max(100, min(400, math.ceil(span / size))))
         threshold = gmsh.model.mesh.field.add('Threshold')
         for key, value in (('InField', distance), ('SizeMin', size),
                            ('SizeMax', sizing['bulk_size']), ('DistMin', sizing['distance_min']),
@@ -606,7 +687,7 @@ def generate(config, output, *, force=False, quiet=False):
                                ('Mesh.MeshSizeFromCurvature', 0), ('Mesh.ElementOrder', 1),
                                ('Mesh.Algorithm3D', 1), ('Mesh.MeshSizeMax', scene['mesh']['bulk_size']),
                                ('Mesh.MeshSizeMin', min([scene['mesh']['surface_size']] +
-                                                        [o['surface_size'] for o in scene.get('bodies', [])]))):
+                                                        [o['surface_size'] for o in scene.get('bodies', []) + scene['plates'] + scene['features'] if 'surface_size' in o]))):
                 gmsh.option.setNumber(key, value)
             gmsh.model.mesh.generate(3)
             points, tets, mats, triangles, tags, periodic = extract_occ(materials, groups, lateral)
