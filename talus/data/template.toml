@@ -1,4 +1,4 @@
-#:schema https://raw.githubusercontent.com/Nkzono99/plasmasim/main/schemas/plasmasim.schema.json
+#:schema https://raw.githubusercontent.com/Nkzono99/talus/main/schemas/talus.schema.json
 # 参照密度・電子温度を一度だけ宣言。無接尾辞の長さと時間は規格化単位。
 [normalization]
 number_density_cm3 = 5.0

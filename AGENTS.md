@@ -1,0 +1,45 @@
+# AGENTS.md
+
+TALUS で作業するエージェント向けの入口。KUDPC の一般手順は利用者の環境の skill に従い、ここには TALUS に固有の
+前提と判断だけを置く。
+
+## 何のコードか
+
+非構造四面体格子の静電 PIC（C++17、MPI + OpenMP、PETSc、並列 HDF5）。粒子を四面体の中で直線に飛ばし、P1 要素で
+Poisson 方程式を解き、誘電体と浮遊導体の表面にたまる電荷を次の場に入れる。
+
+| 場所 | 内容 |
+|---|---|
+| `src/particles.cpp` | 粒子の飛翔、面の出来事、rank 間の移送、電荷の割り付け |
+| `src/sources.cpp`、`reservoir.cpp`、`weights.cpp` | 流入・放出、密度制御、重みの分割と併合 |
+| `src/field.cpp`、`exterior.cpp` | 剛性行列、CG + GAMG、浮遊導体、自由空間境界 |
+| `src/mesh.cpp`、`distributed_mesh.cpp`、`balance.cpp` | 格子、Morton 順の分割、負荷分散 |
+| `src/state_io.cpp`、`main.cpp` | checkpoint、時間ループと診断 |
+| `src/*_verification.cpp`、`tests/` | 組込の検証と CTest。本体と同じ関数を使う |
+| `include/talus/options.def` | 全オプションの登録。変えたら `python3 scripts/generate_case_reference.py` |
+| `talus/` | 解析の Python package（配布名 `talus-pic`、CLI は `talusx`） |
+
+## 守ること
+
+- **1 rank・1 thread の結果はビット単位で保つ。** 高速化は旧版と同じ checkpoint から再開し、
+  `scripts/compare_states.py` で比べる。rank 数や thread 数を変えたときの差は丸め（1e-13 程度）まで。
+  結果を変える変更は、変わる理由と大きさを文書に書く。
+- **同じ rank 数の再開はビット単位で続く。** 過去の解に依る初期推定（`-ksp_guess_type`）を既定にしない。
+- **通らない条件は止める。** 粒子の見失い、電荷収支、残差の検査を緩めて先へ進めない。
+- **変異テストの一覧を合わせる。** `tests/physics_mutants.py` は source の 1 か所に一意に対応する文字列を持つ。
+  `python3 -B tests/mutation_campaign.py --check` を通す。
+- `docs/results/` と sha256 の一覧、`docs/manuscript/figures/data/` は過去の記録で、書き換えない。
+- 内部の名前空間 `ps::`、`PS_OPTION`、`ps_check` は旧名 plasmasim のなごりで、そのままにする。
+- 版は `talus/_version.py` の 1 か所。CMake と Python package が読む。
+
+## 検証
+
+全テスト（31 本）は 1 つの割り当ての中で並列に流す。32 core で約 4 分。
+
+```bash
+sbatch -p gr10451a -t 0:40:00 --rsc p=32:t=1:c=1 -o LOG scripts/check_all_kudpc.sh "$PWD" /shared/task/check HEAD
+```
+
+指定するのは commit なので、先に commit する。`TALUS_PYTHON`、`TALUS_FIXTURES`、`PETSC_DIR` は
+[docs/verification.md](docs/verification.md) を参照。MPI のテストを hydra の `mpiexec` で並べると core が重なって遅い
+（verification_mpi2 が 366 秒、`srun --exact` なら 8 秒）。

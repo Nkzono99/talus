@@ -711,7 +711,7 @@
         },
         "cache": {
           "type": "string",
-          "description": "ケース相対の mesh cache; default=.plasmasim-mesh-cache; normalized unit=none"
+          "description": "ケース相対の mesh cache; default=.talus-mesh-cache; normalized unit=none"
         },
         "surface_size": {
           "type": "number",
@@ -1427,5 +1427,5 @@
   },
   "additionalProperties": false,
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "plasmasim case"
+  "title": "talus case"
 }

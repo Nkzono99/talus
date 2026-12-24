@@ -10,7 +10,7 @@ namespace ps {
 inline bool is_finite(double value) noexcept {
   static_assert(sizeof(double) == sizeof(std::uint64_t) &&
                     std::numeric_limits<double>::is_iec559,
-                "plasmasim requires IEEE binary64");
+                "talus requires IEEE binary64");
   std::uint64_t bits;
   std::memcpy(&bits, &value, sizeof bits);
   return (bits & UINT64_C(0x7ff0000000000000)) != UINT64_C(0x7ff0000000000000);

@@ -10,7 +10,7 @@
 #include <vector>
 
 #if defined(PETSC_USE_COMPLEX) || !defined(PETSC_USE_REAL_DOUBLE)
-#error "plasmasim requires real, double precision PETSc"
+#error "talus requires real, double precision PETSc"
 #endif
 
 #define PS_PETSC(expr) PetscCallAbort(PETSC_COMM_WORLD, (expr))

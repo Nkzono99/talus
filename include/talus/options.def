@@ -150,7 +150,7 @@ PS_OPTION("", "vector", "1,1,1", "length", "domain.box_max", "domain.box_max_m",
 PS_OPTION("", "strings", "[]", "none", "domain.periodic_axes", "", "geometry", "case", "周期軸名 x/y/z")
 PS_OPTION("", "string", "electrodes", "none", "domain.boundary", "", "geometry", "case", "electrodes / open")
 PS_OPTION("", "string", "auto", "none", "mesh.mode", "", "geometry", "case", "auto / slab / kuhn / gmsh")
-PS_OPTION("", "string", ".plasmasim-mesh-cache", "none", "mesh.cache", "", "geometry", "case", "ケース相対の mesh cache")
+PS_OPTION("", "string", ".talus-mesh-cache", "none", "mesh.cache", "", "geometry", "case", "ケース相対の mesh cache")
 PS_OPTION("", "real", "0.08*span", "length", "mesh.surface_size", "mesh.surface_size_m", "geometry", "case", "表面の格子幅")
 PS_OPTION("", "real", "0.25*span", "length", "mesh.bulk_size", "mesh.bulk_size_m", "geometry", "case", "遠方の最大格子幅")
 PS_OPTION("", "real", "0", "length", "mesh.distance_min", "mesh.distance_min_m", "geometry", "case", "細分化の内側距離")

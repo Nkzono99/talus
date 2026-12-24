@@ -2,7 +2,7 @@
 
 2026-11-07、SysC / gr20001c の計算ノードで実施。Python 3.12、NumPy 2.5.4、
 Gmsh 4.15.2。solver は Intel 2023.2 / Intel MPI / PETSc 3.22.4 / parallel HDF5 1.12.2 の
-`build-pcg/plasmasim`。今回 C++ solver は変更せず、PCG64 導入時にビルド・検証済みの
+`build-pcg/talus`。今回 C++ solver は変更せず、PCG64 導入時にビルド・検証済みの
 バイナリを使用した。形状前処理のソースは `results/geometry_source_sha256.txt`、
 solver の対応ソースは `results/pcg_source_sha256.txt` に記録する。
 
@@ -62,7 +62,7 @@ solver の対応ソースは `results/pcg_source_sha256.txt` に記録する。
 リポジトリ直下から以下を実行する。出力 prefix は未使用のパスを指定する。
 
 ```bash
-PLASMASIM_EXECUTABLE=./build-pcg/plasmasim \
+TALUS_EXECUTABLE=./build-pcg/talus \
   bash scripts/check_geometry_kudpc.sh gr20001c runs/geometry_validation_new
 ```
 

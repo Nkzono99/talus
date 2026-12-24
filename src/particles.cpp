@@ -1,6 +1,6 @@
-#include "plasmasim/particles.hpp"
-#include "plasmasim/parallel.hpp"
-#include "plasmasim/distributed.hpp"
+#include "talus/particles.hpp"
+#include "talus/parallel.hpp"
+#include "talus/distributed.hpp"
 #include <unordered_map>
 #include <algorithm>
 #include <numeric>

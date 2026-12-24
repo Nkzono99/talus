@@ -115,7 +115,7 @@ tau=0ではこれらの配列を確保しない。
 ## Python / CLI
 
 ```python
-from plasmasim import State
+from talus import State
 state = State("runs/example/state_00001000.h5")
 state.averages.valid
 state.averages.phi
@@ -128,9 +128,9 @@ electron_flux = surface.select_species(0)["absorbed_flux"]
 ```
 
 ```bash
-plasmasimx slice runs/example --average --field phi --axis z --value 0.1 -o phi_ema.png
-plasmasimx surface runs/example --average --field sigma --tag 30 --top -o sigma_ema.png
-plasmasimx surface runs/example --average --field absorbed_flux --species 0 --tag 30 --top -o j_ema.png
+talusx slice runs/example --average --field phi --axis z --value 0.1 -o phi_ema.png
+talusx surface runs/example --average --field sigma --tag 30 --top -o sigma_ema.png
+talusx surface runs/example --average --field absorbed_flux --species 0 --tag 30 --top -o j_ema.png
 ```
 
 旧checkpoint、無効時、最初の更新前は `state.averages.valid=False`。

@@ -22,7 +22,7 @@ args.workdir.mkdir(parents=True, exist_ok=True)
 env = dict(os.environ, OMP_NUM_THREADS=str(args.threads), OMP_DYNAMIC="FALSE",
            OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1", PYTHONDONTWRITEBYTECODE="1",
            MPLBACKEND="Agg", MPLCONFIGDIR=str(args.workdir / "matplotlib"))
-if os.environ.get("PLASMASIM_CHECK_SCHEDULER") == "kudpc":
+if os.environ.get("TALUS_CHECK_SCHEDULER") == "kudpc":
     command = [sys.executable, str(Path(__file__).resolve().parents[1] / "scripts/kudpc_check_job.py"),
                "--ranks", str(args.ranks), "--threads", str(args.threads), "--minutes", str(args.minutes),
                "--workdir", str(args.workdir), "--", *command]

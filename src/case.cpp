@@ -1,5 +1,5 @@
-#include "plasmasim/case.hpp"
-#include "plasmasim/options.hpp"
+#include "talus/case.hpp"
+#include "talus/options.hpp"
 #include "case_internal.hpp"
 #include <iostream>
 #include <regex>
@@ -315,7 +315,7 @@ CaseConfig CaseConfig::read(const std::string &filename) {
     if(!forced&&c.mesh_mode=="builtin")try{case_builtin_auto_scope(c.data->scene);c.make_mesh(true);}catch(const std::exception &e){c.mesh_mode="gmsh";c.generator_reason=std::string("builtin rejected the scene (")+e.what()+"); auto fell back to gmsh";}
   }
   if(c.mesh_mode=="kuhn"||c.mesh_mode=="builtin")c.make_mesh(true);
-  c.cache_key=sha256((c.mesh_mode=="builtin"?"plasmasim-builtin-v3\n":"plasmasim-mesh-v1\n")+canonical(*c.data->scene["domain"].node())+canonical(mesh)+external);
+  c.cache_key=sha256((c.mesh_mode=="builtin"?"talus-builtin-v3\n":"talus-mesh-v1\n")+canonical(*c.data->scene["domain"].node())+canonical(mesh)+external);
   return c;
 }
 bool CaseConfig::generates_mesh()const {return data&&(mesh_mode=="kuhn"||mesh_mode=="builtin")&&!options.count("-mesh")&&!options.count("-mesh_state");}
@@ -351,9 +351,9 @@ RawMesh CaseConfig::make_mesh(bool validate_only)const {
 }
 void CaseConfig::select_mesh(bool external_override) {
   if(external_override||options.count("-mesh")||options.count("-mesh_state")||mesh_mode!="gmsh")return;
-  const auto dir=data->scene["mesh"]["cache"].value_or(std::string(".plasmasim-mesh-cache"));
+  const auto dir=data->scene["mesh"]["cache"].value_or(std::string(".talus-mesh-cache"));
   const auto file=resolve_path(path,dir+"/"+cache_key+".msh");
-  require(std::filesystem::is_regular_file(file),"Missing mesh cache: "+file+"\nBuild it before the MPI job:\nplasmasimx mesh "+shell_quote(path));
+  require(std::filesystem::is_regular_file(file),"Missing mesh cache: "+file+"\nBuild it before the MPI job:\ntalusx mesh "+shell_quote(path));
   options["-mesh"]=file;sources["-mesh"]="case:mesh cache";
 }
 std::string CaseConfig::json()const {
@@ -420,7 +420,7 @@ void CaseConfig::write_resolved(const std::string &output,const std::map<std::st
   toml::table result;
   const auto supplied=[&](const char *key){auto it=final.find(key);return it!=final.end()&&!it->second.empty();};
   const bool external=supplied("-mesh_state")||supplied("-restart")||(supplied("-mesh")&&(!origins.count("-mesh")||origins.at("-mesh")!="case:mesh cache"));
-  result.insert("case_sha256",case_sha256);result.insert("mesh_sha256",mesh_sha256);result.insert("mesh_cache_key",cache_key);result.insert("generator_version",!external&&mesh_mode=="builtin"?"plasmasim-builtin-v3":"plasmasim-mesh-v1");
+  result.insert("case_sha256",case_sha256);result.insert("mesh_sha256",mesh_sha256);result.insert("mesh_cache_key",cache_key);result.insert("generator_version",!external&&mesh_mode=="builtin"?"talus-builtin-v3":"talus-mesh-v1");
   result.insert("mesh_hash_kind",mesh_hash_kind);
   result.insert("generator_used",external?"external":mesh_mode);result.insert("generator_reason",external?"mesh/restart input overrides case generation":generator_reason);
   result.insert("input",data?data->input:toml::table{});

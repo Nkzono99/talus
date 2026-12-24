@@ -1,5 +1,5 @@
-#include "plasmasim/state_io.hpp"
-#include "plasmasim/distributed.hpp"
+#include "talus/state_io.hpp"
+#include "talus/distributed.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <exception>
@@ -17,7 +17,7 @@ namespace {
 [[noreturn]] void io_abort(MPI_Comm comm, const std::string &message) {
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
-  std::cerr << "plasmasim collective I/O rank " << rank << ": " << message << std::endl;
+  std::cerr << "talus collective I/O rank " << rank << ": " << message << std::endl;
   MPI_Abort(comm, 1);
   std::abort();
 }

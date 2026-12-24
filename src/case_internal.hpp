@@ -1,5 +1,5 @@
 #pragma once
-#include "plasmasim/case.hpp"
+#include "talus/case.hpp"
 #include <toml.hpp>
 namespace ps {
 struct CaseConfig::Data {

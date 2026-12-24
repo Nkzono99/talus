@@ -40,9 +40,9 @@ OhHelp を組み込む方式ではなく、各要素を一つの rank が所有�
 
 ```bash
 # 通常の MPI 環境 / 計算ノード: 既定の初期調整と途中の負荷分散
-mpiexec -n 16 ./build/plasmasim -n 24 -steps 40 -output runs/balanced
+mpiexec -n 16 ./build/talus -n 24 -steps 40 -output runs/balanced
 # 従来の等要素数分割による比較
-mpiexec -n 16 ./build/plasmasim -n 24 -steps 40 \
+mpiexec -n 16 ./build/talus -n 24 -steps 40 \
   -balance_initial false -balance_every 0 -output runs/unbalanced
 ```
 

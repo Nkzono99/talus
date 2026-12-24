@@ -48,7 +48,7 @@ cmake -S . -B build-arch -DPETSC_DIR=/shared/scratch/petsc-3.22.4 -DPETSC_ARCH=a
 cmake -S . -B build-pc -DPETSC_PKGCONFIG_DIR=/shared/scratch/petsc-opt/lib/pkgconfig
 cmake --build build-opt -j8
 export LD_LIBRARY_PATH=/shared/scratch/petsc-opt/lib:${LD_LIBRARY_PATH:-}
-# launcherで実行する前に ldd build-opt/plasmasim でlibpetscを確認。
+# launcherで実行する前に ldd build-opt/talus でlibpetscを確認。
 ```
 
 `PETSC_DIR/PETSC_ARCH`は環境変数も受け付ける。指定したcustom directoryに
@@ -57,7 +57,7 @@ CMakeのimported includeを通常の`-I`として扱い、site moduleのCPATHよ
 customヘッダーを優先する。siteヘッダーと非debugライブラリの混在は
 `undefined reference to petscstack`などの原因になる。
 
-`-DPLASMASIM_XHOST=ON`はIntelの`-xHost`を追加する。既定OFF。
+`-DTALUS_XHOST=ON`はIntelの`-xHost`を追加する。既定OFF。
 実行先と同じCPUの計算ノードでビルドする。異なるCPUへの可搬性を保つ場合はOFFにする。
 今回の56B・20step測定ではprecise版に対し、1rankでadvanceを6.0%、16rankで3.2%短縮した。
 単発測定であり、実行条件で変わる。

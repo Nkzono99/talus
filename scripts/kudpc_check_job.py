@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Scheduler controller only: each payload gets one bounded SysB batch allocation."""
+"""Scheduler controller only: each payload gets one bounded batch allocation.
+
+TALUS_KUDPC_SYSTEM (SysA, SysB or SysC; default SysB) and TALUS_KUDPC_PARTITION choose where.
+"""
 import argparse
 import datetime
 import json
@@ -10,6 +13,9 @@ import subprocess
 import sys
 import tempfile
 import time
+
+
+PARTITIONS = {"SysA": "gr10451a", "SysB": "gr20001b", "SysC": "gr20001c"}
 
 
 def main():
@@ -23,6 +29,10 @@ def main():
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command or min(args.ranks, args.threads) < 1 or args.ranks * args.threads > 16 or not 1 <= args.minutes <= 60:
         parser.error("command, 1..16 physical cores and 1..60 minutes are required")
+    system = os.environ.get("TALUS_KUDPC_SYSTEM", "SysB")
+    if system not in PARTITIONS:
+        parser.error("TALUS_KUDPC_SYSTEM must be SysA, SysB or SysC")
+    partition = os.environ.get("TALUS_KUDPC_PARTITION", PARTITIONS[system])
     work = args.workdir.resolve()
     work.mkdir(parents=True, exist_ok=True)
     logdir = Path(tempfile.mkdtemp(prefix="job-", dir=work))
@@ -31,6 +41,7 @@ def main():
     # Input is shell-quoted, not JSON-escaped. A single srun is the MPI launcher;
     # each executable (including serial MPI tests) gets a fresh PMI job step.
     payload.write_text("#!/usr/bin/env bash\nset -euo pipefail\n"
+                       + f"export TALUS_KUDPC_SYSTEM={system}\n"
                        + "source " + shlex.quote(str(repo / "scripts/kudpc_env.sh")) + "\n"
                        + "export SLURM_CONF=/etc/slurm/slurm.conf\n"
                        + f"export OMP_NUM_THREADS={args.threads}\n"
@@ -44,10 +55,10 @@ def main():
                      + "srun --mpi=pmi2 bash " + shlex.quote(str(payload)) + "\n"
                      + 'rc=$?\nprintf "%d\\n" "$rc" > ' + shlex.quote(str(status) + ".tmp") + "\n"
                      + "mv " + shlex.quote(str(status) + ".tmp") + " " + shlex.quote(str(status)) + '\nexit "$rc"\n')
-    submit = ["sbatch", "--parsable", "-p", "gr20001b", "-t", f"0:{args.minutes}:00",
+    submit = ["sbatch", "--parsable", "-p", partition, "-t", f"0:{args.minutes}:00",
               "--rsc", f"p={args.ranks}:t={args.threads}:c={args.threads}",
-              "-J", "plasmasim-check", "-o", str(logdir / "output.log"), str(batch)]
-    env = dict(os.environ, SLURM_CONF="/etc/slurm/sysB/slurm.conf")
+              "-J", "talus-check", "-o", str(logdir / "output.log"), str(batch)]
+    env = dict(os.environ, SLURM_CONF=f"/etc/slurm/sys{system[-1]}/slurm.conf")
     record = dict(command=command, submit=submit, start=datetime.datetime.now().isoformat(),
                   physical_cores=args.ranks * args.threads)
     (logdir / "job.json").write_text(json.dumps(record, indent=2) + "\n")

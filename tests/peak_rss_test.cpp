@@ -1,4 +1,4 @@
-#include "plasmasim/parallel.hpp"
+#include "talus/parallel.hpp"
 #include <iostream>
 #include <memory>
 
@@ -11,8 +11,11 @@ int main() {
   const double after = ps::peak_rss_bytes();
   memory.reset();
   const double released = ps::peak_rss_bytes();
-  ps::require(before > 0 && after >= bytes && released >= after,
-              "Peak RSS must count touched memory and retain the high-water mark");
-  std::cout << "PASS peak_rss before=" << before << " touched=" << after
-            << " released=" << released << '\n';
+  // Linux 6.2 and later batch the RSS counters per CPU, so two readings of the same
+  // high-water mark can differ by some pages. Losing the mark would cost all of `bytes`.
+  constexpr double slack = 4 * 1024 * 1024;
+  const bool ok = before > 0 && after >= bytes && released >= after - slack;
+  std::cout << (ok ? "PASS" : "FAIL") << " peak_rss before=" << before << " touched=" << after
+            << " released=" << released << std::endl;
+  ps::require(ok, "Peak RSS must count touched memory and retain the high-water mark");
 }

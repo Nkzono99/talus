@@ -34,7 +34,7 @@ void parallel_for(std::size_t count, Function function, std::size_t threshold = 
       function(static_cast<std::size_t>(i));
     } catch (...) {
 #ifdef _OPENMP
-#pragma omp critical(plasmasim_parallel_failure)
+#pragma omp critical(talus_parallel_failure)
 #endif
       {
         if (!failure)

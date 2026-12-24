@@ -1,6 +1,6 @@
-#include "plasmasim/parallel.hpp"
-#include "plasmasim/particles.hpp"
-#include "plasmasim/shadow.hpp"
+#include "talus/parallel.hpp"
+#include "talus/particles.hpp"
+#include "talus/shadow.hpp"
 #include <algorithm>
 
 namespace ps {

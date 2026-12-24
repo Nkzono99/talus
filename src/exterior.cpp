@@ -1,8 +1,8 @@
-#include "plasmasim/options.hpp"
-#include "plasmasim/exterior.hpp"
-#include "plasmasim/field.hpp"
-#include "plasmasim/distributed.hpp"
-#include "plasmasim/parallel.hpp"
+#include "talus/options.hpp"
+#include "talus/exterior.hpp"
+#include "talus/field.hpp"
+#include "talus/distributed.hpp"
+#include "talus/parallel.hpp"
 #include <algorithm>
 #include <numeric>
 

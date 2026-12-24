@@ -5,7 +5,7 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 
-import plasmasim
+import talus
 
 
 def main():
@@ -14,7 +14,7 @@ def main():
     parser.add_argument("figures", type=Path)
     args = parser.parse_args()
     args.figures.mkdir(parents=True, exist_ok=True)
-    run = plasmasim.open(args.run)
+    run = talus.open(args.run)
     state = run.states[-1]
     print(run.config)
     run.plot(columns=["q_plasma", "q_surface", "field_energy"])[0].savefig(args.figures / "history.png")

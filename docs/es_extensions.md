@@ -216,8 +216,8 @@ Particle/Cell の C++ struct や padding を disk に保存しない。
 
 ```bash
 # 計算ノード上の通常 MPI 環境での例
-mpiexec -n 4 ./build/plasmasim -options_file cases/driven_charging.opts
-mpiexec -n 2 ./build/plasmasim \
+mpiexec -n 4 ./build/talus -options_file cases/driven_charging.opts
+mpiexec -n 2 ./build/talus \
   -restart runs/driven_charging/state_00000100.h5 \
   -steps 400 -output runs/driven_resume -checkpoint_every 50
 ```

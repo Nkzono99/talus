@@ -1,4 +1,4 @@
-"""Headless plasmasimx command line interface."""
+"""Headless talusx command line interface."""
 from __future__ import annotations
 
 import argparse
@@ -24,7 +24,7 @@ def vector(text):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(prog="plasmasimx", description="Inspect and plot plasmasim outputs without loading particles implicitly.")
+    parser = argparse.ArgumentParser(prog="talusx", description="Inspect and plot TALUS outputs without loading particles implicitly.")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in (("info", "show schema, configuration and saved steps"),
@@ -253,7 +253,7 @@ def main(argv=None):
     try:
         return _run(args)
     except (ValueError, KeyError, OSError, ImportError, RuntimeError, IndexError) as exc:
-        parser.exit(2, f"plasmasimx: {exc}\n")
+        parser.exit(2, f"talusx: {exc}\n")
 
 
 if __name__ == "__main__":

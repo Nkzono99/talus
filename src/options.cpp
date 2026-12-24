@@ -1,4 +1,4 @@
-#include "plasmasim/options.hpp"
+#include "talus/options.hpp"
 #include <algorithm>
 #include <sstream>
 #include <regex>
@@ -7,7 +7,7 @@ namespace ps {
 const std::vector<OptionSpec> &option_registry() {
   static const std::vector<OptionSpec> table = {
 #define PS_OPTION(...) {__VA_ARGS__},
-#include "plasmasim/options.def"
+#include "talus/options.def"
 #undef PS_OPTION
   };
   return table;
@@ -39,7 +39,7 @@ void registered_option(const char *name) {
 }
 std::string option_help(const std::string &filter) {
   std::ostringstream out;
-  out << "plasmasim [case.toml | -case case.toml] [-o OUTPUT] [PETSc options]\n"
+  out << "talus [case.toml | -case case.toml] [-o OUTPUT] [PETSc options]\n"
          "Precedence: defaults < case TOML < -options_file < command line\n";
   std::vector<std::string> sections;
   for(const auto &row:option_registry())

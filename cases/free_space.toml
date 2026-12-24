@@ -1,4 +1,4 @@
-#:schema ../schemas/plasmasim.schema.json
+#:schema ../schemas/talus.schema.json
 # 旧 .opts と同じ規格化値。物理単位の例は cavity_*.toml を参照。
 [fields]
 free_space = true

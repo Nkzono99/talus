@@ -17,7 +17,7 @@ from make_geometry import generate, read_scene
 # Historical kernel fixtures are internal dictionaries, not a second public schema.
 from case_fixture import install_kernel_fixture_reader
 install_kernel_fixture_reader("geometry")
-from plasmasim.meshing.make_geometry import read_scene
+from talus.meshing.make_geometry import read_scene
 
 
 CUBE = """v -0.5 -0.5 -0.5

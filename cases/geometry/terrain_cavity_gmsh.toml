@@ -1,4 +1,4 @@
-#:schema ../../schemas/plasmasim.schema.json
+#:schema ../../schemas/talus.schema.json
 [domain]
 box_min = [0.0, 0.0, -2.8535555301906177]
 box_max = [1.5218962827683293, 1.5218962827683293, 9.321614731956018]

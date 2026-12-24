@@ -1,6 +1,6 @@
-#include "plasmasim/floating_verification.hpp"
-#include "plasmasim/parallel.hpp"
-#include "plasmasim/particles.hpp"
+#include "talus/floating_verification.hpp"
+#include "talus/parallel.hpp"
+#include "talus/particles.hpp"
 #include <algorithm>
 #include <fstream>
 #include <iomanip>

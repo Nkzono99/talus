@@ -1,4 +1,4 @@
-"""Acceptance on short reviewed-solver fixtures, opt-in via PLASMASIM_FIXTURES."""
+"""Acceptance on short reviewed-solver fixtures, opt-in via TALUS_FIXTURES."""
 from pathlib import Path
 import csv
 import json
@@ -12,17 +12,17 @@ import h5py
 import numpy as np
 from PIL import Image
 
-import plasmasim
-from plasmasim.compare import compare
+import talus
+from talus.compare import compare
 
 
-@unittest.skipUnless(os.environ.get("PLASMASIM_FIXTURES"), "set PLASMASIM_FIXTURES to the solver fixture directory")
+@unittest.skipUnless(os.environ.get("TALUS_FIXTURES"), "set TALUS_FIXTURES to the solver fixture directory")
 class SolverFixtures(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = Path(os.environ["PLASMASIM_FIXTURES"])
+        cls.root = Path(os.environ["TALUS_FIXTURES"])
         cls._temporary = tempfile.TemporaryDirectory()
-        cls.figures = Path(os.environ.get("PLASMASIM_FIGURES", cls._temporary.name))
+        cls.figures = Path(os.environ.get("TALUS_FIGURES", cls._temporary.name))
         cls.figures.mkdir(parents=True, exist_ok=True)
         cls.metrics = {}
 
@@ -32,7 +32,7 @@ class SolverFixtures(unittest.TestCase):
         cls._temporary.cleanup()
 
     def test_linear_solver_points_cuts_lines_and_means(self):
-        state = plasmasim.open(self.root / "linear").states[-1]
+        state = talus.open(self.root / "linear").states[-1]
         bounds = state.mesh.bounds
         lower, upper = bounds[:, 2]
         bottom, top = state.config["voltage_bottom"], state.config["voltage_top"]
@@ -55,7 +55,7 @@ class SolverFixtures(unittest.TestCase):
         state.validate_xdmf()
 
     def test_floating_body_integrated_surface_charge(self):
-        run = plasmasim.open(self.root / "floating")
+        run = talus.open(self.root / "floating")
         state = run.states[-1]
         values = {}
         for tag, charge in zip(state.floating["tag"], state.floating["charge"]):
@@ -67,7 +67,7 @@ class SolverFixtures(unittest.TestCase):
         self.metrics["floating"] = values
 
     def test_surface_ledger_matches_csv_and_face_totals(self):
-        run = plasmasim.open(self.root / "driven")
+        run = talus.open(self.root / "driven")
         state = run.states[-1]
         with (self.root / "driven/surface.csv").open() as stream:
             raw = list(csv.DictReader(stream))
@@ -101,20 +101,20 @@ class SolverFixtures(unittest.TestCase):
         report = compare(self.root / "dielectric1", self.root / "dielectric4", atol=1e-9, rtol=1e-8)
         self.metrics["rank_compare"] = report
         self.assertTrue(report["passed"], report["differences"])
-        chain = plasmasim.open([self.root / "dielectric1", self.root / "restart"])
+        chain = talus.open([self.root / "dielectric1", self.root / "restart"])
         np.testing.assert_array_equal(chain.timeseries["step"], np.arange(5))
         self.assertEqual(chain.states.steps, (0, 1, 2, 3, 4))
-        original = plasmasim.open(self.root / "dielectric1")
+        original = talus.open(self.root / "dielectric1")
         np.testing.assert_allclose(chain.timeseries["q_surface"], original.timeseries["q_surface"], atol=1e-12)
         boundary = chain.surface_ledger.select(step=2)
         np.testing.assert_array_equal(boundary["absorbed_charge"], original.surface_ledger.select(step=2)["absorbed_charge"])
 
     def test_shadow_and_reservoir_metadata(self):
-        shadow = plasmasim.open(self.root / "shadow").states[-1]
+        shadow = talus.open(self.root / "shadow").states[-1]
         lit = shadow.surface.select(30).lit_fraction
         self.assertEqual(lit.min(), 0)
         self.assertEqual(lit.max(), 1)
-        reservoir = plasmasim.open(self.root / "reservoir")
+        reservoir = talus.open(self.root / "reservoir")
         self.assertGreater(reservoir.reservoir.nrows, 0)
         self.assertGreater(reservoir.reservoir["updates"].max(), 0)
         self.assertEqual(reservoir.states[-1].mesh.periodic, (True, True, False))
@@ -122,8 +122,8 @@ class SolverFixtures(unittest.TestCase):
         self.metrics["reservoir_rows"] = reservoir.reservoir.nrows
 
     def test_all_cli_commands_headless(self):
-        entry = Path(sys.executable).with_name("plasmasimx")
-        command = [str(entry)] if entry.exists() else [sys.executable, "-m", "plasmasim"]
+        entry = Path(sys.executable).with_name("talusx")
+        command = [str(entry)] if entry.exists() else [sys.executable, "-m", "talus"]
         cases = [
             ("info.png", ["info", "dielectric1"]),
             ("timeseries.png", ["timeseries", "dielectric1", "--columns", "q_plasma,q_surface,field_energy"]),

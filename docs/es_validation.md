@@ -89,7 +89,7 @@ Poisson、平面/曲面誘電体、面交差、プラズマ振動、連成 PIC�
 出力先は未使用の prefix を指定する。既存 HDF5 state は上書きしない。
 
 ```bash
-export PLASMASIM_ROOT="$PWD"
+export TALUS_ROOT="$PWD"
 source scripts/kudpc_env.sh
 hostname
 module list
@@ -100,17 +100,17 @@ bash scripts/check_kudpc.sh gr20001c runs/regression_repeat
 
 # 外部 Gmsh 球と自由空間解析解（計算ノードで生成）
 tssrun -p gr20001c -t 0:10:00 --rsc p=1:t=1:c=1 \
-  bash -lc 'cd "$PLASMASIM_ROOT" && .venv/bin/python scripts/make_sphere.py runs/open_coarse.msh --surface-size .08 --bulk-size .25 && .venv/bin/python scripts/make_sphere.py runs/open_fine.msh --surface-size .04 --bulk-size .15'
+  bash -lc 'cd "$TALUS_ROOT" && .venv/bin/python scripts/make_sphere.py runs/open_coarse.msh --surface-size .08 --bulk-size .25 && .venv/bin/python scripts/make_sphere.py runs/open_fine.msh --surface-size .04 --bulk-size .15'
 tssrun -p gr20001c -t 0:10:00 --rsc p=4:t=1:c=1 \
-  bash -lc 'cd "$PLASMASIM_ROOT" && source scripts/kudpc_env.sh && exec ./build/plasmasim -verify_exterior_dielectric -coarse_mesh runs/open_coarse.msh -fine_mesh runs/open_fine.msh'
+  bash -lc 'cd "$TALUS_ROOT" && source scripts/kudpc_env.sh && exec ./build/talus -verify_exterior_dielectric -coarse_mesh runs/open_coarse.msh -fine_mesh runs/open_fine.msh'
 
 # 異なる MPI 起動はそれぞれ別の tssrun/srun で行う。
 tssrun -p gr20001c -t 0:10:00 --rsc p=4:t=1:c=1 \
-  bash -lc 'cd "$PLASMASIM_ROOT" && source scripts/kudpc_env.sh && exec ./build/plasmasim -options_file cases/driven_charging.opts -n 4 -steps 12 -dt .004 -checkpoint_every 6 -output runs/cli_repeat4'
+  bash -lc 'cd "$TALUS_ROOT" && source scripts/kudpc_env.sh && exec ./build/talus -options_file cases/driven_charging.opts -n 4 -steps 12 -dt .004 -checkpoint_every 6 -output runs/cli_repeat4'
 tssrun -p gr20001c -t 0:10:00 --rsc p=2:t=1:c=1 \
-  bash -lc 'cd "$PLASMASIM_ROOT" && source scripts/kudpc_env.sh && exec ./build/plasmasim -restart runs/cli_repeat4/state_00000006.h5 -steps 12 -output runs/cli_resume2'
+  bash -lc 'cd "$TALUS_ROOT" && source scripts/kudpc_env.sh && exec ./build/talus -restart runs/cli_repeat4/state_00000006.h5 -steps 12 -output runs/cli_resume2'
 tssrun -p gr20001c -t 0:05:00 --rsc p=1:t=1:c=1 \
-  bash -lc 'cd "$PLASMASIM_ROOT" && .venv/bin/python scripts/compare_states.py runs/cli_repeat4/state_00000012.h5 runs/cli_resume2/state_00000012.h5'
+  bash -lc 'cd "$TALUS_ROOT" && .venv/bin/python scripts/compare_states.py runs/cli_repeat4/state_00000012.h5 runs/cli_resume2/state_00000012.h5'
 ```
 
 この検証は機能と保存量の小規模基準。長時間の定常 sheath、実材料の収量、複数ノードの

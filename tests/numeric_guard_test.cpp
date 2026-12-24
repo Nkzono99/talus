@@ -1,4 +1,4 @@
-#include "plasmasim/numeric.hpp"
+#include "talus/numeric.hpp"
 #include <iostream>
 
 int main() {

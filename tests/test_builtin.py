@@ -35,7 +35,7 @@ surface_model='{model}'
 
 def generate(directory,text,name='case'):
     path=Path(directory)/f'{name}.toml';path.write_text(text);mesh=path.with_suffix('.msh')
-    run=subprocess.run([os.environ['PLASMASIM_CASE_TOOL'],str(path),'--mesh',str(mesh)],capture_output=True,text=True)
+    run=subprocess.run([os.environ['TALUS_CASE_TOOL'],str(path),'--mesh',str(mesh)],capture_output=True,text=True)
     assert run.returncode==0, run.stderr
     return read_msh(mesh),json.loads(run.stdout)
 
@@ -110,7 +110,7 @@ class BuiltinTests(unittest.TestCase):
         for case in fixtures:
             with self.subTest(seed=case['seed'],modes=case['modes']):
                 path=self.directory/f"seed-{case['seed']}.toml";path.write_text(case['toml'])
-                r=subprocess.run([os.environ['PLASMASIM_CASE_TOOL'],str(path)],capture_output=True,text=True)
+                r=subprocess.run([os.environ['TALUS_CASE_TOOL'],str(path)],capture_output=True,text=True)
                 self.assertEqual(r.returncode,0,r.stderr);resolved=json.loads(r.stdout)
                 self.assertEqual(resolved['generator_used'],case['generator'])
                 if case['generator']=='gmsh':
@@ -161,7 +161,7 @@ class BuiltinTests(unittest.TestCase):
         for face,tag in f.items():
             if tag in (10,11):self.assertTrue(np.all(p[list(face),2]==(-.3 if tag==10 else 1)))
     def test_selection(self):
-        from plasmasim.case import resolve
+        from talus.case import resolve
         path=self.directory/'case.toml'
         path.write_text(scene(generator='auto').replace('[mesh]','[mesh]\nmode="gmsh"'));self.assertEqual(resolve(path)['generator_used'],'gmsh')
         path.write_text(scene(ground=True,generator='auto')+'''[[mesh.parts]]
@@ -187,7 +187,7 @@ depth=0.1
         self.assertIn(100,mesh[2].values());self.assertIn(30,mesh[2].values())
 
     def test_auto_falls_back_when_builtin_rejects(self):
-        from plasmasim.case import resolve
+        from talus.case import resolve
         path=self.directory/'case.toml'
         path.write_text(scene(generator='auto').replace('bulk_size=0.18','bulk_size=0.18\nmax_tets=1000'))
         r=resolve(path);self.assertEqual(r['generator_used'],'gmsh');self.assertIn('max_tets',r['generator_reason'])
@@ -195,7 +195,7 @@ depth=0.1
         with self.assertRaises(Exception) as caught:resolve(path)
         self.assertIn('max_tets',str(caught.exception))
     def test_gmsh_terrain_keeps_body_surface_size(self):
-        from plasmasim.case import mesh as build
+        from talus.case import mesh as build
         path=self.directory/'case.toml'
         text=scene(ground=True,generator='auto').replace('surface_size=0.08','mode="gmsh"\nsurface_size=0.12').replace("name='body'","name='body'\nsurface_size=0.04")
         path.write_text(text);p,_,faces=read_msh(build(path))
@@ -270,7 +270,7 @@ surface_model='conductor'
                     self.assertTrue(cap or np.max(np.abs(np.linalg.norm(x[:,:2]-.5,axis=1)-.18))<1e-12)
         self.assertTrue(np.all(np.array(errors[-1])<.12*np.array(errors[0])),errors)
     def test_rotated_feature_selection(self):
-        from plasmasim.case import resolve
+        from talus.case import resolve
         path=self.directory/'case.toml'
         for kind in ('box','cylinder'):
             path.write_text(scene(kind,generator='auto'));r=resolve(path)

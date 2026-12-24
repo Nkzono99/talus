@@ -1,4 +1,4 @@
-#include "plasmasim/case.hpp"
+#include "talus/case.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -25,7 +25,7 @@ void verify_case(MPI_Comm comm) {
   if(rank==0){std::ofstream f(opts);f<<"-steps 7\n-ksp_rtol 1e-6\n";}MPI_Barrier(comm);
   for(bool file_first:{true,false}) {
     PS_PETSC(PetscOptionsClear(nullptr));
-    std::vector<std::string> words={"plasmasim","-case",path};
+    std::vector<std::string> words={"talus","-case",path};
     for(auto &w:file_first?std::vector<std::string>{"-options_file",opts,"-steps","9"}:std::vector<std::string>{"-steps","9","-options_file",opts})words.push_back(w);
     std::vector<char*> argv;for(auto &w:words)argv.push_back(w.data());
     CaseArguments args(words.size(),argv.data());args.apply();

@@ -1,6 +1,6 @@
-#include "plasmasim/options.hpp"
-#include "plasmasim/models.hpp"
-#include "plasmasim/mesh.hpp"
+#include "talus/options.hpp"
+#include "talus/models.hpp"
+#include "talus/mesh.hpp"
 #include <algorithm>
 #include <iomanip>
 #include <set>

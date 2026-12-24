@@ -1,5 +1,5 @@
-#include "plasmasim/output.hpp"
-#include "plasmasim/parallel.hpp"
+#include "talus/output.hpp"
+#include "talus/parallel.hpp"
 #include <algorithm>
 #include <iostream>
 

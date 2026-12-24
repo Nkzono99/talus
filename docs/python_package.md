@@ -1,17 +1,17 @@
 # Python 解析・可視化パッケージ
 
-`plasmasim` は実行ディレクトリと HDF5 checkpoint を読み、非構造四面体の
+`talus` は実行ディレクトリと HDF5 checkpoint を読み、非構造四面体の
 P1 電位、セル一定電場、表面・粒子・reservoir の診断を解析する Python パッケージ。
-console script は `plasmasimx`。C++ solver のビルドや実行はインストールに含まない。
+console script は `talusx`。C++ solver のビルドや実行はインストールに含まない。
 Python 3.10 以上、NumPy、h5py、Matplotlib、Pillow を使用する。PyVista は任意依存。
 
 指数平均は `state.averages`、`state.slice(field="phi", average=True)`、
-`plasmasimx slice/surface --average` で選択する。粒子モーメントの時間配置、
+`talusx slice/surface --average` で選択する。粒子モーメントの時間配置、
 流束の符号、schema、旧checkpointの扱いは [averaging.md](averaging.md) を参照。
 
 ```bash
 python -m pip install --no-build-isolation --no-deps -e .
-plasmasimx --help
+talusx --help
 python -m unittest discover -s tests/python -v
 ```
 
@@ -21,9 +21,9 @@ MPI solver の checkpoint を serial h5py で読める。解析自体に MPI は
 ## API
 
 ```python
-import plasmasim
+import talus
 
-run = plasmasim.open("runs/example")
+run = talus.open("runs/example")
 print(run.config, run.summary)
 print(run.timeseries.columns, run.timeseries.nrows)
 print(run.surface_ledger, run.reservoir, run.load_balance)
@@ -64,7 +64,7 @@ particles.plot(kind="density", mesh=state.mesh, bins=16)[0].savefig("density.png
 ## restart・遅延読み取り
 
 ```python
-run = plasmasim.open(["runs/first", "runs/restarted"])
+run = talus.open(["runs/first", "runs/restarted"])
 for chunk in run.states[-1].iter_particles(species=0, fields=("id", "velocity")):
     process(chunk)  # 既定は最大65536行のchunk。利用側で蓄積しない限りメモリは有界。
 ```
@@ -121,10 +121,10 @@ slice は平面内の周期移動、surface は全周期軸を複製する。境
 ## SI 変換
 
 ```python
-units = plasmasim.Units(density_m3=5e6, electron_temperature_eV=10)
+units = talus.Units(density_m3=5e6, electron_temperature_eV=10)
 metres = units.to_si([0, 1, 2], "length")
 normalized = units.from_si(metres, "length")
-run = plasmasim.open("runs/example", density_m3=5e6, electron_temperature_eV=10)
+run = talus.open("runs/example", density_m3=5e6, electron_temperature_eV=10)
 run.states[-1].slice(axis="y", value=.5).plot(units=run.units)
 ```
 
@@ -146,20 +146,20 @@ lambda_D_m だけでは長さのみ変換でき、温度や密度を仮定しな
 ## CLI
 
 ```bash
-plasmasimx info runs/example -o info.png
-plasmasimx timeseries runs/example --columns q_plasma,q_surface,field_energy -o history.png
-plasmasimx timeseries runs/floating --table floating -o floating.png
-plasmasimx timeseries runs/reservoir --table reservoir -o reservoir.png
-plasmasimx slice runs/example --axis y --value .5 --field phi -o slice.png
-plasmasimx slice runs/example --axis z --field Ez --images 1 -o periodic.png
-plasmasimx profile runs/example --start .5,.5,0 --end .5,.5,1 -o line.png
-plasmasimx profile runs/example --mean --samples 21 -o mean.png
-plasmasimx surface runs/example --tag 30 --field normal_electric_flux --top -o terrain.png
-plasmasimx surface runs/example --tag 30 --history -o currents.png
-plasmasimx particles runs/example --species 0 --kind phase --max-particles 10000 -o phase.png
-plasmasimx animate runs/example --axis y --field phi -o slice.gif
-plasmasimx animate runs/example --kind surface --tag 30 --top -o surface.gif
-plasmasimx compare runs/rank1 runs/rank4 --atol 1e-9 --rtol 1e-8 --json compare.json -o compare.png
+talusx info runs/example -o info.png
+talusx timeseries runs/example --columns q_plasma,q_surface,field_energy -o history.png
+talusx timeseries runs/floating --table floating -o floating.png
+talusx timeseries runs/reservoir --table reservoir -o reservoir.png
+talusx slice runs/example --axis y --value .5 --field phi -o slice.png
+talusx slice runs/example --axis z --field Ez --images 1 -o periodic.png
+talusx profile runs/example --start .5,.5,0 --end .5,.5,1 -o line.png
+talusx profile runs/example --mean --samples 21 -o mean.png
+talusx surface runs/example --tag 30 --field normal_electric_flux --top -o terrain.png
+talusx surface runs/example --tag 30 --history -o currents.png
+talusx particles runs/example --species 0 --kind phase --max-particles 10000 -o phase.png
+talusx animate runs/example --axis y --field phi -o slice.gif
+talusx animate runs/example --kind surface --tag 30 --top -o surface.gif
+talusx compare runs/rank1 runs/rank4 --atol 1e-9 --rtol 1e-8 --json compare.json -o compare.png
 ```
 
 描画は Agg。`--step` と `--index` は排他。`--si --density-m3 5e6 --temperature-ev 10`
@@ -182,7 +182,7 @@ particle 全量比較では ID sort 配列と比較中の配列を保持する�
 
 unittest の合成meshは解析的な線形解、任意平面、周期、体積・面積積分、
 整数ID/RNG破損、旧schema、CSV restart、単位変換を検査する。
-実solver fixture は `PLASMASIM_FIXTURES=/path/to/fixtures` を指定すると有効。
-画像・GIFの出力先は `PLASMASIM_FIGURES=/path/to/figures`。
+実solver fixture は `TALUS_FIXTURES=/path/to/fixtures` を指定すると有効。
+画像・GIFの出力先は `TALUS_FIGURES=/path/to/figures`。
 未指定時は実solver integrationだけskipし、基礎テストは実行する。
 fixture の作成手順と実測結果は今回の V1 REPORT.md に記録する。

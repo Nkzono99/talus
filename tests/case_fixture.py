@@ -8,7 +8,7 @@ except ImportError:
 
 def install_kernel_fixture_reader(kind):
     import importlib
-    module=importlib.import_module('plasmasim.meshing.make_'+kind)
+    module=importlib.import_module('talus.meshing.make_'+kind)
     public=module.read_scene
     def reader(path):
         raw=tomllib.loads(Path(path).read_text())

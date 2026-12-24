@@ -22,7 +22,7 @@ agent-reach の Exa と Web search で探索し、原論文の書誌・抄録、
 
 ## 文献・実装の比較
 
-| 資料 | 確認した内容 | plasmasim への含意 / 読取範囲 |
+| 資料 | 確認した内容 | TALUS への含意 / 読取範囲 |
 |---|---|---|
 | Han, Wang & He (2016), [Nonhomogeneous IFE-PIC](https://scholarsmine.mst.edu/math_stat_facwork/698/), DOI [10.1109/TPS.2016.2580698](https://doi.org/10.1109/TPS.2016.2580698) | Cartesian 格子でも物体表面を界面として扱い、吸収電荷と両側の電場を自己無撞着に解く。 | 非構造化は唯一の解決策ではない。今回は body-fitted FEM を選ぶが、誘電体内部の場を省略しない。大学の書誌・抄録を確認。本文の全検証例を再現したわけではない。 |
 | Marholm et al. (2020), [PUNC / conducting circuits](https://sigvaldm.github.io/publications.html), DOI [10.1109/TPS.2020.3010561](https://doi.org/10.1109/TPS.2020.3010561) | 非構造 FEM-PIC に導体の電荷拘束と回路を組み込む先行研究。 | 浮遊導体は局所的な誘電体表面電荷とは別の自由度・拘束を要する。今回は固定電位のみ。著者の出版一覧と出版社の抄録を確認。 |

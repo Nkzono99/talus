@@ -1652,7 +1652,7 @@
   {
     "option": "",
     "type": "string",
-    "default": ".plasmasim-mesh-cache",
+    "default": ".talus-mesh-cache",
     "unit": "none",
     "key": "mesh.cache",
     "physical": "",

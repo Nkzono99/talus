@@ -1,7 +1,7 @@
-#include "plasmasim/averages.hpp"
-#include "plasmasim/particles.hpp"
-#include "plasmasim/distributed.hpp"
-#include "plasmasim/parallel.hpp"
+#include "talus/averages.hpp"
+#include "talus/particles.hpp"
+#include "talus/distributed.hpp"
+#include "talus/parallel.hpp"
 #include <algorithm>
 
 namespace ps {

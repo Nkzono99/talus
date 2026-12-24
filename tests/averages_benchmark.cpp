@@ -1,8 +1,8 @@
 // Paired EMA cost measurement: same process, mesh, particles, solver and nodes.
 // Run through the scheduler. No snapshot/checkpoint I/O inside timed intervals.
-#include "plasmasim/state_io.hpp"
-#include "plasmasim/balance.hpp"
-#include "plasmasim/parallel.hpp"
+#include "talus/state_io.hpp"
+#include "talus/balance.hpp"
+#include "talus/parallel.hpp"
 #include <iomanip>
 #include <iostream>
 

@@ -203,7 +203,7 @@ def comparison(report):
 def info_panel(info):
     fig, ax = _axis()
     ax.axis("off")
-    lines = ["plasmasim run"] + [f"{k}: {v}" for k, v in info.items() if k != "path"]
+    lines = ["talus run"] + [f"{k}: {v}" for k, v in info.items() if k != "path"]
     ax.text(.02, .98, "\n".join(lines), va="top", transform=ax.transAxes, fontsize=11)
     return fig, ax
 

@@ -1,4 +1,4 @@
-# Self-contained example authored for plasmasim: closed unit square pyramid.
+# Self-contained example authored for talus: closed unit square pyramid.
 # Origin at the centre of its bounding box. No external material library.
 o pyramid
 v -0.5 -0.5 -0.5

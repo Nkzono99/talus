@@ -1,4 +1,4 @@
-#include "plasmasim/output.hpp"
+#include "talus/output.hpp"
 #include <filesystem>
 #include <iomanip>
 #include <sstream>

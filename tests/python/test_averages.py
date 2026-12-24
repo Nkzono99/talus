@@ -12,9 +12,9 @@ import unittest
 import h5py
 import numpy as np
 
-from plasmasim import State
-from plasmasim.io import MissingDataError
-from plasmasim.cli import main as cli
+from talus import State
+from talus.io import MissingDataError
+from talus.cli import main as cli
 
 
 class AveragesTest(unittest.TestCase):

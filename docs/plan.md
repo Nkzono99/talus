@@ -1,4 +1,4 @@
-# plasmasim MVP 実行計画
+# TALUS MVP 実行計画
 
 この文書は初期 MVP (`5f5094b`) の実行記録。追加の物理・境界・並列 I/O のゴールは
 [es_extension_plan.md](es_extension_plan.md)、現在の仕様は [es_extensions.md](es_extensions.md)。

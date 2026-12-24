@@ -7,19 +7,19 @@ OpenMP を追加した。全メッシュや全粒子を thread ごとに複製�
 ## 実行
 
 OpenMP は CMake の既定で有効。無効にする場合は別 build directory に
-`-DPLASMASIM_OPENMP=OFF` を指定する。MPI は `MPI_THREAD_FUNNELED` を要求し、
+`-DTALUS_OPENMP=OFF` を指定する。MPI は `MPI_THREAD_FUNNELED` を要求し、
 MPI・PETSc・HDF5 の API は初期 thread だけが呼ぶ。
 
 ```bash
 # 通常環境 / 計算ノード。rank ごとに 4 cores を割り当てる。
 export OMP_NUM_THREADS=4 OMP_PLACES=cores OMP_PROC_BIND=close OMP_DYNAMIC=FALSE
-mpiexec -n 2 ./build-hybrid/plasmasim -options_file cases/driven_charging.opts \
+mpiexec -n 2 ./build-hybrid/talus -options_file cases/driven_charging.opts \
   -output runs/driven_2x4
 
 # KUDPC: scripts/kudpc_env.sh を source し、利用可能な queue を確認してから。
-export PLASMASIM_ROOT="$PWD"
+export TALUS_ROOT="$PWD"
 tssrun -p gr20001c -t 0:10:00 --rsc p=2:t=4:c=4 \
-  bash -lc 'cd "$PLASMASIM_ROOT" && source scripts/kudpc_env.sh && export OMP_NUM_THREADS=4 && exec ./build-hybrid/plasmasim -options_file cases/driven_charging.opts -output runs/driven_2x4'
+  bash -lc 'cd "$TALUS_ROOT" && source scripts/kudpc_env.sh && export OMP_NUM_THREADS=4 && exec ./build-hybrid/talus -options_file cases/driven_charging.opts -output runs/driven_2x4'
 ```
 
 `scripts/kudpc_env.sh` は指定済みの thread 数を維持し、未指定なら 1 とする。
@@ -50,10 +50,10 @@ Gmsh 出力と外部 Gmsh ASCII の初回読込も従来経路を使う。
 
 ```bash
 # 計算ノードで実行。最初の Gmsh 読込には root 全体メモリが必要。
-mpiexec -n 4 ./build-hybrid/plasmasim -mesh runs/sphere.msh -ppc 0 -steps 0 \
+mpiexec -n 4 ./build-hybrid/talus -mesh runs/sphere.msh -ppc 0 -steps 0 \
   -balance_initial false -output runs/prepared_mesh
 # 幾何・材料・境界タグ・周期対応を再利用し、粒子・帯電状態は新しく初期化する。
-mpiexec -n 8 ./build-hybrid/plasmasim -mesh_state runs/prepared_mesh/state_00000000.h5 \
+mpiexec -n 8 ./build-hybrid/talus -mesh_state runs/prepared_mesh/state_00000000.h5 \
   -ppc 8 -steps 100 -output runs/new_physics
 ```
 

@@ -1,10 +1,10 @@
-# plasmasim の物理モデルと数値アルゴリズム
+# TALUS の物理モデルと数値アルゴリズム
 
 BEACH の `docs/manuscript` に合わせた、日本語の論文・技術書形式の LaTeX 初稿です。
-[plasmasim_models.tex](plasmasim_models.tex) を入口に、全10章、日英の概要、目次、
+[talus_models.tex](talus_models.tex) を入口に、全10章、日英の概要、目次、
 数式、8点の TikZ 模式図、実メッシュの可視化、図・表目次、
 [参考文献](references.bib)を収めています。
-この作業ツリーでは [PDF（34ページ）](build/plasmasim_models.pdf) も作成しています。
+この作業ツリーでは [PDF（34ページ）](build/talus_models.pdf) も作成しています。
 
 本文は物理モデルと数値手法の説明に集中させ、入力キーやソースパスは載せていません。
 実装・既存ドキュメント・検証記録への対応は [provenance.md](provenance.md) にあります。
@@ -74,11 +74,11 @@ Noto Sans CJK JP、Noto Sans Mono CJK JP を使います。
 ローカル PC または計算ノードの割当内で実行します。
 
 ```bash
-cd /path/to/plasmasim/docs/manuscript
+cd /path/to/talus/docs/manuscript
 make
 ```
 
-出力は `build/plasmasim_models.pdf`。XeLaTeX → BibTeX → XeLaTeX 2回の順で
+出力は `build/talus_models.pdf`。XeLaTeX → BibTeX → XeLaTeX 2回の順で
 参照を解決します。PDF と補助ファイルはこのディレクトリの `.gitignore` で除外します。
 
 KUDPC では `hostname`、`module list`、`spartition`、`qgroup` を確認して、
@@ -86,7 +86,7 @@ KUDPC では `hostname`、`module list`、`spartition`、`qgroup` を確認し�
 
 ```bash
 tssrun -p <確認済みのqueue> -t 0:10:00 --rsc p=1:t=1:c=1 \
-  bash -lc 'cd /path/to/plasmasim/docs/manuscript && make'
+  bash -lc 'cd /path/to/talus/docs/manuscript && make'
 ```
 
 ## 作成・確認状況

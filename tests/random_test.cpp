@@ -1,5 +1,5 @@
-#include "plasmasim/random.hpp"
-#include "plasmasim/numeric.hpp"
+#include "talus/random.hpp"
+#include "talus/numeric.hpp"
 #include <iostream>
 #include <set>
 #include <sstream>
