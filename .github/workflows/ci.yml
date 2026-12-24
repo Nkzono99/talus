@@ -9,10 +9,15 @@ concurrency:
 jobs:
   build-test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     # The runner of a private repository has 2 cores and many tests use 4 ranks. A rank that waits must give
     # its core away: with MPICH, whose ranks spin, the closed-loop tests did not finish in 25 minutes.
+    # Only shared memory carries messages: UCX fails to open the network card of some runners, and every MPI
+    # test then prints an error and hangs until its time limit.
     env:
+      OMPI_MCA_pml: ob1
+      OMPI_MCA_btl: self,sm
+      OMPI_MCA_osc: ^ucx
       OMPI_MCA_mpi_yield_when_idle: 1
       PRTE_MCA_rmaps_default_mapping_policy: ":oversubscribe"
       PRTE_MCA_hwloc_default_binding_policy: none
@@ -41,4 +46,4 @@ jobs:
           python -B tests/mutation_campaign.py --check
       # The solver fixtures of the Python integration tests and sheath_model are not in this repository.
       - name: Tests
-        run: ctest --test-dir build -j2 --output-on-failure --timeout 600 -E "python_package|python_sheath_reservoir|averages_python"
+        run: ctest --test-dir build -j2 --output-on-failure --timeout 300 -E "python_package|python_sheath_reservoir|averages_python"
