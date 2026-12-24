@@ -1,32 +1,23 @@
 #!/usr/bin/env bash
-# Login-side scheduler/CTest controller. Every build and test payload uses sbatch+srun.
+# Build one commit and run the whole CTest suite inside a single allocation (about 4 min on 32 cores).
+#   sbatch -p PARTITION -t 0:40:00 --rsc p=32:t=1:c=1 -o LOG scripts/check_all_kudpc.sh REPOSITORY WORKDIR [COMMIT] [ctest options]
+# COMMIT (default HEAD) is unpacked into WORKDIR, so edits in the repository do not leak into the run.
+# TALUS_PYTHON: Python with numpy, h5py, matplotlib, jsonschema and gmsh. TALUS_FIXTURES, PETSC_DIR: optional.
 set -euo pipefail
-repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-build=${1:?Usage: bash scripts/check_all_kudpc.sh SHARED_BUILD_DIR [fast|slow|all]}
-suite=${2:-all}
-case "$suite" in fast|slow|all) ;; *) echo "Expected fast, slow or all" >&2; exit 2;; esac
-if [[ -n ${SLURM_JOB_ID:-} ]]; then
-  echo "Run this scheduler controller outside an allocation." >&2
-  exit 2
-fi
-hostname
-if ! type module >/dev/null 2>&1; then source /usr/share/Modules/init/bash; fi
-current=$(module -t list 2>&1 | awk '/^Sys[A-Z]/{print;exit}')
-if [[ -n $current ]]; then module switch "$current" SysB; else module load SysB; fi
-module list
-spartition
-qgroup || true
-export SLURM_CONF=/etc/slurm/sysB/slurm.conf
-export TALUS_CHECK_SCHEDULER=kudpc
+usage="Usage: sbatch ... scripts/check_all_kudpc.sh REPOSITORY WORKDIR [COMMIT] [ctest options]"
+repo=${1:?$usage}; work=${2:?$usage}; commit=${3:-HEAD}; shift $(( $# < 3 ? $# : 3 ))
+[[ -n ${SLURM_JOB_ID:-} ]] || { echo "$usage" >&2; exit 2; }
+sha=$(git -C "$repo" rev-parse --short=8 "$commit")
+src=$work/$sha; build=$src/build; mkdir -p "$src"
+git -C "$repo" archive "$sha" | tar x -C "$src"
+petsc=${PETSC_DIR:-} # the module may set its own
+source "$src/scripts/kudpc_env.sh"
+[[ -z $petsc ]] || export PETSC_DIR=$petsc LD_LIBRARY_PATH="$petsc/lib:${LD_LIBRARY_PATH:-}"
 export PYTHONDONTWRITEBYTECODE=1
-python=${TALUS_PYTHON:-python3}
-mkdir -p "$build"
-build=$(cd "$build" && pwd)
-# Compile on eight physical cores. CTest is a serial scheduler controller below,
-# so only one child job is pending/running at a time (maximum eight cores).
-"$python" "$repo/scripts/kudpc_check_job.py" --threads 8 --workdir "$build/build-check" -- \
-  bash -c 'cmake -S "$1" -B "$2" -DCMAKE_CXX_COMPILER=mpiicpx -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE="$3" -DTALUS_PYTHON_FIXTURES="${TALUS_FIXTURES:-}" && cmake --build "$2" -j8' \
-  bash "$repo" "$build" "$python"
-label='fast|slow'
-if [[ $suite != all ]]; then label=$suite; fi
-ctest --test-dir "$build" -j1 -L "$label" --output-on-failure --no-tests=error
+echo "commit $sha on $(hostname), $SLURM_NTASKS cores"
+cmake -S "$src" -B "$build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=mpiicx -DCMAKE_CXX_COMPILER=mpiicpx \
+  -DPython3_EXECUTABLE="${TALUS_PYTHON:-$(command -v python3)}" -DTALUS_PYTHON_FIXTURES="${TALUS_FIXTURES:-}" \
+  -DMPIEXEC_EXECUTABLE="$src/scripts/srun_mpiexec.sh"
+cmake --build "$build" -j"$SLURM_NTASKS"
+cd "$build"
+ctest -j $(( SLURM_NTASKS > 9 ? SLURM_NTASKS / 3 : 1 )) --output-on-failure --no-tests=error --timeout 1500 "$@"

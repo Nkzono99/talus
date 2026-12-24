@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
-project(talus VERSION 0.2.0 LANGUAGES C CXX)
+file(STRINGS talus/_version.py _version REGEX "^__version__")
+string(REGEX REPLACE ".*\"(.*)\".*" "\\1" _version "${_version}")
+project(talus VERSION ${_version} LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(MPI REQUIRED COMPONENTS CXX)

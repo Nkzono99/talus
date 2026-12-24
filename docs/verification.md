@@ -89,20 +89,20 @@ SEE個数と面ごとの光放出数は、確率的roundingの**各試行で必�
 
 ## KUDPCでの全検証
 
-login nodeから次を実行する。controllerは逐次にjobを投入し、コンパイル・MPI・Python解析はすべて
-SysB `gr20001b` の `sbatch` + `srun --mpi=pmi2` で実行する。
-detached watcherやMPI launcherの入れ子は使わない。最大8物理core、jobは20分以内。
-`build` は計算nodeから見える共有ディレクトリを指定する。
+1つの割り当ての中でcommitを展開し、build（全core）と全CTestを並列に実行する。MPIのテストは1本ずつ
+`srun --exact` のstepになり、coreを共有しない。32 coreで約4分。`COMMIT` を渡すので、作業中の編集は混ざらない。
 
 ```bash
 export TALUS_PYTHON=/path/to/venv/bin/python
 export TALUS_FIXTURES=/path/to/V1/fixtures
 # 任意: optimized PETSc。未指定ならsite module。
 export PETSC_DIR=/path/to/optimized-petsc
-bash scripts/check_all_kudpc.sh /shared/task/build fast
-bash scripts/check_all_kudpc.sh /shared/task/build slow
-bash scripts/check_all_kudpc.sh /shared/task/build all
+sbatch -p gr10451a -t 0:40:00 --rsc p=32:t=1:c=1 -o check.log \
+  scripts/check_all_kudpc.sh "$PWD" /shared/task/check HEAD
+# ctestの選択を続けて渡せる: ... HEAD -R verification
 ```
+
+SysA・SysB・SysCのどれでも動く。moduleは読み込み済みの系に合わせ、`TALUS_KUDPC_SYSTEM` で替えられる。
 
 Python環境にはNumPy/h5py/Matplotlib/Pillow/Gmshとsheath_modelが必要。
 V1の実solver fixtureは `linear`, `dielectric1`, `dielectric4`, `restart`, `driven`, `floating`,
@@ -111,7 +111,8 @@ V1の実solver fixtureは `linear`, `dielectric1`, `dielectric4`, `restart`, `dr
 fixtureなしでintegrationを黙ってskipすることは認めない。V1本体/テストは変更していない。
 
 CTestから呼ばれる `tests/run_check.py` は通常環境ではFindMPIのlauncherを使う。
-`TALUS_CHECK_SCHEDULER=kudpc` の場合だけscheduler controllerへ委譲する。
+`TALUS_CHECK_SCHEDULER=kudpc` の場合だけscheduler controllerへ委譲し、1本ごとに1 jobを投入する
+（既定はSysBの `gr20001b`。`TALUS_KUDPC_SYSTEM` と `TALUS_KUDPC_PARTITION` で替える）。
 job ID、全引数、終了状態、stdout/stderrは各 `checks/<name>/job-*/` に残る。
 CTest自体はlogin側の逐次job管理であり、科学計算payloadをloginへ実行しない。
 
