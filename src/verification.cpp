@@ -1,7 +1,9 @@
 #include "talus/options.hpp"
 #include "talus/balance.hpp"
 #include "talus/output.hpp"
+#include "talus/particle_kernels.hpp"
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
@@ -301,6 +303,107 @@ void tracing(MPI_Comm comm) {
   edge.drift(.6);
   check(edge.count() == 0 && std::abs(edge.surface_charge() - 1) < 1e-12,
         "trajectory through tetrahedral edges/vertices", comm);
+}
+// Scalar and vector kernels agree bit by bit: walls, periodic and rank boundaries,
+// a dielectric, sorted and unsorted particles, with and without a magnetic field.
+// The field is prescribed, since a parallel solve is not reproducible to the last bit.
+void kernel_agreement(MPI_Comm comm) {
+  struct Result {
+    std::vector<Particle> particles;
+    std::vector<FaceLoad> load;
+    std::vector<double> sums;
+  };
+  const auto same = [](const auto &a, const auto &b) {
+    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
+  };
+  MeshOptions options;
+  options.periodic = {1, 1, 0};
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  const auto m = distribute(rank == 0 ? make_slab(8, .08, 1.5, true) : RawMesh{}, comm, options);
+  Field f(m);
+  for (std::size_t c = 0; c < m.cells.size(); ++c) {
+    const double id = static_cast<double>(m.cells[c].id);
+    f.electric[c] = {std::sin(id), std::cos(2 * id), .5 * std::sin(3 * id)};
+  }
+  std::uint64_t crossings = 0, migrations = 0;
+  long long hits = 0;
+  for (const double magnetic : {0., 3.}) {
+    ParticleSet start(m);
+    start.initialize(5, 1, 25, .2, 17);
+    auto physics = start.physics;
+    physics.magnetic = {0, .5 * magnetic, magnetic};
+    Result result[2];
+    for (int vector = 0; vector < 2; ++vector) {
+      allow_vector_kernels(vector == 1);
+      ParticleSet p(m);
+      p.configure(physics);
+      p.particles = start.particles;
+      auto &r = result[vector];
+      for (int step = 0; step < 4; ++step) {
+        if (step == 2) p.sort_by_cell();
+        p.advance(f, .06, step);
+        for (const auto &a : p.particles) crossings += static_cast<std::uint64_t>(a.crossings);
+        p.deposit(f);
+        const auto sums = p.finish_step(f);
+        r.sums.insert(r.sums.end(), sums.begin(), sums.end());
+        r.load.insert(r.load.end(), f.plasma_load.begin(), f.plasma_load.end());
+      }
+      for (const auto &c : p.surface) r.load.insert(r.load.end(), c.begin(), c.end());
+      r.particles = p.particles;
+      migrations += p.migrations;
+      hits += p.dielectric_hits;
+    }
+    check(same(result[0].particles, result[1].particles), "vector kernels move the particles as the scalar code", comm);
+    check(same(result[0].load, result[1].load), "vector kernels deposit as the scalar code", comm);
+    check(same(result[0].sums, result[1].sums), "vector kernels sum charge and energy as the scalar code", comm);
+  }
+  check(global_sum(static_cast<double>(crossings), comm) > 0 && global_sum(static_cast<double>(hits), comm) > 0 &&
+            (m.size == 1 || global_sum(static_cast<double>(migrations), comm) > 0),
+        "kernel comparison exercised crossings, walls and migration", comm);
+  // Both refuse a damaged particle.
+  const auto refused = [&](auto &&damage, auto &&use) {
+    ParticleSet p(m);
+    p.initialize(1, 1, 25, .2, 17);
+    p.particles.resize(std::min<std::size_t>(p.particles.size(), 1));
+    if (p.particles.empty()) return true;
+    damage(p.particles[0]);
+    try {
+      use(p);
+    } catch (const std::exception &) {
+      return true;
+    }
+    return false;
+  };
+  const double infinity = std::numeric_limits<double>::infinity();
+  const auto move = [&](ParticleSet &p) { p.drift(.01, true, &f, p.particles.size()); };
+  const auto deposit = [&](ParticleSet &p) { p.deposit(f); };
+  const auto finish = [&](ParticleSet &p) { p.finish_step(f); };
+  bool strict = true;
+  for (int vector = 0; vector < 2; ++vector) {
+    allow_vector_kernels(vector == 1);
+    if (m.size > 1) break; // the ranks that accept would wait for the one that refuses
+    for (const int bad : {-1, 1000000}) {
+      strict = strict && refused([bad](Particle &a) { a.cell = bad; }, move);
+      strict = strict && refused([bad](Particle &a) { a.cell = bad; }, deposit);
+      strict = strict && refused([bad](Particle &a) { a.cell = bad; }, finish);
+    }
+    // The scalar code trusts the species index.
+    for (const int bad : {-1, 2, 8}) {
+      if (!vector_kernels()) break;
+      strict = strict && refused([bad](Particle &a) { a.species = bad; }, move);
+      strict = strict && refused([bad](Particle &a) { a.species = bad; }, deposit);
+      strict = strict && refused([bad](Particle &a) { a.species = bad; }, finish);
+    }
+    strict = strict && refused([](Particle &a) { a.x[2] += .5; }, move);
+    strict = strict && refused([](Particle &a) { a.x[2] += .5; }, deposit);
+    strict = strict && refused([](Particle &a) { a.remaining = .1; }, finish);
+    strict = strict && refused([=](Particle &a) { a.v[0] = infinity; }, finish);
+  }
+  allow_vector_kernels(true);
+  check(strict, "kernels refuse invalid particles", comm);
+  if (rank == 0)
+    std::cout << "PASS particle_kernels " << kernel_name() << " against scalar\n";
 }
 void coupled_pic(MPI_Comm comm, const std::string &directory) {
   auto m = test_mesh(4, comm, true, .08, 1.5);
@@ -605,6 +708,7 @@ void verify(MPI_Comm comm) {
   tracing(comm);
   if (rank == 0)
     std::cout << "PASS particle_tracing\n";
+  kernel_agreement(comm);
   coupled_pic(comm, directory);
   if (rank == 0)
     std::cout << "PASS coupled_pic_and_output\n";

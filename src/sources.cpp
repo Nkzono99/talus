@@ -1,5 +1,6 @@
 #include "talus/phases.hpp"
 #include "talus/parallel.hpp"
+#include "talus/particle_kernels.hpp"
 #include "talus/particles.hpp"
 #include "talus/shadow.hpp"
 #include <algorithm>
@@ -332,9 +333,15 @@ std::array<double, 2> ParticleSet::finish_step(const Field &field) {
   // after loading a checkpoint, editing particles or repartitioning.
   constexpr std::size_t block_size = 2048;
   std::vector<std::array<double, 2>> sums((particles.size() + block_size - 1) / block_size);
+  const bool vector = vector_kernels() && physics.species.size() <= 8 &&
+                      dot(physics.magnetic, physics.magnetic) == 0;
   parallel_for(sums.size(), [&](std::size_t block) {
     auto &sum = sums[block];
     const auto end = std::min(particles.size(), (block + 1) * block_size);
+    if (vector) {
+      finish_particles(&particles[block * block_size], end - block * block_size, field.electric, physics.species, sum);
+      return;
+    }
     for (auto i = block * block_size; i < end; ++i) {
       auto &p = particles[i];
       require(p.remaining == 0, "Cannot finish a particle still in flight");

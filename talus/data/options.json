@@ -143,6 +143,17 @@
     "description": "安定 cell sort の周期（0: 無効）"
   },
   {
+    "option": "-particle_simd",
+    "type": "bool",
+    "default": "true",
+    "unit": "none",
+    "key": "particles.simd",
+    "physical": "",
+    "section": "run",
+    "modes": "all",
+    "description": "AVX-512 のある CPU で粒子を 8 個ずつ処理する（結果は scalar 版とビット単位で同じ）"
+  },
+  {
     "option": "-mesh",
     "type": "string",
     "default": "",

@@ -266,6 +266,10 @@
           "maximum": 2147483647,
           "description": "安定 cell sort の周期（0: 無効）; default=0; normalized unit=steps"
         },
+        "simd": {
+          "type": "boolean",
+          "description": "AVX-512 のある CPU で粒子を 8 個ずつ処理する（結果は scalar 版とビット単位で同じ）; default=true; normalized unit=none"
+        },
         "boundary": {
           "type": "object",
           "properties": {

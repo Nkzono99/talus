@@ -572,7 +572,7 @@ void Mesh::refresh_walk_cells() {
   walk_cells.reserve(cells.size());
   for (const auto &c : cells) walk_cells.emplace_back(c);
   require(halo_layers >= 0, "halo_layers must be nonnegative");
-  if (size == 1 || halo_layers == 0) return;
+  if (size == 1 || halo_layers == 0) return link_walk_cells();
   require(cell_offsets.size() == static_cast<std::size_t>(size + 1) &&
               cell_offsets[rank + 1] - cell_offsets[rank] == static_cast<PetscInt>(cells.size()),
           "Halo cells need the current cell offsets");
@@ -637,5 +637,19 @@ void Mesh::refresh_walk_cells() {
       walk_cells[i].neighbor_rank[f] = owner.rank;
       walk_cells[i].neighbor_cell[f] = owner.cell;
     }
+  link_walk_cells();
+}
+void Mesh::link_walk_cells() {
+  for (auto &c : walk_cells) {
+    // Zero leaves a flight that starts here to the checks of the scalar walk.
+    if (c.material != 1) c.walk_error_scale = 0;
+    for (int f = 0; f < 4; ++f) {
+      const auto next = c.neighbor_cell[f];
+      const bool plain = c.material == 1 && (c.boundary[f] <= 0 || c.boundary[f] == 40) &&
+                         c.neighbor_shift[f] == V3{} && c.neighbor_rank[f] == rank && next >= 0 &&
+                         static_cast<std::size_t>(next) < walk_cells.size() && walk_cells[next].material == 1;
+      c.link[f] = plain ? next : -1;
+    }
+  }
 }
 } // namespace ps

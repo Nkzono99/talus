@@ -82,10 +82,13 @@ struct MeshOptions {
 // this derived cache is rebuilt with local nodes after topology/ownership edits.
 // Gradients are stored by component so that the four faces are evaluated
 // together; a flight reads the first three cache lines, periodic jumps the rest.
+// link[face] is the local cell behind a face that a flight passes without any
+// further action, and -1 where trace_to_event has to look closer.
 struct alignas(64) WalkCell {
   std::array<std::array<double, 4>, 3> slope{}; // slope[component][face]
   V3 x0{};
   double walk_error_scale = 0;
+  std::array<int, 4> link{{-1, -1, -1, -1}};
   std::array<int, 4> neighbor_rank{}, neighbor_cell{}, boundary{};
   int material = 1;
   int shifted = 0; // any nonzero neighbor_shift
@@ -152,6 +155,8 @@ struct Mesh {
   void refresh_local_nodes();
   // Collective for more than one rank: the halo is requested from its owners.
   void refresh_walk_cells();
+private:
+  void link_walk_cells();
 };
 RawMesh make_slab(int n, double amplitude = 0, double grading = 1, bool dielectric = true);
 namespace detail {

@@ -12,6 +12,7 @@ PS_OPTION("-dt", "real", "0.005", "time", "run.dt", "run.dt_s", "run", "all", "�
 PS_OPTION("-seed", "int", "42", "none", "run.seed", "", "run", "all", "初期乱数 seed")
 PS_OPTION("-restart", "string", "", "none", "run.restart", "", "run", "all", "HDF5 checkpoint から再開")
 PS_OPTION("-particle_sort_every", "int", "0", "steps", "particles.sort_every", "", "run", "all", "安定 cell sort の周期（0: 無効）")
+PS_OPTION("-particle_simd", "bool", "true", "none", "particles.simd", "", "run", "all", "AVX-512 のある CPU で粒子を 8 個ずつ処理する（結果は scalar 版とビット単位で同じ）")
 PS_OPTION("-mesh", "string", "", "none", "mesh.file", "", "mesh", "new run; mesh export", "Gmsh 2.2 ASCII ファイル（生成より優先）")
 PS_OPTION("-mesh_state", "string", "", "none", "mesh.state", "", "mesh", "new run; mesh export", "HDF5 の幾何を再利用")
 PS_OPTION("-distributed_mesh", "bool", "true", "none", "mesh.distributed", "", "mesh", "new run; mesh export", "組込 slab の分散生成")

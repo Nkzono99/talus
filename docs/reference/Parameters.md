@@ -22,6 +22,7 @@
 | -seed | run.seed | int | 42 | none | all | 初期乱数 seed |
 | -restart | run.restart | string |  | none | all | HDF5 checkpoint から再開 |
 | -particle_sort_every | particles.sort_every | int | 0 | steps | all | 安定 cell sort の周期（0: 無効） |
+| -particle_simd | particles.simd | bool | true | none | all | AVX-512 のある CPU で粒子を 8 個ずつ処理する（結果は scalar 版とビット単位で同じ） |
 | — | run.end_time / run.end_time_s | real | unset | time | case | 絶対終了時刻（steps と排他、dt の整数倍） |
 
 ## mesh
