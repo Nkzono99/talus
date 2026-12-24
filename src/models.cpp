@@ -485,6 +485,30 @@ V3 maxwell_velocity(const Species &s, Random &rng) {
     v[d] += std::sqrt(s.temperature[d] / s.mass) * rng.normal();
   return v;
 }
+double heating_rate(const Species &s, double temperature, double noise, double mean_inverse_h2, double dt) {
+  const double speed = std::sqrt(std::max(temperature, 0.) / s.mass + dot(s.drift, s.drift));
+  if (temperature <= 0 || speed <= 0) return 0;
+  const double x = speed * dt * std::sqrt(mean_inverse_h2);
+  return .03 * s.charge * s.charge / s.mass * noise * x * x / (std::pow(speed, 3) * (1 + x / 4)) / temperature;
+}
+std::array<double, 2> emitted_population(const Physics &model, std::size_t species) {
+  std::array<double, 2> strongest{};
+  for (const auto &entry : model.surfaces) {
+    const auto &law = entry.second;
+    if (law.emitted_species != static_cast<int>(species)) continue;
+    double density = 0, pressure = 0;
+    const auto add = [&](double flux, double temperature) {
+      if (flux <= 0 || temperature <= 0) return;
+      const double n = 2 * flux / std::sqrt(2 * temperature / (std::acos(-1.) * model.species[species].mass));
+      density += n;
+      pressure += n * temperature;
+    };
+    add(law.photo_flux, law.photo_temperature);
+    add(law.thermal_flux, law.thermal_temperature);
+    if (density > strongest[0]) strongest = {density, pressure / density};
+  }
+  return strongest;
+}
 double incoming_flux(const Species &s, const V3 &n) {
   require(std::abs(dot(n, n) - 1) < 1e-10, "Flux requires a unit normal");
   return s.density * positive_normal_mean(dot(s.drift, n), std::sqrt(normal_variance(s, n)));

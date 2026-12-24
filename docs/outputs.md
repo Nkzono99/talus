@@ -104,12 +104,16 @@ mpiexec -n 2 talus -restart runs/first/state_00000100.h5 -steps 400 -o runs/seco
 ## 起動時の警告
 
 刻みと格子の目安を、標準出力と `run_config.txt` に種ごとに書く。警告が出ても計算は続く。
+警告が出なくても、加熱の見積もり `heating_over_run_plasma`（箱全体）と `heating_over_run_surface`（表面の近く）は `run_config.txt` に残る。
 
 | 警告 | 条件 | 意味 |
 |---|---|---|
 | `speed * dt / h_min > 0.3` | 熱速度かドリフトで 1 step に進む距離が、最小のセルの高さの 0.3 倍を超える | 表面の近くの軌道が粗い。`dt` を半分にして比べる |
 | `expected macro particles … < 1` | 表面の最小のセルに入る粒子の期待値が 1 未満 | 表面の密度と電場の揺らぎが大きい。時間平均を使うか、粒子を増やす |
 | `self field exceeds 10%` | 粒子 1 個が作る電場が、シースの電場の目安の 1 割を超える | 1 個の重みが大きすぎる |
+| `may heat up numerically` | 計算の終わりまで箱の中（または表面の近く）に居続けた粒子の温度が、数値的に 10 % より多く上がる見積もり | `dt` を小さくするか、粒子を増やす（[validation.md](validation.md#数値的な加熱と自己力)） |
+| `self energy … exceeds 5%` | 粒子 1 個が自分の電荷で細かいセルから押し戻されるエネルギーが、温度の 5 % を超える | 粒子を増やす |
+| `Debye length at the emitting surface` | 放出した電子のデバイ長が、放出する面のセルの平均の幅より小さい | 表面の格子を細かくする |
 
 最小のセルは形の合わせ目にできる小さい四面体で決まることが多く、平均のセルよりかなり厳しい値になる。警告の有無ではなく、`dt`・格子・粒子数を変えた比較で判断する。
 
