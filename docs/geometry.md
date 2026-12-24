@@ -1,27 +1,203 @@
-# 形状とメッシュ
+# 形と格子
 
-形状・物理条件は同じケース TOML に統合した。
-入力キー、部品の配置・回転・物理単位、Kuhn/Gmsh の選択と cache は
-[ケース設定](cases.md#mesh-の共通スキーマ) を参照。
-旧 `[[objects]]` / `[[features]]` / `[ground]` の独立入力は `[[mesh.parts]]` に移行した。
-`cases/geometry/*.toml` は新しい完全な case schema の mesh 例である。
+計算する空間は直方体の箱で、その中に地面と物体を部品として置く。空間は四面体に分ける。粒子はプラズマの四面体の中だけを動き、
+電位は誘電体の内部も含めて解く。導体の内部は穴になる。
 
-```bash
-talusx mesh cases/geometry/objects.toml
-talus cases/geometry/objects.toml -o runs/objects
-# 地形の矩形形状は事前生成不要
-talus cases/geometry/terrain_cavity.toml -o runs/cavity
+## 箱
+
+| キー（`[domain]`、`[mesh]`） | 意味 |
+|---|---|
+| `domain.box_min[_m]`、`box_max[_m]` | 箱の下端と上端。地面を置くとき、地表は z = 0 |
+| `domain.periodic_axes` | 周期にする軸。`["x", "y"]` など |
+| `domain.boundary` | `electrodes`（既定。上下が固定電位、側面が絶縁の壁）か `open`（全部の面が開いている） |
+| `mesh.boundary_models.bottom`、`top`、`sides` | 面ごとに `fixed`（固定電位）、`wall`（壁）、`open`（開いた面） |
+
+固定電位の値は `fields.voltage_bottom[_v]`、`fields.voltage_top[_v]`（既定 0）。境界の意味は [plasma.md](plasma.md#領域の境界) にある。
+
+## 部品
+
+`[[mesh.parts]]` を並べる。長さのキーには `_m` を付けられる。
+
+| `kind` | 主なキー | 形 |
+|---|---|---|
+| `ground` | | 地面。z = 0 から箱の下端まで |
+| `rectangular_pit`、`trench` | `center`（x, y）、`size`（x, y）、`depth` | 四角い穴、溝 |
+| `cylindrical_pit` | `center`、`radius`、`depth`、`rim_radius` | 円い穴。縁を丸められる |
+| `crater` | `center`、`radius`、`depth`、`rim_height`、`rim_width` | クレーター |
+| `step` | `center`、`size`、`height`（負も可） | 段 |
+| `boulder` | `center`（x, y）、`radius` か `radii`、`burial_fraction`、`contact_depth`、`on` | 地面に埋まった、または載った石 |
+| `sphere`、`ellipsoid` | `center`（x, y, z）、`radius` / `radii` | 球、楕円体 |
+| `cylinder`、`box` | `center`、`radius` と `height` / `size` | 円柱、直方体 |
+| `obj` | `path`、`center`、`scale` | OBJ file の閉じた面 |
+| `slab` | `n`、`surface_amplitude`、`grading`、`dielectric` | 単位箱の下側に置く、波打つ誘電体。小さい試験用 |
+
+穴、溝、段は箱の側面に届かない大きさにする。
+
+共通のキーは `name`、`surface_model`、`material`、`generator`、`surface_size`（その部品の表面の格子幅）。
+物体の `rotation = [rx, ry, rz]` は度で、x、y、z の順に回す。`on` には、載せる先の段やクレーターの `name` を書く。
+
+OBJ は閉じた面でなければならない。辺の共有、面の向き、自己交差、重なり、入れ子を検査し、通らなければ止まる。
+
+## 材料
+
+| `surface_model` | 扱い |
+|---|---|
+| `insulator`（既定） | 誘電体。内部の電位も解き、当たった場所に電荷がたまる |
+| `conductor` | 浮遊導体。内部は穴。`fields.floating_surfaces` にも名前を書く（[surfaces.md](surfaces.md#浮遊導体)） |
+| `wall` | 絶縁した壁。内部は穴 |
+
+誘電体の比誘電率は `fields.epsilon_r`（既定 4）で、地面と物体は部品の `epsilon_r` で別の値を持てる。
+
+```toml
+[fields]
+epsilon_r = 4.0       # 部品に epsilon_r が無い誘電体すべて
+[[mesh.parts]]
+kind = "ground"
+[[mesh.parts]]
+kind = "boulder"
+center_m = [4.0, 4.0]
+radius_m = 0.5
+burial_fraction = 0.25
+epsilon_r = 7.5       # 地面に埋まった部分も含めて、この石の値
 ```
 
-`make_geometry.py` / `make_terrain.py` の直接呼出しも同じケースファイルを読む。
-生成は原子的に出力を置換し、形状・体積・品質の検査失敗で既存ファイルを壊さない。
-Gmsh cache の生成は MPI job の前に一度だけ行う。
+穴やクレーターは地面の一部なので、値は `ground` に付ける。違う誘電体が接する面は表面にならず、電荷はたまらない。
 
-体積タグは 1=plasma、2=dielectric。誘電体界面は共通 tag 30。
-外部面は固定電位10/11、wall20、open50。周期面は幾何対応から接続する。
-浮遊導体の内部は穴とし、名前から割り当てられた非予約タグを使う。
-OBJ は閉じた面で、辺の共有、面の向き、自己交差、重複・接触・入れ子を検査する。
-誘電体と plasma は節点を共有する conforming な線形四面体 mesh が必要。
+## 格子の作り方
 
-Kuhn は六つの順列で各直方体を分割する。対向する周期面の対角線が一致する。
-C++ rank-0 生成と Python generator の節点・tet・物質・タグの同一性を regression test で確認する。
+`mesh.mode` が決める。既定の `auto` は、形に合う方法を選ぶ。
+
+| `mode` | 向いた形 | 作られる場所 |
+|---|---|---|
+| `builtin` | 平らな地面と、離れた球・楕円体・軸に平行な円柱と直方体 | 計算の開始時（Python は要らない） |
+| `kuhn` | 平らな地面と、四角い穴・溝・段 | 計算の開始時 |
+| `gmsh` | 円い穴、クレーター、石、OBJ、回した円柱と直方体、地形と物体の組み合わせ | 計算の前に `talusx mesh` で作る |
+| `slab` | 部品なしの単位箱 | 計算の開始時（rank ごとに分散） |
+
+`auto` は、`builtin` では作れない配置（物体どうしの重なり、狭い隙間、点や線での接触、要素数の上限を超えるもの）を `gmsh` に回す。
+選ばれた方法と理由は、出力先の `case.resolved.toml` の `generator_used`、`generator_reason` に残る。
+部品に `generator = "builtin"` か `"gmsh"` と書けば固定でき、作れないときはエラーで止まる。
+
+## 格子の細かさ
+
+表面からの距離 d に応じて、`surface_size` から `bulk_size` へ直線的に広げる。
+
+```text
+幅(d) = surface_size                                    d ≤ distance_min
+      = bulk_size                                       d ≥ distance_max
+      = その間は直線                                      （既定: distance_min = 0、distance_max = 箱の横幅の 0.4 倍）
+```
+
+| キー | 意味 |
+|---|---|
+| `surface_size[_m]`、`bulk_size[_m]` | 表面と、離れた所の幅。部品にも `surface_size` を書ける |
+| `distance_min[_m]`、`distance_max[_m]` | 広げ始める距離と、広げ終わる距離 |
+| `growth` | `builtin` では、隣り合う幅の比の上限（1〜2）。省略すると上の直線だけ |
+| `max_tets` | 四面体の数の上限（既定 500 万）。超えたら止まる |
+
+`builtin` は箱が小さいと Gmsh より要素が多くなる（単位箱の球で 5〜9 倍、16×16×160 m に 1 m の球で 1.6〜2.7 倍）。
+
+### 誘電体の中も細かくする
+
+プラズマの側だけでなく、**穴や縁を囲む地中の格子も、電位を決める。** 表面の幅だけを細かくしても、地中が粗ければ誤差は残り、
+表面の幅を変えた収束の試験では見えない。5 m 角・深さ 20 m の穴の床に一様な電荷を置き、粒子なしで解いた床の中心の電位の誤差は次のとおり。
+
+| 格子 | 表面の幅 | 穴の周りの幅 | 誤差 |
+|---|---:|---:|---:|
+| Gmsh | 0.5 → 0.0625 m | 3 m | −2.2 〜 −2.8 % |
+| Gmsh | 0.25 m | 1 m | −0.6 % |
+| Gmsh | 0.25、0.125 m | 0.7 m | −0.3 % |
+| Kuhn（一様） | 0.5 m | 0.5 m | −0.2 % |
+
+帯電の計算では、この誤差がたまる電荷を通して数 % の電位の違いになる。
+
+- `distance_max` を穴の寸法より大きく取り、`bulk_size` を穴の幅の 1/5〜1/7 までにする
+- 長い計算の前に、`bulk_size` と `distance_max` を変えた短い計算を並べ、同じ時刻の電位を比べる
+- プラズマの側では、デバイ長より細かくする。光電子を出す面の近くでは、光電子のデバイ長（月面で約 1 m）が目安になる
+
+## `builtin` の検査
+
+出力する全四面体について、体積が正であること、内側の面がちょうど 2 つの四面体に共有されること、二面角が 5〜175 度に入ることを確かめる。
+通らなければ止まるので、格子幅を小さくするか `gmsh` を使う。
+
+- 箱の面と地面は正確に平らで、周期の面では両側の分割が一致する。できる格子は rank の数によらない
+- 直方体は面・稜・角を保つ。円柱は上下の面を保ち、円弧は直線の辺で近似する
+- 回した円柱・直方体に `generator = "builtin"` を指定すると、稜が丸くなる
+
+## `kuhn` のキー
+
+直方体の格子を 6 つずつの四面体に分ける。穴の壁は、格子の線に合わせる。
+
+| キー | 意味 |
+|---|---|
+| `dx[_m]` | 横の幅（既定は `surface_size`） |
+| `z_grading`、`fine_height[_m]` | 上下に離れるほど粗くするか、細かいままにする高さ |
+| `growth`、`solid_growth` | 上側と地中側の、隣り合う幅の比（既定 1.1、1.2） |
+| `insert_feature_nodes` | 壁が `dx` の格子点に乗らないとき、その座標に節点を足す |
+| `grid_in_metres` | m 単位で格子を作ってから規格化する |
+
+## Gmsh の格子を先に作る
+
+`gmsh` を使うケースでは、計算の前に格子を 1 回だけ作る。
+
+```bash
+pip install -e '.[mesh]'          # Gmsh を使う道具
+talusx mesh case.toml             # .talus-mesh-cache/<鍵>.msh を作る。すでにあれば何もしない
+mpiexec -n 4 talus -case case.toml -o runs/example
+```
+
+鍵は箱、部品、格子の設定、OBJ の中身から決まるので、形を変えれば別の file になる。置き場は `mesh.cache` で変えられる。
+格子が無いまま計算を始めると、実行すべき `talusx mesh` のコマンドを表示して止まる。
+
+KUDPC では、1 つの job の中で続けて実行する。`talusx mesh` には `srun` を付けない。
+
+```bash
+#!/bin/bash
+#SBATCH -p gr20001b
+#SBATCH -t 1:00:00
+#SBATCH --rsc p=56:t=1:c=1
+source /path/to/talus/scripts/kudpc_env.sh
+source /path/to/venv/bin/activate
+talusx mesh /shared/case.toml
+srun --mpi=pmi2 talus -case /shared/case.toml -o /shared/runs/example
+```
+
+## ほかで作った格子を使う
+
+`mesh.file`（`-mesh FILE`）で、Gmsh 2.2 ASCII の file を読む（`gmsh model.geo -3 -format msh2`）。ケースの形の指定より優先される。
+
+- 一次の四面体（type 4）と三角形（type 2）だけを使う。点と線は無視し、ほかの要素があれば止まる
+- プラズマと誘電体は、境の面で節点を共有する。片側だけに節点がある格子は使えない
+- 周期にする面は、軸に垂直で、向かい合う節点と三角形が一致していること
+- 物理グループの番号（Physical tag）で材料と境界を示す。外側の面にはすべて番号を付ける
+
+| 番号 | 次元 | 意味 |
+|---|---|---|
+| 1 | 3 | プラズマ |
+| 2 | 3 | 誘電体（`fields.epsilon_r`） |
+| 3〜999 | 3 | 別の誘電率の誘電体。`fields.material_epsilon_r = [7.5, 11.0]` を 3、4、… の順に当てる |
+| 10、11 | 2 | 下と上の固定電位の面 |
+| 20 | 2 | 絶縁した壁 |
+| 30 | 2 | プラズマと誘電体の境。書かなくても、体積の接続から分かる |
+| 50 | 2 | 開いた面 |
+| ほかの正の整数 | 2 | 浮遊導体の面。`-floating_tags` で宣言する |
+
+重なった要素、使われない節点、向きや番号の食い違いは起動時に見つけて止まる。離れた四面体どうしの重なりまでは調べない。
+
+## 計算済みの格子を使い回す
+
+`mesh.state`（`-mesh_state FILE`）に前の計算の `state_*.h5` を渡すと、形、材料、境界、周期の対応だけを引き継ぎ、粒子と電荷は新しく始める。
+Gmsh の file と違って rank ごとに分けて読むので、大きな格子では一度この形にしておくと、読み込みで 1 rank のメモリに頼らずに済む。
+
+```bash
+mpiexec -n 4 talus -case case.toml -steps 0 -o runs/prepared
+mpiexec -n 64 talus -case case.toml -mesh_state runs/prepared/state_00000000.h5 -o runs/main
+```
+
+## 格子を図にする
+
+`scripts/plot_mesh.py` は、Gmsh の file から表面、切り開いた図、断面を描く。`--html FILE` を付けると、回して見られる頁も書く（Plotly が要る）。
+
+```bash
+python scripts/plot_mesh.py .talus-mesh-cache/<鍵>.msh --output mesh --slice-axis y     # mesh.png、mesh.pdf、mesh.json
+```

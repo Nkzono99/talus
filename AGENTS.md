@@ -28,7 +28,9 @@ Poisson 方程式を解き、誘電体と浮遊導体の表面にたまる電荷
 - **通らない条件は止める。** 粒子の見失い、電荷収支、残差の検査を緩めて先へ進めない。
 - **変異テストの一覧を合わせる。** `tests/physics_mutants.py` は source の 1 か所に一意に対応する文字列を持つ。
   `python3 -B tests/mutation_campaign.py --check` を通す。
-- `docs/results/` と sha256 の一覧、`docs/manuscript/figures/data/` は過去の記録で、書き換えない。
+- **文書は今の版の使い方と方法だけを書く。** 1 つの話題は 1 つの file に置き、[docs/README.md](docs/README.md) の一覧に載せる。
+  開発の経過、試作の比較、job id、計画は文書に書かず、commit と PR の説明に残す。
+- `docs/manuscript/figures/data/` は図 3.1 の元のメッシュで、テストも読む。書き換えない。
 - 内部の名前空間 `ps::`、`PS_OPTION`、`ps_check` は旧名 plasmasim のなごりで、そのままにする。
 - 版は `talus/_version.py` の 1 か所。CMake と Python package が読む。
 

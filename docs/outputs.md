@@ -1,43 +1,127 @@
 # 出力と再開
 
-出力先は `-o DIR`。前の実行の結果がある directory には書かないので、実行ごとに分ける。
+出力先は `-o DIR`（`output.dir`）。前の計算の結果がある directory には書かずに止まるので、計算ごとに分ける。
 
 | file | 中身 |
 |---|---|
-| `diagnostics.csv` | step ごとの粒子数、電荷とエネルギーの収支、Poisson の反復と残差、計算時間。捕捉反射の累積（`surface_hops`、`surface_slides`、`sliding_heat`）。浮遊導体があれば、物体ごとの電荷と電位（`floating_<tag>_charge`、`floating_<tag>_potential`） |
-| `surface.csv` | 面のタグと粒子種ごとの電流など（[surface_observables.md](surface_observables.md)） |
-| `state_00000040.h5`、`.xdmf` | 場、粒子、表面。ParaView では `.xdmf` を開く。`.h5` は再開にも使う |
-| `summary.txt` | 実行全体のまとめ。rank と thread の数、イベント数、段階ごとの時間、メモリ |
-| `load_balance.csv` | 負荷を分け直す前後の偏り、移した量、時間（[load_balancing.md](load_balancing.md)） |
-| `phases.csv` | `-phase_every N` を付けたとき。段階ごとの時間（[performance.md](performance.md#段階ごとの時間)） |
-| `reservoir.csv` | 密度フィードバックを使うとき（[reservoirs.md](reservoirs.md)） |
-| `case.input.toml`、`case.resolved.toml` | 渡したケースと、既定値を埋めたケース |
-| `run_config.txt`、`physics.opts` | 実行の設定と物理の設定 |
+| `diagnostics.csv` | step ごとの粒子数、電荷とエネルギーの収支、Poisson の反復と残差、計算時間 |
+| `surface.csv` | step ごと、表面と粒子種ごとの、吸収・反射・放出・流出入 |
+| `state_00000040.h5`、`.xdmf` | 場、粒子、表面。ParaView では `.xdmf` を開く。`.h5` から再開できる |
+| `summary.txt` | 計算全体のまとめ。rank と thread の数、イベント数、段階ごとの時間、メモリ |
+| `load_balance.csv` | 担当を分け直した前後の偏り、移した量、時間 |
+| `reservoir.csv` | 流入の密度を合わせるとき（[reservoirs.md](reservoirs.md#密度を合わせる)） |
+| `phases.csv` | `output.phase_every` を付けたとき。段階ごとの時間（[performance.md](performance.md#時間の内訳を見る)） |
+| `case.input.toml`、`case.resolved.toml` | 渡したケースと、既定値・換算後の値・格子の作り方・ハッシュ |
+| `run_config.txt`、`physics.opts` | 実行の設定と物理の設定、起動時の検査の値 |
 
-`-output_format` で形式を選ぶ。
+| キー（`[output]`） | 既定 | 意味 |
+|---|---|---|
+| `every` / `interval[_s]` | 最終 step だけ | state を書く間隔 |
+| `checkpoint_every` / `checkpoint_interval[_s]` | なし | 再開のための `.h5` を追加で書く間隔 |
+| `format` | `hdf5` | `hdf5`、`vtk`、`both`、`none` |
 
-| 値 | 書くもの |
+`vtk` は `field_*.pvtu`、`surface_*.pvtp`、粒子の CSV を書く。再開には使えない。`none` は state を書かない（時間だけを測るとき）。
+
+値はすべて規格化した単位で書かれる（[cases.md](cases.md#単位)）。物理単位には Python の package で換算できる。
+
+## diagnostics.csv
+
+| 列 | 意味 |
 |---|---|
-| `hdf5`（既定） | `state_*.h5` と `.xdmf` |
-| `vtk` | `field_*.pvtu`、誘電体と浮遊導体の表面 `surface_*.pvtp`、rank ごとの粒子の CSV。rank ごとの `.vtu`・`.vtp` は親の file と同じ場所に置く。再開には使えない |
-| `both` | 両方 |
-| `none` | state を書かない（時間だけを測るとき）。`-checkpoint_every` の保存は残る |
+| `particles` | マクロ粒子の数 |
+| `q_plasma` | プラズマの電荷 |
+| `q_surface` | 誘電体、壁、浮遊導体の電荷の合計 |
+| `q_electrode` | 固定電位の面が吸収した電荷の累積。電極に誘導される電荷ではない |
+| `q_external` | 外から入った電荷 − 出た電荷の累積。帯電の倍率で余分に蓄えた分も入る |
+| `charge_defect` | `q_plasma + q_surface + q_electrode − q_external − 最初の電荷`。丸めの範囲を超えたら計算は止まる |
+| `kinetic_energy`、`field_energy` | 粒子の運動エネルギー、場のエネルギー |
+| `absorbed_kinetic_energy`、`external_energy`、`emitted_energy`、`reflection_heat` | 吸収、流出入、放出、反射の損失の累積 |
+| `ksp_iterations`、`poisson_relative_residual` | Poisson の反復の回数と、解いた後に測った残差 |
+| `solve_seconds`、`drift_seconds` | 電荷の割り付けと Poisson、流入・放出と粒子の移動にかかった時間 |
+| `surface_hops`、`surface_slides`、`sliding_heat` | 電場で壁に引き戻された粒子の回数と、失ったエネルギー（[design.md](design.md#壁に引き戻される粒子)） |
+| `floating_<タグ>_charge`、`floating_<タグ>_potential` | 浮遊導体ごとの電荷と電位 |
+| `weight_*` | 粒子の分割と併合（[weight_control.md](weight_control.md)） |
 
-## 表面の量の読み方
+電極の電源がした仕事と誘電体の内部のエネルギーは記録しないので、エネルギーの列だけで収支は閉じない。
 
-- `sigma`（VTK では `sigma_mean`）は、面で平均した電荷密度で、見るための値。誘電体の場の計算は、粒子が当たった位置から面の 3 節点へ配った電荷を使う
-- 浮遊導体は、物体ごとに全電荷を保つ。面密度は、解いた電位から求める
-- `/surface/lit_fraction` は、光電子を出す面のうち光が当たっている割合
+## surface.csv
+
+step、表面のタグ、粒子種の組ごとに 1 行。次の 7 つの出来事について、その step の個数と電荷（`<名前>_count`、`<名前>_charge`）と、累積（`_total` が付く）を書く。
+
+| 名前 | 出来事 |
+|---|---|
+| `absorbed`、`reflected` | 吸収、反射（1 step に何度も跳ねれば、その回数） |
+| `secondary`、`photo`、`thermal` | 二次電子、光電子、熱電子の放出 |
+| `escaped`、`injected` | 境界から出た、入った |
+
+電荷には粒子の符号が付く。電子の放出は負の電荷で記録され、表面には逆の符号が残る。表面への電流は「吸収 − 放出」を時間で割って求める。
+**電流は、下の HDF5 の面電荷の変化ではなく、この表から求める。** 面電荷は表示のために節点で均した値である。
+
+## state の HDF5
+
+| group | 中身 |
+|---|---|
+| `/configuration`、`/run` | 設定、step、時刻、累積の収支、完了の印 |
+| `/cells` | 四面体の形、接続、材料、電場 |
+| `/nodes` | 節点の座標と電位 |
+| `/particles` | ID、種、セル、位置、速度、重み、乱数の状態 |
+| `/surface` | プラズマに接する面 |
+| `/averages` | 指数平均（[averaging.md](averaging.md)） |
+
+`/surface` の主な配列は次のとおり。面ごとに 1 行で、F は面の数、S は種の数。
+
+| 配列 | 形 | 意味 |
+|---|---|---|
+| `tag`、`area`、`points`、`connectivity` | F、F、3F×3、F×3 | タグ、面積、形 |
+| `sigma`、`charge` | F | 面電荷密度と面の電荷。節点の電荷を面積で均した値 |
+| `potential` | F | 3 節点の電位の平均 |
+| `normal_electric_raw` | F | 面に接する四面体の法線電場 |
+| `normal_electric_flux` | F | 弱形式の残差から求めた法線電場（[design.md](design.md#表面の電場)）。ふつうはこちらを使う |
+| `normal_electric_filtered` | F | `output.surface_flux_filter = true` のとき、隣の面と 1 回均した値 |
+| `lit_fraction` | F | 光が当たっている割合 |
+| `total_count`、`total_charge`、`step_count`、`step_charge` | F×7S | 7 つの出来事の個数と電荷（種ごとに、上の表の順） |
+| `absorbed_charge`、`emitted_charge` | F×S | 平均の窓の中で吸収・放出した電荷 |
+| `*_average` | F か F×S | 窓平均。`average_valid` が 1 のときだけ有効 |
+
+電場の法線は、固体からプラズマに向く。異なる表面が接する縁では、均した値が両方にまたがる。
+
+保存は、すべての rank が書き終えてから `.tmp` を正式な名前に変える。途中で止まった計算が残した `.tmp` は使わない。
 
 ## 再開
 
 ```bash
-mpiexec -n 2 ./build/talus -restart runs/driven_charging/state_00000100.h5 -steps 400 -output runs/driven_resume
+mpiexec -n 2 talus -restart runs/first/state_00000100.h5 -steps 400 -o runs/second
 ```
 
-- 物理の設定は state から読むので、元のケースは渡さない。`-steps` は通算の step 数
-- 同じ rank 数なら、続きはビット単位で同じになる。rank 数を変えると、始める前に負荷を分け直し、差は丸めの程度になる
-- 途中で変えられるのは、solver、平均、表面の診断、出力の設定（[weight_control.md](weight_control.md)）と、
-  帯電の倍率 `-surface_charging_factor`（[es_extensions.md](es_extensions.md)）
-- 表面と粒子を引き継がず、格子だけを使い直すなら `-mesh_state FILE`（[hybrid_parallel.md](hybrid_parallel.md)）
-- 乱数を PCG64 に替える前（schema v1）の state からは再開できない（[random_numbers.md](random_numbers.md)）
+- 形、物理の設定、`dt`、乱数の状態は state から読むので、元のケースは渡さない。`-steps` は通算の step 数（省略すると保存した step + 20）
+- 同じ rank 数なら、続きは止めなかった計算とビット単位で同じになる。rank 数や thread 数を変えてもよく、差は丸めの程度から始まる
+- 変えられるのは、出力、平均（`surface_average_*`、`ema`、`surface_flux_filter`）、解法、負荷分散、帯電の倍率（`-surface_charging_factor`）。ほかを変えようとすると止まる
+- 新しい CSV の最初の行は、再開した時点の値である
+- ケースで書くなら、`run.restart` と、変えてよいキーだけの小さいケースにする
+
+続けて実行した directory は、Python では `talus.open(["runs/first", "runs/second"])` で 1 つの計算として読める。
+
+## 起動時の警告
+
+刻みと格子の目安を、標準出力と `run_config.txt` に種ごとに書く。警告が出ても計算は続く。
+
+| 警告 | 条件 | 意味 |
+|---|---|---|
+| `speed * dt / h_min > 0.3` | 熱速度かドリフトで 1 step に進む距離が、最小のセルの高さの 0.3 倍を超える | 表面の近くの軌道が粗い。`dt` を半分にして比べる |
+| `expected macro particles … < 1` | 表面の最小のセルに入る粒子の期待値が 1 未満 | 表面の密度と電場の揺らぎが大きい。時間平均を使うか、粒子を増やす |
+| `self field exceeds 10%` | 粒子 1 個が作る電場が、シースの電場の目安の 1 割を超える | 1 個の重みが大きすぎる |
+
+最小のセルは形の合わせ目にできる小さい四面体で決まることが多く、平均のセルよりかなり厳しい値になる。警告の有無ではなく、`dt`・格子・粒子数を変えた比較で判断する。
+
+## 計算が止まるとき
+
+次の場合は、続けずにエラーで止まる。
+
+- 電荷の収支か Poisson の残差が許容を超えた、Poisson が収束しなかった
+- 粒子の行き先のセルが見つからなかった
+- 使われない option や、知らないキーがある
+- 格子がつながっていない、外側の面に番号が無い、固定電位が食い違う
+- NaN や無限大が入力か state に入っていた
+- 箱が原点から遠すぎて、座標の丸めがセルの大きさに近い（形を原点の近くに移す）
+
+CSV は 1 行ごとに書き出すので、止まるまでの行は残る。
