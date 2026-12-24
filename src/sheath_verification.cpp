@@ -351,8 +351,8 @@ void verify_window(MPI_Comm comm, const std::string &directory) {
   restored.configure(saved.physics);
   restore_state(path, restored, restored_field);
   restored_field.set_plane_potential(restored.sheath->potential());
-  // The solver adds the contributions of the other ranks in the order in which they
-  // arrive, so that two runs on several ranks may differ in the last digits of the field.
+  // With the multigrid preconditioner on several ranks, PETSc need not repeat a solve to
+  // the last digit, even for two fields built alike. One rank does.
   int ranks = 1;
   MPI_Comm_size(comm, &ranks);
   const auto same = [&](const char *when, double tolerance) {
