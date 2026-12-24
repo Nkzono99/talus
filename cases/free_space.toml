@@ -1,5 +1,5 @@
 #:schema ../schemas/talus.schema.json
-# 旧 .opts と同じ規格化値。物理単位の例は cavity_*.toml を参照。
+# 球形の誘電体と自由空間境界（無限遠で 0 V）、光電子の例。規格化した単位で書いてある。
 [fields]
 free_space = true
 epsilon_r = 4.0

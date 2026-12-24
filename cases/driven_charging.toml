@@ -1,5 +1,5 @@
 #:schema ../schemas/talus.schema.json
-# 旧 .opts と同じ規格化値。物理単位の例は cavity_*.toml を参照。
+# 上面からの継続流入、表面からの光・熱・二次電子、反射、一様磁場を入れた例。規格化した単位で書いてある。係数は動作の例で、材料の値ではない。
 [mesh]
 
 [[mesh.parts]]

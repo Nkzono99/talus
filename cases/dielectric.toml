@@ -1,5 +1,5 @@
 #:schema ../schemas/talus.schema.json
-# 旧 .opts と同じ規格化値。物理単位の例は cavity_*.toml を参照。
+# 箱の下側に置いた誘電体が、上側の有限のプラズマを受けて帯電する例。規格化した単位で書いてある（物理単位の例は cavity_*.toml）。
 [mesh]
 
 [[mesh.parts]]

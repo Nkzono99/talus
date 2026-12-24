@@ -151,9 +151,9 @@
 | -output_format | output.format | string | hdf5 | none | run; restart | hdf5 / vtk / both / none（none は最終 state も書かない。計時用） |
 | -checkpoint_every | output.checkpoint_every | int | 0 | steps | run; restart | 追加 HDF5 checkpoint 周期 |
 | -phase_every | output.phase_every | int | 0 | steps | run; restart | phase 別時間 phases.csv の記録周期（0: summary のみ） |
-| -surface_average_start | output.surface_average_start / output.surface_average_start_s | real | 0 | time | run; restart | 面平均開始時刻 |
+| -surface_average_start | output.surface_average_start / output.surface_average_start_s | real | -1 (off) | time | run; restart | 表面の窓平均を始める時刻（省略すると平均しない） |
 | -surface_average_reset_every | output.surface_average_reset_every / output.surface_average_reset_every_s | real | 0 | time | run; restart | 面平均リセット周期 |
-| -surface_flux_filter | output.surface_flux_filter | bool | true | none | run; restart | 表面電場 flux filter |
+| -surface_flux_filter | output.surface_flux_filter | bool | false | none | run; restart | 表面の法線電場を 1 回ならした値も出す |
 | -ema_tau | output.ema.tau / output.ema.tau_s | real | 0 | time | run; restart | 指数平均時定数（0 で無効） |
 | -ema_start | output.ema.start / output.ema.start_s | real | 0 | time | run; restart | 指数平均開始時刻 |
 | -ema_every | output.ema.every | int | 1 | steps | run; restart | 指数平均更新周期 |
@@ -218,7 +218,7 @@
 | -exterior_pc_gamg_threshold | solver.exterior.pc_gamg_threshold | real | PETSc default | none | PETSc KSP | FEM-BEM 外部結合: GAMG 接続閾値 |
 | -exterior_ksp_gmres_restart | solver.exterior.ksp_gmres_restart | int | 200 | none | PETSc KSP | FEM-BEM 外部結合: GMRES restart 長 |
 | — | solver.petsc | table | {} | none | case | PETSc の任意オプション（先頭 dash なし、scalar 値） |
-| -direct_max_dofs | solver.direct_max_dofs | int | 0 | none | Poisson LU/Cholesky | 直接法を許可する自由度上限（0 は既存通り無制限） |
+| -direct_max_dofs | solver.direct_max_dofs | int | 0 | none | Poisson LU/Cholesky | 直接法を許可する自由度上限（0 は無制限） |
 
 ## normalization
 
@@ -248,12 +248,12 @@
 | — | mesh.solid_growth | real | 1.2 | none | case | 地下側の格子幅増加率 |
 | — | mesh.min_sicn | real | 0.0001 | none | case | Gmsh 品質の下限 |
 | — | mesh.max_tets | int | 5000000 | none | case | 四面体数の上限 |
-| — | mesh.insert_feature_nodes | bool | false | none | case | C3 の exact-wall 座標を挿入 |
+| — | mesh.insert_feature_nodes | bool | false | none | case | dx の格子点に乗らない壁の座標に節点を足す |
 | — | mesh.boundaries.bottom | string | bottom | none | case | 下面の表面名 |
 | — | mesh.boundaries.top | string | top | none | case | 上面の表面名 |
 | — | mesh.boundaries.sides | string | sides | none | case | 側面の表面名 |
 | — | mesh.parts.<i>.name | string | part<i> | none | case | 表面・形状の名前 |
-| — | mesh.parts.<i>.kind | string | required | none | case | ground/slab/rectangular_pit/trench/step/crater/boulder/obj/sphere/ellipsoid/cylinder/box |
+| — | mesh.parts.<i>.kind | string | required | none | case | ground/slab/rectangular_pit/cylindrical_pit/trench/step/crater/boulder/obj/sphere/ellipsoid/cylinder/box |
 | — | mesh.parts.<i>.generator | string | auto | none | case | auto/gmsh/builtin（単純物体と平坦地表は builtin、複雑地形は gmsh） |
 | — | mesh.parts.<i>.surface_model | string | insulator | none | case | insulator / conductor / wall |
 | — | mesh.parts.<i>.material | string | unset | none | case | materials の名前 |
@@ -281,7 +281,7 @@
 | — | mesh.boundary_models.bottom | string | fixed | none | case | 下面: fixed / wall / open |
 | — | mesh.boundary_models.top | string | fixed | none | case | 上面: fixed / wall / open |
 | — | mesh.boundary_models.sides | string | wall | none | case | 側面: wall / open |
-| — | mesh.grid_in_metres | bool | false | none | case | C3 と同じ物理座標で格子演算してから規格化（normalization 必須） |
+| — | mesh.grid_in_metres | bool | false | none | case | m 単位で格子を作ってから規格化する（normalization 必須） |
 
 ## materials
 

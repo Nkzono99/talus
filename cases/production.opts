@@ -1,11 +1,6 @@
-# 本番計算向けの暫定設定。通常の既定 rtol=1e-11 は変更しない。
-# 既往の56B slab試験では rtol=1e-6 の phi L2 相対差は約1.2e-6、
-# 電荷収支は維持された。ここでは2桁厳しい1e-8を選ぶ。
-# Task Bのdielectric 40stepではrtol=1e-11に対してphi L2差7.4e-10。
-# 場の精度・長時間の捕捉・FEM-BEMは対象ケースで収束確認すること。
+# 長い計算向けの Poisson の設定。既定（rtol=1e-11）より緩いので、対象の形で電位と電荷収支を確かめて使う。
 -ksp_initial_guess_nonzero true
 -ksp_rtol 1e-8
-# GAMG の粗視化。本番の空洞（79 万セル、32 rank、2026-12-23）で反復 16.9 → 8 回、Poisson 18.8 → 12〜13 ms/step。
-# 収束判定は変えないので、解の差は rtol の範囲。初期推定（-ksp_guess_type fischer / pod）は上乗せにならなかった。
+# GAMG の粗視化。反復が既定の約半分になる。収束の判定は変えないので、解の差は rtol の範囲。
 -pc_gamg_threshold 0.02
 -pc_gamg_aggressive_coarsening 2

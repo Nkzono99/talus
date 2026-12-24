@@ -1,5 +1,5 @@
 # Electron/ion reservoirs at the upper face; local dielectric charging at tag 30.
-# All quantities use the normalized units described in docs/es_extensions.md.
+# All quantities use the normalized units described in docs/design.md.
 -n 8
 -surface_amplitude 0.06
 -grading 1.5

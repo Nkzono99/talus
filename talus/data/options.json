@@ -1036,13 +1036,13 @@
   {
     "option": "-surface_average_start",
     "type": "real",
-    "default": "0",
+    "default": "-1 (off)",
     "unit": "time",
     "key": "output.surface_average_start",
     "physical": "output.surface_average_start_s",
     "section": "output",
     "modes": "run; restart",
-    "description": "面平均開始時刻"
+    "description": "表面の窓平均を始める時刻（省略すると平均しない）"
   },
   {
     "option": "-surface_average_reset_every",
@@ -1058,13 +1058,13 @@
   {
     "option": "-surface_flux_filter",
     "type": "bool",
-    "default": "true",
+    "default": "false",
     "unit": "none",
     "key": "output.surface_flux_filter",
     "physical": "",
     "section": "output",
     "modes": "run; restart",
-    "description": "表面電場 flux filter"
+    "description": "表面の法線電場を 1 回ならした値も出す"
   },
   {
     "option": "-ema_tau",
@@ -1845,7 +1845,7 @@
     "physical": "",
     "section": "geometry",
     "modes": "case",
-    "description": "C3 の exact-wall 座標を挿入"
+    "description": "dx の格子点に乗らない壁の座標に節点を足す"
   },
   {
     "option": "",
@@ -1900,7 +1900,7 @@
     "physical": "",
     "section": "geometry",
     "modes": "case",
-    "description": "ground/slab/rectangular_pit/trench/step/crater/boulder/obj/sphere/ellipsoid/cylinder/box"
+    "description": "ground/slab/rectangular_pit/cylindrical_pit/trench/step/crater/boulder/obj/sphere/ellipsoid/cylinder/box"
   },
   {
     "option": "",
@@ -2208,7 +2208,7 @@
     "physical": "",
     "section": "solver",
     "modes": "Poisson LU/Cholesky",
-    "description": "直接法を許可する自由度上限（0 は既存通り無制限）"
+    "description": "直接法を許可する自由度上限（0 は無制限）"
   },
   {
     "option": "",
@@ -2252,6 +2252,6 @@
     "physical": "",
     "section": "geometry",
     "modes": "case",
-    "description": "C3 と同じ物理座標で格子演算してから規格化（normalization 必須）"
+    "description": "m 単位で格子を作ってから規格化する（normalization 必須）"
   }
 ]

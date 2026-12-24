@@ -1,5 +1,5 @@
 #:schema ../schemas/talus.schema.json
-# 旧 .opts と同じ規格化値。物理単位の例は cavity_*.toml を参照。
+# 長い計算向けの Poisson の設定（解を 1e-8 まで。前の step の解から始める）。
 [solver]
 ksp_initial_guess_nonzero = true
 ksp_rtol = 1e-08
