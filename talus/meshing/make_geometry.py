@@ -77,7 +77,7 @@ def _normalize_scene(path, scene):
         raise ValueError("at least one [[objects]] table is required")
     normalized, names = [], set()
     params = {"sphere": {"radius"}, "ellipsoid": {"radii"}, "box": {"size"},
-              "cylinder": {"radius", "height"}, "obj": {"path"}}
+              "cylinder": {"radius", "height"}, "tube": {"radius", "inner_radius", "height"}, "obj": {"path"}}
     for index, obj in enumerate(objects):
         label = f"objects[{index}]"
         if (not isinstance(obj, dict) or not isinstance(obj.get("shape"), str)
@@ -85,13 +85,15 @@ def _normalize_scene(path, scene):
             raise ValueError(f"{label}.shape must be one of {sorted(params)}")
         shape = obj["shape"]
         _table(obj, {"name", "shape", "position", "scale", "rotation_deg", "surface_size", "surface_model", "boundary_tag",
-                     "volume_tag"}
+                     "volume_tag", "body"}
                | params[shape], label)
         name = obj.get("name", f"object_{index}")
         if not isinstance(name, str) or not name.strip() or name in names:
             raise ValueError(f"{label}.name must be a unique, nonempty string")
         names.add(name)
         item = {"name": name, "shape": shape}
+        if "body" in obj:
+            item["body"] = str(obj["body"])
         if 'volume_tag' in obj:
             item['volume_tag'] = int(obj['volume_tag'])
         if obj.get('surface_model','insulator') != 'insulator':
@@ -119,6 +121,8 @@ def _normalize_scene(path, scene):
                 item[key] = _vector(obj[key], f"{label}.{key}", positive=True)
             else:
                 item[key] = _number(obj[key], f"{label}.{key}", positive=True)
+        if shape == "tube" and item["inner_radius"] >= item["radius"]:
+            raise ValueError(f"{label}.inner_radius must be smaller than radius")
         normalized.append(item)
     return {"domain": {"min": lo, "max": hi, "boundary": boundary},
             "mesh": sizes, "objects": normalized}
@@ -167,6 +171,12 @@ def _object_volumes(obj):
     elif shape == "box":
         volumes = [occ.addBox(*[-v / 2 for v in obj["size"]], *obj["size"])]
         details["reference_volume"] = math.prod(obj["size"])
+    elif shape == "tube":  # local axis z and midpoint at the origin, open at both ends
+        low, height = -obj["height"] / 2, obj["height"]
+        cut, _ = occ.cut([(3, occ.addCylinder(0, 0, low, 0, 0, height, obj["radius"]))],
+                         [(3, occ.addCylinder(0, 0, low, 0, 0, height, obj["inner_radius"]))])
+        volumes = [v for _, v in cut]
+        details["reference_volume"] = math.pi * (obj["radius"]**2 - obj["inner_radius"]**2) * height
     else:  # cylinder, local axis z and midpoint at the origin
         volumes = [occ.addCylinder(0, 0, -obj["height"] / 2, 0, 0, obj["height"], obj["radius"])]
         details["reference_volume"] = math.pi * obj["radius"]**2 * obj["height"]
@@ -182,6 +192,46 @@ def _object_volumes(obj):
     return volumes, details
 
 
+def join_bodies(items, volumes, details):
+    """Fuse the solids that share a body name; the first part keeps the result and the smallest surface size."""
+    out, first = [], {}
+    for item, tags, info in zip(items, volumes, details):
+        body = item.get("body")
+        if body is None or body not in first:
+            out.append([dict(item), list(tags), dict(info), []])
+            if body is not None:
+                first[body] = out[-1]
+        else:
+            first[body][3].append((item, tags, info))
+    for row in out:
+        item, tags, info, others = row
+        if not others:
+            continue
+        box = lambda tags_: np.array([gmsh.model.occ.getBoundingBox(3, v) for v in tags_])
+        item["part_sizes"] = [(np.min(q[:, :3], axis=0), np.max(q[:, 3:], axis=0), size) for q, size in
+                              [(box(tags), item["surface_size"])] + [(box(more), other["surface_size"]) for other, more, _ in others]]
+        fused, _ = gmsh.model.occ.fuse([(3, v) for v in tags], [(3, v) for _, more, _ in others for v in more])
+        row[1] = [v for d, v in fused if d == 3]
+        item["surface_size"] = min([item["surface_size"]] + [other["surface_size"] for other, _, _ in others])
+        info.update(body=item["body"], parts=[item["name"]] + [other["name"] for other, _, _ in others],
+                    reference_volume=sum(gmsh.model.occ.getMass(3, v) for v in row[1]))
+    return [row[0] for row in out], [row[1] for row in out], [row[2] for row in out]
+
+
+def sized_surfaces(item, surfaces):
+    """[(surfaces, size)]: on a joined body each face keeps the size of the smallest part whose box contains it."""
+    if "part_sizes" not in item:
+        return [(sorted(surfaces), item["surface_size"])]
+    rows = {}
+    for surface in sorted(surfaces):
+        q = np.array(gmsh.model.occ.getBoundingBox(2, surface)); slack = 1e-5 + 1e-6 * np.max(np.abs(q))
+        inside = [(np.prod(high - low), size) for low, high, size in item["part_sizes"] if np.all(q[:3] >= low - slack) and np.all(q[3:] <= high + slack)]
+        # A face made of several parts takes the smallest size among the parts it touches.
+        near = [size for low, high, size in item["part_sizes"] if np.all(q[:3] <= high + slack) and np.all(q[3:] >= low - slack)]
+        rows.setdefault(min(inside)[1] if inside else min(near, default=item["surface_size"]), []).append(surface)
+    return [(own, size) for size, own in rows.items()]
+
+
 def _surfaces(volumes):
     return {tag for dim, tag in gmsh.model.getBoundary([(3, v) for v in volumes],
                                                      combined=False, oriented=False) if dim == 2}
@@ -195,13 +245,16 @@ def _build(scene):
     objects, sources, details = [], [], []
     for obj in scene["objects"]:
         volumes, extra = _object_volumes(obj)
+        objects.append(volumes)
+        details.append({**obj, **extra})
+    scene_objects, objects, details = join_bodies(scene["objects"], objects, details)
+    for obj, volumes, info in zip(scene_objects, objects, details):
         for volume in volumes:
             bounds = np.array(occ.getBoundingBox(3, volume))
             if np.any(bounds[:3] <= lo + tolerance) or np.any(bounds[3:] >= hi - tolerance):
                 raise ValueError(f"{obj['name']}: object must lie strictly inside the domain with a gap")
-        objects.append(volumes)
         sources.extend((3, v) for v in volumes)
-        details.append({**obj, **extra, "cad_volume": sum(occ.getMass(3, v) for v in volumes)})
+        info["cad_volume"] = sum(occ.getMass(3, v) for v in volumes)
     _, mapping = occ.fragment([(3, box)], sources)
     occ.synchronize()
     domain = {tag for dim, tag in mapping[0] if dim == 3}
@@ -235,7 +288,7 @@ def _build(scene):
     dielectric={v:2 for v in solid};hole_volume=0.
     groups = {10: [], 11: [], 20: [], 30: sorted(interface), 50: []}
     offset=0
-    for obj,original,info in zip(scene['objects'],objects,details):
+    for obj,original,info in zip(scene_objects,objects,details):
         volumes=set().union(*pieces[offset:offset+len(original)]);offset+=len(original)
         if obj.get('surface_model','insulator')!='insulator':
             for v in volumes:del dielectric[v]
@@ -260,21 +313,22 @@ def _build(scene):
             gmsh.model.addPhysicalGroup(2, surfaces, tag)
     offset, fields = 0, []
     sizes = scene["mesh"]
-    for obj, original, info in zip(scene["objects"], objects, details):
+    for obj, original, info in zip(scene_objects, objects, details):
         volumes = set().union(*pieces[offset:offset + len(original)])
         offset += len(original)
         surfaces = sorted(_surfaces(volumes))
         info["volume_entities"] = sorted(volumes)
         info["surface_entities"] = surfaces
-        distance = gmsh.model.mesh.field.add("Distance")
-        gmsh.model.mesh.field.setNumbers(distance, "SurfacesList", surfaces)
-        gmsh.model.mesh.field.setNumber(distance, "Sampling", 100)
-        threshold = gmsh.model.mesh.field.add("Threshold")
-        for key, value in (("InField", distance), ("SizeMin", obj["surface_size"]),
-                           ("SizeMax", sizes["bulk_size"]), ("DistMin", sizes["distance_min"]),
-                           ("DistMax", sizes["distance_max"])):
-            gmsh.model.mesh.field.setNumber(threshold, key, value)
-        fields.append(threshold)
+        for own, size in sized_surfaces(obj, surfaces):
+            distance = gmsh.model.mesh.field.add("Distance")
+            gmsh.model.mesh.field.setNumbers(distance, "SurfacesList", own)
+            gmsh.model.mesh.field.setNumber(distance, "Sampling", 100)
+            threshold = gmsh.model.mesh.field.add("Threshold")
+            for key, value in (("InField", distance), ("SizeMin", size),
+                               ("SizeMax", sizes["bulk_size"]), ("DistMin", sizes["distance_min"]),
+                               ("DistMax", sizes["distance_max"])):
+                gmsh.model.mesh.field.setNumber(threshold, key, value)
+            fields.append(threshold)
     minimum = gmsh.model.mesh.field.add("Min")
     gmsh.model.mesh.field.setNumbers(minimum, "FieldsList", fields)
     gmsh.model.mesh.field.setAsBackgroundMesh(minimum)

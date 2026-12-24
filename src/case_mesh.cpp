@@ -1,7 +1,10 @@
 #include "case_internal.hpp"
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iomanip>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <openssl/sha.h>
@@ -45,21 +48,23 @@ void validate_case_geometry(CaseConfig &c) {
     if(!model.empty())c.surfaces[name]=model=="open"?50:model=="wall"?20:std::string(side)=="bottom"?10:11;
   }
   require(c.surfaces.size()==3,"Boundary surface names must be unique");
-  bool terrain=false,bodies=false,slab=false,ground=false,gmsh=false,features=false,explicit_builtin=false;
+  bool plate=false,profile=false,terrain=false,bodies=false,slab=false,ground=false,gmsh=false,features=false,explicit_builtin=false;
   auto parts=m["parts"].as_array();require(!m.contains("parts")||parts,"mesh.parts must be an array of tables");
   std::set<std::string> names;
   int conductor=100;
+  std::map<std::string,std::pair<int,std::string>> joined; // body -> tag, "model epsilon_r" shared by its parts
   if(parts)for(std::size_t i=0;i<parts->size();++i) {
     auto p=(*parts)[i].as_table();require(p,"mesh.parts must contain tables");
     auto name=(*p)["name"].value_or("part"+std::to_string(i));require(!name.empty()&&name.find('.')==std::string::npos&&names.insert(name).second&&!c.surfaces.count(name),"Part names must be unique and contain no dots");
     p->insert_or_assign("name",name);
     auto kind=(*p)["kind"].value_or(std::string{});
-    const std::set<std::string> kinds{"slab","ground","rectangular_pit","trench","step","crater","cylindrical_pit","boulder","obj","sphere","ellipsoid","cylinder","box"};
+    const std::set<std::string> kinds{"slab","ground","rectangular_pit","trench","step","crater","cylindrical_pit","boulder","obj","sphere","ellipsoid","cylinder","tube","box","plate"};
     require(kinds.count(kind),"Unknown mesh part kind: "+kind);
     const bool feature=kind=="rectangular_pit"||kind=="trench"||kind=="step"||kind=="crater"||kind=="cylindrical_pit"||kind=="boulder";
     features=features||feature||kind=="obj";
     ground=ground||kind=="ground";terrain=terrain||kind=="ground"||feature;slab=slab||kind=="slab";
-    bodies=bodies||kind=="sphere"||kind=="ellipsoid"||kind=="cylinder"||kind=="box";
+    const bool solid=kind=="sphere"||kind=="ellipsoid"||kind=="cylinder"||kind=="tube"||kind=="box"||kind=="plate";
+    bodies=bodies||solid;
     auto generator=(*p)["generator"].value_or(std::string("auto"));
     require(generator=="auto"||generator=="gmsh"||generator=="builtin","part.generator must be auto/gmsh/builtin");
     if(generator=="gmsh")gmsh=true;
@@ -70,18 +75,49 @@ void validate_case_geometry(CaseConfig &c) {
     auto model=(*p)["surface_model"].value_or(std::string("insulator"));
     require(model=="insulator"||model=="conductor"||model=="wall","surface_model must be insulator/conductor/wall");
     require(!((kind=="slab")&&model!="insulator"),"slab surface_model must be insulator");
-    c.surfaces[name]=model=="conductor"?conductor++:model=="wall"?20:30;
-    for(auto key:{"radius","depth","surface_size","rim_width","rim_height","rim_radius","contact_depth"})if(p->contains(key))require(get(*p,key,0)>=0,"Part dimensions must be nonnegative");
-    if(p->contains("radius"))require(get(*p,"radius",0)>0,"radius must be positive");
+    if(auto body=(*p)["body"].value<std::string>()) {
+      require(solid,name+": body joins sphere, ellipsoid, cylinder, tube, box and plate parts");
+      require(!body->empty()&&body->find('.')==std::string::npos,name+": body must be a name without dots");
+      std::ostringstream law;law<<model<<' '<<std::setprecision(17)<<get(*p,"epsilon_r",0);
+      auto found=joined.find(*body);
+      if(found==joined.end())found=joined.emplace(*body,std::make_pair(model=="conductor"?conductor++:model=="wall"?20:30,law.str())).first;
+      require(found->second.second==law.str(),name+": parts of body "+*body+" need the same surface_model and epsilon_r");
+      c.surfaces[name]=found->second.first;gmsh=true;require(generator!="builtin",name+": body requires gmsh");
+    } else c.surfaces[name]=model=="conductor"?conductor++:model=="wall"?20:30;
+    for(auto key:{"radius","depth","surface_size","rim_width","rim_height","rim_radius","contact_depth","hole_radius"})if(p->contains(key))require(get(*p,key,0)>=0,"Part dimensions must be nonnegative");
+    for(auto key:{"radius","inner_radius","thickness","waist"})if(p->contains(key))require(get(*p,key,0)>0,std::string(key)+" must be positive");
     auto need=[&](const std::string &key){require(p->contains(key),kind+": missing "+key);};
-    if(kind=="sphere"||kind=="cylinder"||kind=="crater"||kind=="cylindrical_pit")need("radius");
-    if(kind=="cylinder"||kind=="step")need("height");
+    if(kind=="sphere"||kind=="cylinder"||kind=="tube"||kind=="crater"||kind=="cylindrical_pit")need("radius");
+    if(kind=="cylinder"||kind=="tube"||kind=="step")need("height");
+    if(kind=="tube"){need("inner_radius");require(get(*p,"inner_radius",0)<get(*p,"radius",0),name+": inner_radius must be smaller than radius");}
+    if(kind=="plate") {
+      need("thickness");const auto axis=(*p)["axis"].value_or(std::string("z"));
+      require(axis=="x"||axis=="y"||axis=="z",name+": axis must be x, y or z");require(!p->contains("rotation"),name+": a plate spans the box and cannot rotate");plate=true;
+    }
+    if(p->contains("waist")){require(kind=="rectangular_pit"||kind=="trench"||kind=="cylindrical_pit",name+": waist belongs to a pit or trench");require(!p->contains("rim_radius"),name+": waist and rim_radius cannot be combined");gmsh=true;require(generator!="builtin",name+": waist requires gmsh");}
+    if(p->contains("profile_x")||p->contains("profile_z")) {
+      require(kind=="ground",name+": profile_x/profile_z belong to the ground part");need("profile_x");need("profile_z");
+      const auto axis=(*p)["profile_axis"].value_or(std::string("x"));require(axis=="x"||axis=="y",name+": profile_axis must be x or y");
+      const int a=axis=="y";const auto x=vec((*p)["profile_x"],{}),z=vec((*p)["profile_z"],{});const double tol=1e-9*(hi[a]-lo[a]);
+      require(x.size()==z.size()&&x.size()>=2,name+": profile_x and profile_z need the same number (>=2) of points");
+      require(std::abs(x.front()-lo[a])<=tol&&std::abs(x.back()-hi[a])<=tol,name+": the profile must run from one side of the box to the other");
+      for(std::size_t j=0;j<x.size();++j) {require(z[j]>lo[2]&&z[j]<hi[2],name+": profile_z must stay inside the box");require(j==0||x[j]>x[j-1]||(x[j]==x[j-1]&&z[j]!=z[j-1]),name+": profile_x must not decrease");}
+      bool wraps=false;if(auto axes=d["periodic_axes"].as_array())for(auto &v:*axes)wraps=wraps||v.value_or(std::string{})==axis;
+      require(!wraps||std::abs(z.front()-z.back())<=tol,name+": a periodic profile must start and end at the same height");
+      profile=gmsh=true;require(generator!="builtin",name+": a ground profile requires gmsh");
+    }
     if(kind=="rectangular_pit"||kind=="trench"||kind=="crater"||kind=="cylindrical_pit")need("depth");
     if(kind=="rectangular_pit"||kind=="trench"||kind=="step"||kind=="box")need("size");
     if(kind=="ellipsoid")need("radii");if(kind=="obj")need("path");
     if(kind=="boulder")require(p->contains("radius")!=p->contains("radii"),"boulder: choose radius or radii");
     for(auto key:{"size","radii"})if(p->contains(key)){auto v=vec((*p)[key],{});require(v.size()==(feature&&kind!="boulder"?2:3),kind+": invalid dimension count");for(double x:v)require(x>0,"size/radii must be positive");}
     if(kind!="slab"&&kind!="ground") {auto center=vec((*p)["center"],{});require(center.size()==(feature?2:kind=="obj"?center.size():3)&&center.size()>=2&&center.size()<=3,"part.center requires 2 terrain or 3 body coordinates");}
+  }
+  if(parts)for(auto &node:*parts) {
+    const auto &p=*node.as_table();const auto kind=p["kind"].value_or(std::string{});
+    if(kind!="rectangular_pit"&&kind!="trench"&&kind!="step"&&kind!="crater"&&kind!="cylindrical_pit")continue;
+    const auto center=vec(p["center"],{}),size=vec(p["size"],{});const double wide=std::max(1.,get(p,"waist",1)),round=get(p,"radius",0)*wide+get(p,"rim_width",0)+get(p,"rim_radius",0);
+    for(int a=0;a<2;++a){const double half=size.empty()?round:size[a]/2*wide+get(p,"rim_radius",0);require(center[a]-half>lo[a]&&center[a]+half<hi[a],p["name"].value_or(std::string{})+": "+kind+" must lie strictly inside the box; for a shape that crosses it use profile_x/profile_z of the ground part");}
   }
   // Dielectrics with their own permittivity get volume tags 3, 4, ... in the
   // order the distinct values appear; the others stay at tag 2 (fields.epsilon_r).
@@ -92,7 +128,7 @@ void validate_case_geometry(CaseConfig &c) {
     const double value=get(p,"epsilon_r",0);
     require(is_finite(value)&&value>0,name+": epsilon_r must be positive");
     require(p["surface_model"].value_or(std::string("insulator"))=="insulator",name+": epsilon_r requires surface_model insulator");
-    require(kind=="ground"||kind=="boulder"||kind=="obj"||kind=="sphere"||kind=="ellipsoid"||kind=="cylinder"||kind=="box",
+    require(kind=="ground"||kind=="boulder"||kind=="obj"||kind=="sphere"||kind=="ellipsoid"||kind=="cylinder"||kind=="tube"||kind=="box"||kind=="plate",
             name+": "+kind+" shapes the ground; set epsilon_r on the ground part"+(kind=="slab"?" or fields.epsilon_r":""));
     auto found=std::find(epsilon.begin(),epsilon.end(),value);
     if(found==epsilon.end())found=epsilon.insert(epsilon.end(),value);
@@ -114,6 +150,13 @@ void validate_case_geometry(CaseConfig &c) {
   }
   require(!(slab&&(terrain||bodies||parts->size()>1)),"slab must be the only mesh part");
   require(!terrain||ground,"Terrain features require a ground part");
+  require(!profile||!features,"A ground profile cannot be combined with pits, steps, craters or boulders");
+  for(const auto &[body,row]:joined) {require(!c.surfaces.count(body),"body "+body+" has the name of a part or boundary");c.surfaces[body]=row.first;}
+  if(auto axes=d["periodic_axes"].as_array())for(auto &v:*axes)require(!plate||v.value_or(std::string{})!="z","A plate cannot be combined with a periodic z axis");
+  auto sizing=m["sizing"].value_or(std::string(m.contains("surface_size")||m.contains("bulk_size")||m.contains("dx")?"manual":"auto"));
+  require(sizing=="auto"||sizing=="manual","mesh.sizing must be auto or manual");
+  require(is_finite(get(m,"refine",1))&&get(m,"refine",1)>0,"mesh.refine must be positive");
+  require(sizing=="auto"||!m.contains("refine"),"mesh.refine scales automatic sizes; use mesh.sizing = \"auto\"");
   auto mode=m["mode"].value_or(std::string("auto"));
   require(mode=="auto"||mode=="slab"||mode=="kuhn"||mode=="gmsh","mesh.mode must be auto/slab/kuhn/gmsh");
   const bool automatic=mode=="auto";
@@ -133,6 +176,128 @@ void validate_case_geometry(CaseConfig &c) {
   require(get(m,"fine_height",0)>=0&&get(m,"fine_height",0)<hi[2],"mesh.fine_height must be below box_max.z");
   for(auto key:{"growth","solid_growth"})require(get(m,key,1.1)>=1&&get(m,key,1.1)<=2,"mesh growth must be in [1,2]");
   require(get(m,"max_tets",5000000)>=6,"mesh.max_tets must be >=6");
+}
+// Sizes that mesh.sizing = "auto" fills in: h(d) = min(bulk, h_surface + slope * d) at the distance d from any surface, in the plasma and in
+// the dielectric alike. The surface size resolves the local Debye length and the shape of each part; docs/geometry.md gives the measured errors.
+void automatic_sizes(CaseConfig &c) {
+  auto &scene=c.data->scene;const auto &d=*scene["domain"].as_table();auto &m=*scene["mesh"].as_table();
+  if(m["sizing"].value_or(std::string(m.contains("surface_size")||m.contains("bulk_size")||m.contains("dx")?"manual":"auto"))!="auto"||c.mesh_mode=="slab"||!m["parts"].as_array())return;
+  constexpr double slope=.2,per_debye=4,per_pit=10,per_radius=8,tet=.2; // tet: mean volume of a Gmsh tetrahedron in units of the size^3
+  const auto lo=vec(d["box_min"],{0,0,0}),hi=vec(d["box_max"],{1,1,1});const double span=std::min(hi[0]-lo[0],hi[1]-lo[1]),pi=std::acos(-1.),none=std::numeric_limits<double>::infinity();
+  const auto option=[&](const std::string &key,double fallback){auto it=c.options.find(key);return it==c.options.end()?fallback:std::stod(it->second);};
+  const auto option3=[&](const std::string &key,std::array<double,3> r){auto it=c.options.find(key);if(it!=c.options.end()){std::istringstream in(it->second);std::string word;for(double &x:r)if(std::getline(in,word,','))x=std::stod(word);}return r;};
+  // Bulk plasma. Drift energy counts, so that a supersonic beam does not set the length.
+  const int count=static_cast<int>(option("-nspecies",2));double inverse2=0,electron_flux=0;std::vector<double> mass;
+  for(int i=0;i<count;++i) {
+    const auto key="-species_"+std::to_string(i)+"_";const double q=option(key+"charge",i?1:-1);mass.push_back(option(key+"mass",i?option("-ion_mass",1836):1));
+    const double t=i?option("-ion_temperature",.1):1,initial=option(key+"density",i<2?option("-density",1):0),inflow=option(key+"inflow_density",0);
+    auto temperature=option3(key+"temperature",{t,t,t}),drift=option3(key+"drift",{0,0,0});
+    if(inflow>initial){temperature=option3(key+"inflow_temperature",temperature);drift=option3(key+"inflow_drift",drift);}
+    const double n=std::max(initial,inflow),energy=(temperature[0]+temperature[1]+temperature[2])/3+mass[i]*(drift[0]*drift[0]+drift[1]*drift[1]+drift[2]*drift[2]);
+    if(n>0&&energy>0){inverse2+=n*q*q/energy;if(q<0)electron_flux=std::max(electron_flux,n*std::sqrt(energy/(2*pi*mass[i])));}
+  }
+  const double debye=inverse2>0?1/std::sqrt(inverse2):none;
+  // Emission: a half-Maxwellian of flux F and temperature T that leaves and comes back has the density 2 F / <v>, <v> = sqrt(2 T / (pi m)).
+  const auto emitted=[&](int tag) {
+    const auto key="-surface_"+std::to_string(tag)+"_";const int species=static_cast<int>(option(key+"emitted_species",-1));double length=none;
+    const double me=species>=0&&species<count?mass[species]:1;
+    const auto add=[&](double flux,double t){if(flux>0&&t>0)length=std::min(length,std::sqrt(t/(2*flux/std::sqrt(2*t/(pi*me)))));};
+    add(option(key+"photo_flux",0),option(key+"photo_temperature",1));add(option(key+"thermal_flux",0),option(key+"thermal_temperature",1));
+    add(option(key+"yield_max",0)*electron_flux,option(key+"secondary_temperature",1));return length;
+  };
+  const double refine=get(m,"refine",1);const bool given_surface=m.contains("surface_size"),given_bulk=m.contains("bulk_size"),given_distance=m.contains("distance_max");
+  double bulk=given_bulk?get(m,"bulk_size",0):std::min(debye/2,span/4)/refine;
+  const auto sheath=[&](int tag){return std::min({emitted(tag)/per_debye,debye/per_debye,span/per_pit})/refine;};
+  double surface=none,area=0,facets=0;std::string reason;
+  auto &parts=*m["parts"].as_array();toml::array rows;
+  // Free-standing solids, for the gaps between them: centre, half extents of the bounding box, radius of a sphere (otherwise 0).
+  struct Solid {std::string name,body;V3 center,half;double radius;};std::vector<Solid> solids;bool flat=false;
+  for(auto &node:parts) {
+    const auto &p=*node.as_table();const auto kind=p["kind"].value_or(std::string{});flat=flat||(kind=="ground"&&!p.contains("profile_x"));
+    const auto center=vec(p["center"],{});const auto size=vec(p["size"],{}),radii=vec(p["radii"],{}),angle=vec(p["rotation"],{0,0,0});const double r=get(p,"radius",0),z=get(p,"height",0)/2;
+    V3 half{};
+    if(kind=="sphere")half={r,r,r};else if(kind=="ellipsoid")half={radii[0],radii[1],radii[2]};else if(kind=="cylinder"||kind=="tube")half={r,r,z};else if(kind=="box")half={size[0]/2,size[1]/2,size[2]/2};else continue;
+    for(int axis=0;axis<3&&kind!="sphere";++axis){const int a=(axis+1)%3,b=(axis+2)%3;const double co=std::abs(std::cos(angle[axis]*pi/180)),si=std::abs(std::sin(angle[axis]*pi/180));const double u=half[a],v=half[b];half[a]=co*u+si*v;half[b]=si*u+co*v;}
+    solids.push_back({p["name"].value_or(std::string{}),p["body"].value_or(std::string{}),{center[0],center[1],center[2]},half,kind=="sphere"?r:0});
+  }
+  const auto gap=[&](const std::string &name) { // distance to the nearest other solid or to the flat ground; 0 where they touch
+    double least=none;const auto self=std::find_if(solids.begin(),solids.end(),[&](const Solid &s){return s.name==name;});if(self==solids.end())return least;
+    if(flat&&self->center[2]>self->half[2])least=self->center[2]-self->half[2];
+    for(const auto &o:solids)if(o.name!=name&&(o.body.empty()||o.body!=self->body)) {
+      double between=0;for(int a=0;a<3;++a)between=std::max(between,std::abs(o.center[a]-self->center[a])-o.half[a]-self->half[a]);
+      if(o.radius>0&&self->radius>0)between=std::max(between,norm(o.center-self->center)-o.radius-self->radius);
+      if(between>1e-9*span)least=std::min(least,between);
+    }return least;
+  };
+  // A thin plate or wall takes its size from its width; its edge faces may be up to about four times longer than thick.
+  const auto thin=[](double thickness,double width){return std::min(width/4,std::max(4*thickness,width/20));};
+  const auto note=[&](double h,int tag,double shape){return h>=(1-1e-12)*bulk?"bulk size":h>=(1-1e-12)*shape?"shape":emitted(tag)<debye?"Debye length of the emitted particles":h>=(1-1e-12)*span/per_pit/refine?"box width":"Debye length";};
+  for(auto &node:parts) {
+    auto &p=*node.as_table();const auto kind=p["kind"].value_or(std::string{}),name=p["name"].value_or(std::string{});const int tag=c.surfaces.at(name);
+    const auto size=vec(p["size"],{}),radii=vec(p["radii"],{});const double r=get(p,"radius",0),depth=get(p,"depth",0),height=std::abs(get(p,"height",0));
+    const auto smallest=[](const std::vector<double> &v){return *std::min_element(v.begin(),v.end());};
+    double shape=none,s=0; // the size the shape asks for, and the surface area
+    if(kind=="ground")s=(hi[0]-lo[0])*(hi[1]-lo[1]);
+    else if(kind=="sphere"||(kind=="boulder"&&radii.empty())){shape=r/per_radius;s=4*pi*r*r;}
+    else if(kind=="ellipsoid"||kind=="boulder"){shape=smallest(radii)/per_radius;const double a=*std::max_element(radii.begin(),radii.end());s=4*pi*a*a;}
+    else if(kind=="cylinder"){shape=std::min(r/6,thin(height,2*r));s=2*pi*r*(r+height);}
+    else if(kind=="tube"){const double inner=get(p,"inner_radius",0),wall=r-inner;shape=std::min(inner/4,thin(std::min(wall,height),std::max(wall,height)));if(wall<height)shape=std::min(shape,std::max(4*wall,inner/10));s=2*pi*(r+inner)*(height+r-inner);}
+    else if(kind=="box"){auto e=size;std::sort(e.begin(),e.end());shape=thin(e[0],e[1]);s=2*(size[0]*size[1]+size[1]*size[2]+size[2]*size[0]);}
+    else if(kind=="plate"){const double hole=get(p,"hole_radius",0);shape=thin(get(p,"thickness",0),hole>0?hole:span);s=2*(hi[0]-lo[0])*(hi[1]-lo[1]);}
+    else if(kind=="rectangular_pit"||kind=="trench"){shape=std::min(smallest(size)*std::min(1.,get(p,"waist",1))/per_pit,depth/4);s=2*depth*(size[0]+size[1]);}
+    else if(kind=="cylindrical_pit"){shape=std::min(2*r*std::min(1.,get(p,"waist",1))/per_pit,depth/4);s=2*pi*r*depth;}
+    else if(kind=="crater"){shape=std::min(r/per_radius,depth/2);if(get(p,"rim_width",0)>0)shape=std::min(shape,get(p,"rim_width",0)/2);s=pi*(r*r+depth*depth);}
+    else if(kind=="step"){shape=height/4;s=2*height*(size[0]+size[1]);}
+    else if(kind=="obj") { // half the smallest extent plays the part of the radius
+      std::ifstream in(std::filesystem::path(c.path).parent_path()/p["path"].value_or(std::string{}));std::string line;std::array<double,3> low{none,none,none},high{-none,-none,-none};
+      while(std::getline(in,line))if(line.rfind("v ",0)==0) {std::istringstream xyz(line.substr(2));for(int a=0;a<3;++a){double x=0;if(xyz>>x){low[a]=std::min(low[a],x);high[a]=std::max(high[a],x);}}}
+      auto scale=p["scale"].is_array()?vec(p["scale"],{}):std::vector<double>(3,get(p,"scale",1));double least=none,most=0;
+      for(int a=0;a<3&&high[0]>=low[0]&&scale.size()==3;++a){const double e=(high[a]-low[a])*scale[a];least=std::min(least,e);most=std::max(most,e);}
+      if(most>0){shape=least/2/per_radius;s=pi*most*most;}
+    }
+    if(get(p,"rim_radius",0)>0)shape=std::min(shape,get(p,"rim_radius",0));
+    const bool written=given_surface||p.contains("surface_size");
+    double h=written?get(p,"surface_size",get(m,"surface_size",0)):std::min({shape/refine,sheath(tag),bulk});const double free=gap(name)/2/refine;const bool narrow=!written&&free<h;
+    if(narrow)h=std::max(free,h/4);
+    if(kind=="ground")surface=h;
+    else if(!p.contains("surface_size"))p.insert("surface_size",h);
+    area+=s;facets+=2*s/(2*tet*slope/refine*h*h);
+    toml::table row;row.insert("name",name);row.insert("size",h);row.insert("limited_by",written?"case":narrow?"gap":note(h,tag,shape/refine));rows.push_back(row);
+  }
+  if(!is_finite(surface)){surface=bulk;for(auto &node:parts)surface=std::min(surface,get(*node.as_table(),"surface_size",bulk));}
+  // The Kuhn grid needs one edge length that hits every wall and depth.
+  if(c.mesh_mode=="kuhn"&&!m.contains("dx")) {
+    double target=surface,fine=0,floor=0;for(auto &node:parts)target=std::min(target,get(*node.as_table(),"surface_size",target));
+    std::vector<double> lengths{hi[1]-lo[1]};
+    for(auto &node:parts){const auto &p=*node.as_table();if(p["kind"]=="ground")continue;const auto x=vec(p["center"],{}),size=vec(p["size"],{});
+      for(int a=0;a<2;++a)for(double side:{-.5,.5})lengths.push_back(x[a]+side*size[a]-lo[a]);
+      const double z=p["kind"]=="step"?get(p,"height",0):-get(p,"depth",0);lengths.push_back(std::abs(z));fine=std::max(fine,z);floor=std::min(floor,z);}
+    double dx=0;const double width=hi[0]-lo[0];
+    for(double n=std::max(1.,std::ceil(width/target*(1-1e-9)));n<=4*std::ceil(width/target)&&dx==0;++n) {
+      const double trial=width/n;bool fits=true;for(double x:lengths)fits=fits&&std::abs(x/trial-std::round(x/trial))<=1e-9*std::max(1.,x/trial);
+      if(fits)dx=trial;
+    }
+    const double layers=(fine-floor)/std::max(dx,1e-300)+2*std::log(1+.15*bulk/std::max(dx,1e-300))/std::log(1.15)+(hi[2]-lo[2])/bulk,cells=dx>0?6*width*(hi[1]-lo[1])/(dx*dx)*layers:none;
+    const bool forced=c.generator_reason=="explicit mesh.mode";const double limit=std::min(1e6,get(m,"max_tets",5000000));
+    if(dx==0||cells>limit) {
+      require(!forced,dx==0?"mesh.sizing auto: no Kuhn edge length fits all walls and depths; set mesh.dx, or use mesh.mode auto or gmsh":"mesh.sizing auto: the Kuhn grid needs about "+std::to_string(static_cast<long long>(cells))+" tetrahedra; set mesh.dx, or use mesh.mode auto or gmsh");
+      c.mesh_mode="gmsh";c.generator_reason=dx==0?"no Kuhn edge length fits all walls and depths":"the uniform horizontal Kuhn grid would need about "+std::to_string(static_cast<long long>(cells))+" tetrahedra";
+    } else {
+      m.insert("dx",dx);surface=dx;if(!m.contains("z_grading"))m.insert("z_grading",true);
+      bulk=std::max(bulk,dx);facets=0;area=0;c.data->sizing.insert("kuhn_dx",dx);c.data->sizing.insert("estimated_tetrahedra",static_cast<std::int64_t>(cells));
+    }
+  }
+  bulk=std::max(bulk,surface);for(auto &node:parts)bulk=std::max(bulk,get(*node.as_table(),"surface_size",0));
+  if(!given_surface)m.insert("surface_size",surface);
+  if(!given_bulk)m.insert("bulk_size",bulk);
+  if(!given_distance)m.insert("distance_max",get(m,"distance_min",0)+std::max((bulk-surface)*refine/slope,1e-6*span));
+  auto &report=c.data->sizing;report.insert("debye_length",is_finite(debye)?debye:0.);report.insert("surface_size",surface);report.insert("bulk_size",bulk);
+  report.insert("distance_max",get(m,"distance_max",0));report.insert("refine",refine);report.insert("parts",rows);
+  if(!report.contains("estimated_tetrahedra")) {
+    const double volume=(hi[0]-lo[0])*(hi[1]-lo[1])*(hi[2]-lo[2]),estimate=facets+volume/(tet*bulk*bulk*bulk);report.insert("estimated_tetrahedra",static_cast<std::int64_t>(std::min(estimate,9e15)));
+    const double limit=get(m,"max_tets",5000000);std::ostringstream text;text<<std::setprecision(4)<<"mesh.sizing auto: about "<<estimate<<" tetrahedra (surface size "<<surface<<", bulk size "<<bulk<<" for a Debye length of "<<debye<<") exceed mesh.max_tets = "<<limit<<". Use a smaller box, raise mesh.max_tets, or write surface_size and bulk_size";
+    require(estimate<=2*limit,text.str());
+  }
 }
 RawMesh case_kuhn(const toml::table &scene,bool validate_only) {
   const auto &d=*scene["domain"].as_table(),&m=*scene["mesh"].as_table();

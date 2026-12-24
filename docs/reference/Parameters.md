@@ -237,8 +237,10 @@
 | — | domain.boundary | string | electrodes | none | case | electrodes / open |
 | — | mesh.mode | string | auto | none | case | auto / slab / kuhn / gmsh |
 | — | mesh.cache | string | .talus-mesh-cache | none | case | ケース相対の mesh cache |
-| — | mesh.surface_size / mesh.surface_size_m | real | 0.08*span | length | case | 表面の格子幅 |
-| — | mesh.bulk_size / mesh.bulk_size_m | real | 0.25*span | length | case | 遠方の最大格子幅 |
+| — | mesh.surface_size / mesh.surface_size_m | real | 0.08*span | length | case | 表面の格子幅（mesh.sizing = auto では自動） |
+| — | mesh.bulk_size / mesh.bulk_size_m | real | 0.25*span | length | case | 遠方の最大格子幅（mesh.sizing = auto では自動） |
+| — | mesh.sizing | string | auto without surface_size/bulk_size/dx; otherwise manual | none | case | auto / manual。auto は書かれていない格子幅をデバイ長と形から決める |
+| — | mesh.refine | real | 1 | none | case | 自動で決めた格子幅をこの数で割る |
 | — | mesh.distance_min / mesh.distance_min_m | real | 0 | length | case | 細分化の内側距離 |
 | — | mesh.distance_max / mesh.distance_max_m | real | 0.4*span | length | case | 細分化の外側距離 |
 | — | mesh.dx / mesh.dx_m | real | surface_size | length | case | Kuhn の横方向格子幅 |
@@ -253,7 +255,7 @@
 | — | mesh.boundaries.top | string | top | none | case | 上面の表面名 |
 | — | mesh.boundaries.sides | string | sides | none | case | 側面の表面名 |
 | — | mesh.parts.<i>.name | string | part<i> | none | case | 表面・形状の名前 |
-| — | mesh.parts.<i>.kind | string | required | none | case | ground/slab/rectangular_pit/cylindrical_pit/trench/step/crater/boulder/obj/sphere/ellipsoid/cylinder/box |
+| — | mesh.parts.<i>.kind | string | required | none | case | ground/slab/rectangular_pit/cylindrical_pit/trench/step/crater/boulder/obj/sphere/ellipsoid/cylinder/tube/box/plate |
 | — | mesh.parts.<i>.generator | string | auto | none | case | auto/gmsh/builtin（単純物体と平坦地表は builtin、複雑地形は gmsh） |
 | — | mesh.parts.<i>.surface_model | string | insulator | none | case | insulator / conductor / wall |
 | — | mesh.parts.<i>.material | string | unset | none | case | materials の名前 |
@@ -264,6 +266,15 @@
 | — | mesh.parts.<i>.radius / mesh.parts.<i>.radius_m | real | required for sphere/cylinder/crater | length | case | 半径 |
 | — | mesh.parts.<i>.height / mesh.parts.<i>.height_m | real | required for step/cylinder | length | case | 高さ |
 | — | mesh.parts.<i>.depth / mesh.parts.<i>.depth_m | real | required for pit/trench/crater | length | case | 掘削深さ |
+| — | mesh.parts.<i>.inner_radius / mesh.parts.<i>.inner_radius_m | real | required for tube | length | case | tube の内半径 |
+| — | mesh.parts.<i>.thickness / mesh.parts.<i>.thickness_m | real | required for plate | length | case | plate の厚さ |
+| — | mesh.parts.<i>.hole_radius / mesh.parts.<i>.hole_radius_m | real | 0 | length | case | plate の円い穴の半径 |
+| — | mesh.parts.<i>.axis | string | z | none | case | plate に垂直な軸 x/y/z |
+| — | mesh.parts.<i>.waist | real | 1 | none | case | 穴の深さの中ほどの広さと口の広さの比 |
+| — | mesh.parts.<i>.body | string | unset | none | case | 同じ名前の部品をつないで 1 つの物体（導体）にする |
+| — | mesh.parts.<i>.profile_x / mesh.parts.<i>.profile_x_m | reals | unset | length | case | ground の断面の折れ線の横座標 |
+| — | mesh.parts.<i>.profile_z / mesh.parts.<i>.profile_z_m | reals | unset | length | case | ground の断面の折れ線の高さ |
+| — | mesh.parts.<i>.profile_axis | string | x | none | case | ground の断面の横座標の軸 x/y |
 | — | mesh.parts.<i>.rotation | vector | 0,0,0 | none | case | x,y,z Euler 回転（度） |
 | — | mesh.parts.<i>.scale | reals | 1,1,1 | none | case | OBJ/形状の倍率 |
 | — | mesh.parts.<i>.path | string | required for obj | none | case | ケース相対 OBJ ファイル |

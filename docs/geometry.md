@@ -20,18 +20,79 @@
 
 | `kind` | 主なキー | 形 |
 |---|---|---|
-| `ground` | | 地面。z = 0 から箱の下端まで |
-| `rectangular_pit`、`trench` | `center`（x, y）、`size`（x, y）、`depth` | 四角い穴、溝 |
-| `cylindrical_pit` | `center`、`radius`、`depth`、`rim_radius` | 円い穴。縁を丸められる |
+| `ground` | `profile_x`、`profile_z`、`profile_axis`（省略可） | 地面。z = 0 から箱の下端まで。断面を折れ線で与えると斜面や溝になる |
+| `rectangular_pit`、`trench` | `center`（x, y）、`size`（x, y）、`depth`、`waist` | 四角い穴、溝 |
+| `cylindrical_pit` | `center`、`radius`、`depth`、`rim_radius` か `waist` | 円い穴。縁を丸められる |
 | `crater` | `center`、`radius`、`depth`、`rim_height`、`rim_width` | クレーター |
 | `step` | `center`、`size`、`height`（負も可） | 段 |
 | `boulder` | `center`（x, y）、`radius` か `radii`、`burial_fraction`、`contact_depth`、`on` | 地面に埋まった、または載った石 |
 | `sphere`、`ellipsoid` | `center`（x, y, z）、`radius` / `radii` | 球、楕円体 |
 | `cylinder`、`box` | `center`、`radius` と `height` / `size` | 円柱、直方体 |
+| `tube` | `center`、`radius`、`inner_radius`、`height` | 両端が開いた管。`height` を小さくすれば輪 |
+| `plate` | `center`、`axis`、`thickness`、`hole_radius`（省略可） | 箱を端から端まで横切る板。`center` を中心に円い穴を開けられる |
 | `obj` | `path`、`center`、`scale` | OBJ file の閉じた面 |
 | `slab` | `n`、`surface_amplitude`、`grading`、`dielectric` | 単位箱の下側に置く、波打つ誘電体。小さい試験用 |
 
-穴、溝、段は箱の側面に届かない大きさにする。
+穴、溝、段は箱の側面に届かない大きさにする。側面まで続く形は、地面の断面で作る。
+
+### 地面の断面
+
+`profile_axis`（既定 `x`）に沿った折れ線で地表の高さを与える。もう 1 つの横軸の方向には一様になる。
+
+```toml
+[[mesh.parts]]
+kind = "ground"
+name = "slope"
+profile_x_m = [0.0, 32.0, 40.0, 75.0, 160.0]   # 箱の端から端まで。同じ x を 2 回書けば垂直な崖
+profile_z_m = [0.0, 0.0, 5.0, -5.0, -5.0]
+```
+
+`profile_axis` が周期の軸なら、両端の高さをそろえる。穴、段、クレーター、石とは一緒に使えず、球や箱などの物体は置ける。
+
+### 深さで広さが変わる穴
+
+`waist` は、深さの真ん中の広さと口の広さの比である。底は口と同じ広さに戻る。円い穴は `waist` < 1 で双曲面、`waist` > 1 で楕円体の壁になり、
+四角い穴の壁は平面のまま折れる。
+
+### 部品をつないで 1 つにする
+
+物体（球、楕円体、円柱、管、箱、板）の `body` に同じ名前を書くと、1 つの立体になる。導体なら 1 つの浮遊導体で、`fields.floating_surfaces` には `body` の名前を書く。
+`surface_model` と `epsilon_r` は、つなぐ部品でそろえる。名前を分けた物体どうしは、すき間を空ける。
+
+```toml
+[fields]
+floating_surfaces = ["spacecraft"]
+[[mesh.parts]]
+kind = "box"
+name = "bus"
+body = "spacecraft"
+surface_model = "conductor"
+center_m = [0.0, 0.0, 0.0]
+size_m = [1.0, 1.0, 1.0]
+[[mesh.parts]]
+kind = "cylinder"
+name = "boom"
+body = "spacecraft"
+surface_model = "conductor"
+center_m = [-1.5, 0.0, 0.0]
+radius_m = 0.05
+height_m = 2.0
+rotation = [0.0, 90.0, 0.0]
+```
+
+### MPIEMSES3D の境界との対応
+
+| MPIEMSES3D | TALUS |
+|---|---|
+| `flat-surface` | `ground` |
+| `rectangle-hole`、`cylinder-hole` | `rectangular_pit`、`cylindrical_pit` |
+| `dent-rectangle-hole`、`hyperboloid-hole`、`ellipsoid-hole`（`rcurv`） | 上の 2 つと `waist` |
+| `rectangle-corners` を並べた斜面 | `ground` の `profile_x`、`profile_z` |
+| `cuboid`、`sphere`、`cylinderx/y/z` | `box`、`sphere`、`cylinder`（向きは `rotation`） |
+| `open-cylinderx/y/z`、`diskx/y/z` | `tube` |
+| `plane-with-circlex/y/z`、`plane-with-circle-hole` | `plate` |
+| `rectangle`、`circlex/y/z`（厚さ 0 の面） | 薄い `box`、`cylinder`。厚さは 0 にできない |
+| `conductor_object` でまとめた境界 | `body` |
 
 共通のキーは `name`、`surface_model`、`material`、`generator`、`surface_size`（その部品の表面の格子幅）。
 物体の `rotation = [rx, ry, rz]` は度で、x、y、z の順に回す。`on` には、載せる先の段やクレーターの `name` を書く。
@@ -79,6 +140,35 @@ epsilon_r = 7.5       # 地面に埋まった部分も含めて、この石の�
 部品に `generator = "builtin"` か `"gmsh"` と書けば固定でき、作れないときはエラーで止まる。
 
 ## 格子の細かさ
+
+幅のキー（`surface_size`、`bulk_size`、`dx`）を 1 つも書かなければ、プラズマの条件と形から決まる。決めた値と理由は `talusx lint` が表示し、
+出力先の `case.resolved.toml` の `[mesh_sizing]` に残る。
+
+```text
+$ talusx lint case.toml
+mesh (gmsh): about 987,360 tetrahedra; bulk size 4 m, reached 18.7 m from a surface; Debye length 10.48 m
+  ground: 0.2591 m (Debye length of the emitted particles)
+  probe: 0.25 m (shape)
+```
+
+| 場所 | 幅 |
+|---|---|
+| 表面 | 次の小さい方: プラズマのデバイ長の 1/4、放出する粒子のデバイ長の 1/4、形から決まる幅（半径の 1/8、穴の幅の 1/10 など）、箱の横幅の 1/10 |
+| 物体どうし、物体と地面のすき間 | すき間の半分（上の幅の 1/4 まで） |
+| 離れた所 | デバイ長の 1/2 と箱の横幅の 1/4 の小さい方 |
+| その間 | 表面からの距離に 0.2 をかけて広げる。プラズマの側も誘電体の中も同じ |
+
+放出する粒子のデバイ長は、放出の流束 F と温度 T から、出て戻る半マクスウェル分布の密度 n = 2F / √(2T/πm) を使って求める。
+月面の光電子（4.5 µA/m²、2.2 eV）では 1.04 m になる。
+
+- **収束を確かめるには `mesh.refine = 2` と書く。** 自動で決めた幅が全部 1/2 になる
+- 書いた幅はそのまま使う。一部だけ書いて残りを自動にするには `mesh.sizing = "auto"` を足す
+- 要素数が `max_tets` を大きく超えそうなら、作る前に止まる
+- `kuhn` では、穴の壁と深さがすべて格子の線に乗る最大の `dx` を選ぶ。無いか、100 万個を超えるなら `gmsh` に替わる
+
+形だけの誤差（一様な表面電荷を与え、粒子なしで解いた電位）は、5 m 角・深さ 20 m の穴の床で −0.5 %、球の表面で −2.1 %（`refine = 2` で −0.6 %）。
+
+### 幅を自分で決める
 
 表面からの距離 d に応じて、`surface_size` から `bulk_size` へ直線的に広げる。
 

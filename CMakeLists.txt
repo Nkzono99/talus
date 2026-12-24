@@ -160,7 +160,7 @@ ps_check(averages_python 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/
   --parallel "${CMAKE_BINARY_DIR}/checks/averages_mpi4/runs/averages/fixture.h5")
 set_tests_properties(averages_python PROPERTIES DEPENDS "averages_serial;averages_mpi4")
 ps_check(python_package 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/run_python_checks.py")
-foreach(kind geometry terrain sheath_reservoir)
+foreach(kind geometry terrain shapes sheath_reservoir)
   ps_check(python_${kind} 1 1 FALSE "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_SOURCE_DIR}/tests" -p "test_${kind}.py" -v)
 endforeach()

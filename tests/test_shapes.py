@@ -1,0 +1,185 @@
+"""Shapes and automatic sizes, from the case file to the mesh. Every solid is compared with its analytic volume."""
+import json
+import math
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
+from mesh_inspector import inspect_mesh
+from talus.case import mesh, resolve
+
+HEAD = '''[normalization]
+number_density_cm3 = 5.0
+temperature_ev = 10.0
+[domain]
+box_min_m = [0.0, 0.0, {bottom}]
+box_max_m = [16.0, 16.0, {top}]
+periodic_axes = [{axes}]
+[[particles.species]]
+name = "electron"
+[[particles.species]]
+name = "ion"
+distribution.temperature_ev = [10.0, 10.0, 10.0]
+distribution.drift_velocity_m_s = [0.0, 0.0, -4.0e5]
+[[particles.species]]
+name = "photoelectron"
+charge_e = -1.0
+mass_me = 1.0
+'''
+SUNLIT = '''[surfaces.ground.emission]
+species = "photoelectron"
+current_density_a_m2 = 4.5e-6
+temperature_ev = 2.2
+'''
+
+
+def part(kind, name, **keys):
+    return f'[[mesh.parts]]\nkind = "{kind}"\nname = "{name}"\n' + ''.join(f'{k} = {json.dumps(v)}\n' for k, v in keys.items())
+
+
+class ShapeTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / 'case.toml'
+
+    def case(self, *parts, sizes='', axes='"x", "y"', bottom=-10.0, top=10.0, extra=''):
+        text = HEAD.format(axes=axes, bottom=bottom, top=top)
+        self.path.write_text(text + (f'[mesh]\n{sizes}\n' if sizes else '') + extra + ''.join(parts))
+        self.result = resolve(self.path)
+        self.unit = self.result['scales']['length']
+        return self.result
+
+    def volumes(self, *parts, sizes='surface_size_m = 0.8\nbulk_size_m = 2.5', axes='"x", "y"', **box):
+        """{material: volume [m^3]}, {tag: area [m^2]} of the mesh, after the check of every face."""
+        self.case(*parts, sizes=sizes, axes=axes, **box)
+        volumes, areas, _ = inspect_mesh(mesh(self.path), ('"x"' in axes, '"y"' in axes))
+        return {k: v * self.unit**3 for k, v in volumes.items()}, {k: v * self.unit**2 for k, v in areas.items()}
+
+    def test_waisted_pits(self):
+        ground, box = part('ground', 'ground'), 16 * 16 * 10
+        for waist in (0.6, 1.4):
+            volumes, _ = self.volumes(ground, part('cylindrical_pit', 'pit', center_m=[8.0, 8.0], radius_m=3.0, depth_m=6.0, waist=waist))
+            hole = math.pi * 6 * 9 * (1 + 2 * waist**2) / 3
+            self.assertAlmostEqual(volumes[1] - box, hole, delta=.04 * hole)
+            self.assertAlmostEqual(volumes[1] + volumes[2], 2 * box, places=6)
+            volumes, _ = self.volumes(ground, part('rectangular_pit', 'pit', center_m=[8.0, 8.0], size_m=[6.0, 4.0], depth_m=6.0, waist=waist))
+            self.assertAlmostEqual(volumes[1] - box, 24 * 6 * (1 + waist + waist**2) / 3, places=6)
+
+    def test_ground_profile(self):
+        x, z = [0.0, 4.0, 6.0, 10.0, 10.0, 16.0], [0.0, 0.0, 2.0, -1.0, -3.0, 0.0]
+        solid = 16 * (160 + sum((a + b) / 2 * (q - p) for p, q, a, b in zip(x, x[1:], z, z[1:])))
+        length = sum(math.hypot(q - p, b - a) for p, q, a, b in zip(x, x[1:], z, z[1:]))
+        for axis in 'xy':
+            volumes, areas = self.volumes(part('ground', 'ground', profile_x_m=x, profile_z_m=z, profile_axis=axis))
+            self.assertAlmostEqual(volumes[2], solid, places=6)
+            self.assertAlmostEqual(areas[30], 16 * length, places=6)
+        with self.assertRaisesRegex(ValueError, 'same height'):
+            self.case(part('ground', 'ground', profile_x_m=[0.0, 16.0], profile_z_m=[0.0, 1.0]))
+        self.case(part('ground', 'ground', profile_x_m=[0.0, 16.0], profile_z_m=[0.0, 1.0]), axes='"y"')
+        for keys, message in ((dict(profile_x_m=[0.0, 9.0], profile_z_m=[0.0, 0.0]), 'one side of the box'),
+                              (dict(profile_x_m=[0.0, 9.0, 8.0, 16.0], profile_z_m=[0.0, 1.0, 1.0, 0.0]), 'must not decrease'),
+                              (dict(profile_x_m=[0.0, 16.0], profile_z_m=[-10.0, -10.0]), 'inside the box')):
+            with self.assertRaisesRegex(ValueError, message):
+                self.case(part('ground', 'ground', **keys))
+
+    def test_tube(self):
+        for model, tag in (('insulator', 30), ('conductor', 100)):
+            volumes, areas = self.volumes(part('tube', 'tube', center_m=[8.0, 8.0, 0.0], radius_m=3.0, inner_radius_m=2.0, height_m=4.0, rotation=[90.0, 0.0, 0.0],
+                                               surface_model=model), sizes='surface_size_m = 0.5\nbulk_size_m = 2.5')
+            solid, skin = math.pi * 5 * 4, 2 * math.pi * (5 * 4 + 5)
+            self.assertAlmostEqual(16 * 16 * 20 - volumes[1], solid, delta=.02 * solid)
+            self.assertAlmostEqual(areas[tag], skin, delta=.02 * skin)
+        with self.assertRaisesRegex(ValueError, 'smaller than radius'):
+            self.case(part('tube', 'tube', center_m=[8.0, 8.0, 0.0], radius_m=3.0, inner_radius_m=3.0, height_m=4.0))
+
+    def test_plate_spans_the_box(self):
+        for axis, axes in (('z', '"x", "y"'), ('x', '"y"')):
+            center = [8.0, 8.0, 0.0]
+            volumes, areas = self.volumes(part('plate', 'plate', center_m=center, axis=axis, thickness_m=1.0, hole_radius_m=3.0, epsilon_r=3.0), axes=axes)
+            face = 16 * (16 if axis == 'z' else 20)
+            self.assertAlmostEqual(volumes[3], face - 9 * math.pi, delta=.05 * 9 * math.pi)
+            self.assertAlmostEqual(areas[30], 2 * (face - 9 * math.pi) + 6 * math.pi, delta=2)
+        volumes, areas = self.volumes(part('plate', 'plate', center_m=center, thickness_m=0.5, surface_model='conductor'))
+        self.assertAlmostEqual(volumes[1], 256 * 19.5, places=5)
+        self.assertAlmostEqual(areas[100], 512, places=5)
+
+    def test_joined_body(self):
+        bus = dict(surface_model='conductor', body='spacecraft')
+        parts = [part('box', 'bus', center_m=[8.0, 8.0, 0.0], size_m=[2.0, 2.0, 2.0], **bus),
+                 part('box', 'panel', center_m=[10.5, 8.0, 0.0], size_m=[3.0, 2.0, 0.2], **bus),
+                 part('sphere', 'other', center_m=[3.0, 8.0, 0.0], radius_m=1.0, surface_model='conductor')]
+        volumes, areas = self.volumes(*parts)
+        self.assertEqual({k: self.result['surfaces'][k] for k in ('bus', 'panel', 'spacecraft', 'other')}, dict(bus=100, panel=100, spacecraft=100, other=101))
+        self.assertAlmostEqual(areas[100], 24 + 2 * (3 * 2 + 3 * .2), places=5)  # the shared face disappears
+        with self.assertRaisesRegex(ValueError, 'same surface_model'):
+            self.case(parts[0], parts[1].replace('conductor', 'wall'))
+        self.case(parts[0], parts[1].replace('body = "spacecraft"\n', ''))
+        with self.assertRaisesRegex(ValueError, 'overlap or touch|builtin'):
+            mesh(self.path)
+
+    def test_automatic_sizes(self):
+        ground, pit = part('ground', 'ground'), part('rectangular_pit', 'pit', center_m=[8.0, 8.0], size_m=[5.0, 5.0], depth_m=8.0)
+        sizing = lambda: {k: v * self.unit if isinstance(v, float) else v for k, v in self.result['mesh_sizing'].items()}
+        e, me, eps0 = 1.602176634e-19, 9.1093837015e-31, 8.8541878128e-12
+        density = 2 * 4.5e-6 / e / math.sqrt(2 * 2.2 * e / (math.pi * me))
+        debye = math.sqrt(eps0 * 2.2 / (e * density))
+        self.case(ground, pit, extra=SUNLIT)
+        self.assertAlmostEqual(sizing()['surface_size'], debye / 4, places=5)
+        self.assertEqual({p['name']: p['limited_by'] for p in self.result['mesh_sizing']['parts']}, dict.fromkeys(('ground', 'pit'), 'Debye length of the emitted particles'))
+        plain = sizing()
+        self.assertAlmostEqual((plain['bulk_size'] - plain['surface_size']) / plain['distance_max'], .2)
+        self.case(ground, pit, extra=SUNLIT, sizes='refine = 2.0')
+        self.assertAlmostEqual(sizing()['surface_size'], debye / 8, places=5)
+        self.assertAlmostEqual(sizing()['distance_max'], plain['distance_max'], places=6)
+        self.assertGreater(self.result['mesh_sizing']['estimated_tetrahedra'], 6 * self.case(ground, pit, extra=SUNLIT)['mesh_sizing']['estimated_tetrahedra'])
+        # Written sizes stay as they are, and nothing else is filled in.
+        self.case(ground, pit, extra=SUNLIT, sizes='surface_size_m = 1.0\nmode = "gmsh"')
+        self.assertNotIn('mesh_sizing', self.result)
+        self.assertNotIn('bulk_size', self.result['scene']['mesh'])
+        self.case(ground, pit, extra=SUNLIT, sizes='surface_size_m = 0.7\nsizing = "auto"\nmode = "gmsh"')
+        self.assertAlmostEqual(sizing()['surface_size'], .7)
+        with self.assertRaisesRegex(ValueError, 'refine scales automatic sizes'):
+            self.case(ground, sizes='surface_size_m = 1.0\nrefine = 2.0')
+        with self.assertRaisesRegex(ValueError, 'exceed mesh.max_tets'):
+            self.case(ground, extra=SUNLIT, sizes='max_tets = 1000')
+
+    def test_automatic_generator_and_kuhn(self):
+        ground = part('ground', 'ground')
+        self.case(ground, part('rectangular_pit', 'pit', center_m=[8.0, 8.0], size_m=[4.0, 4.0], depth_m=8.0))
+        self.assertEqual(self.result['mesh_mode'], 'kuhn')
+        dx = self.result['scene']['mesh']['dx'] * self.unit
+        self.assertLessEqual(dx, .4 + 1e-9)
+        for length in (16, 6, 10, 8):
+            self.assertAlmostEqual(length / dx, round(length / dx), places=6)
+        mesh(self.path)
+        self.case(ground, part('rectangular_pit', 'pit', center_m=[8.0, 8.0], size_m=[4.0, 4.1234567], depth_m=8.0))
+        self.assertEqual(self.result['mesh_mode'], 'gmsh')
+        self.assertIn('no Kuhn edge length', self.result['generator_reason'])
+
+    def test_sizes_follow_each_part(self):
+        ball = lambda name, x, r: part('sphere', name, center_m=[x, 8.0, 0.0], radius_m=r)
+        size = lambda: {p['name']: (p['size'] * self.unit, p['limited_by']) for p in self.result['mesh_sizing']['parts']}
+        self.case(ball('small', 3.0, 0.4), ball('large', 9.0, 2.0))
+        self.assertAlmostEqual(size()['small'][0], .05)
+        self.assertAlmostEqual(size()['large'][0], .25)
+        self.case(ball('a', 5.0, 2.0), ball('b', 9.2, 2.0))
+        self.assertAlmostEqual(size()['a'][0], .1)
+        self.assertEqual(size()['a'][1], 'gap')
+        # In one Gmsh mesh, a small pit is fine and the ground away from it is not.
+        self.case(part('ground', 'ground'), part('cylindrical_pit', 'pit', center_m=[4.0, 4.0], radius_m=0.5, depth_m=1.0), extra=SUNLIT)
+        points, h = inspect_mesh(mesh(self.path))[2] * self.unit, size()
+        self.assertAlmostEqual(h['pit'][0], .1)
+        flat = points[np.abs(points[:, 2]) < 1e-9]
+        near = lambda x, y: np.sort(np.linalg.norm(flat[:, :2] - [x, y], axis=1))[4]
+        self.assertLess(near(4.5, 4.0), .25)
+        self.assertGreater(near(12.0, 12.0), .2)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
