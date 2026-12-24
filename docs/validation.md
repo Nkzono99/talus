@@ -125,7 +125,7 @@ tssrun -p gr20001c -t 0:10:00 --rsc p=1:t=4:c=4 \
 # 1/2/4 rank。各実行は -t 0:10:00 --rsc p=N:t=1:c=1。
 bash scripts/check_kudpc.sh gr20001c
 
-# sphere.msh の生成は README を参照。
+# sphere.msh の生成は docs/build.md を参照。
 tssrun -p gr20001c -t 0:10:00 --rsc p=4:t=1:c=1 \
   bash -lc 'cd "$TALUS_ROOT" && source scripts/kudpc_env.sh && ./build/talus -mesh runs/sphere.msh -ppc 8 -steps 40 -output runs/sphere'
 
