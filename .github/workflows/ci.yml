@@ -9,7 +9,13 @@ concurrency:
 jobs:
   build-test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
+    # The runner of a private repository has 2 cores and many tests use 4 ranks. A rank that waits must give
+    # its core away: with MPICH, whose ranks spin, the closed-loop tests did not finish in 25 minutes.
+    env:
+      OMPI_MCA_mpi_yield_when_idle: 1
+      PRTE_MCA_rmaps_default_mapping_policy: ":oversubscribe"
+      PRTE_MCA_hwloc_default_binding_policy: none
     defaults:
       run:
         shell: bash -el {0}
@@ -20,8 +26,8 @@ jobs:
           environment-name: talus
           cache-environment: true
           create-args: >-
-            python=3.12 cmake make pkg-config cxx-compiler c-compiler mpich
-            petsc=3.22.*=real* hdf5=*=mpi_mpich* openssl
+            python=3.12 cmake make pkg-config cxx-compiler c-compiler openmpi
+            petsc=3.22.*=real* hdf5=*=mpi_openmpi* openssl
             numpy h5py matplotlib-base pillow jsonschema python-gmsh
       - name: Build
         run: |
@@ -35,4 +41,4 @@ jobs:
           python -B tests/mutation_campaign.py --check
       # The solver fixtures of the Python integration tests and sheath_model are not in this repository.
       - name: Tests
-        run: ctest --test-dir build -j2 --output-on-failure --timeout 1500 -E "python_package|python_sheath_reservoir|averages_python"
+        run: ctest --test-dir build -j2 --output-on-failure --timeout 600 -E "python_package|python_sheath_reservoir|averages_python"
