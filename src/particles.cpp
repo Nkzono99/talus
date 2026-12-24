@@ -2,6 +2,7 @@
 #include "talus/parallel.hpp"
 #include "talus/distributed.hpp"
 #include "talus/phases.hpp"
+#include "talus/particle_kernels.hpp"
 #include <unordered_map>
 #include <algorithm>
 #include <numeric>
@@ -45,13 +46,15 @@ struct CellIndex {
 };
 // Trace independently until a physical boundary, a remote rank or the end of
 // the segment. Shared surface charge, particle IDs and ledgers are updated later
-// on the initial thread, in input-particle order.
+// on the initial thread, in input-particle order. A flight the vector kernel left
+// underway may already be in a halo cell; every other one starts in an owned cell.
 int trace_to_event(Particle &p, const Mesh &mesh,
-                   const std::vector<ParticleWallState> &walls) {
+                   const std::vector<ParticleWallState> &walls, bool underway = false) {
   const auto *wall = p.wall_state < 0 ? nullptr : &walls.at(p.wall_state);
   const auto owned = static_cast<int>(mesh.cells.size());
   if (p.remaining > 0)
-    require(p.cell >= 0 && p.cell < owned, "Invalid particle walk cell");
+    require(p.cell >= 0 && p.cell < (underway ? static_cast<int>(mesh.walk_cells.size()) : owned),
+            "Invalid particle walk cell");
   // The owner of a halo cell receives the particle in the state it would have
   // had on arrival there, so the segments do not depend on the partition.
   const auto send_home = [&]() {
@@ -192,7 +195,11 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
     // Both branches add a cell's particles in storage order, so they agree to
     // the last bit; this one reads the particles once and in sequence.
     clock.enter(Phase::accumulate);
-    for (const auto &p : particles) {
+    if (!moments && ns <= 8 && vector_kernels()) {
+      std::vector<double> charges;
+      for (const auto &s : physics.species) charges.push_back(s.charge);
+      deposit_particles(particles, mesh, charges, load);
+    } else for (const auto &p : particles) {
       require(p.cell >= 0 && static_cast<std::size_t>(p.cell) < mesh.cells.size(), "Invalid deposition cell");
       accumulate(p.cell, p, load[p.cell]);
     }
@@ -394,7 +401,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
       p.random_state = rng.state();
       retry_particle();
     } else {
-      surface_transfer(p.cell, face, p.x, charge(p) * p.weight);
+      external_charge += surface_transfer(p.cell, face, p.x, charge(p) * p.weight);
       observables.record(c, face, p.species, absorbed_event, charge(p) * p.weight);
       if (boundary == 10 || boundary == 11)
         ++electrode_hits;
@@ -417,29 +424,47 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
   // surface events reach the ordered serial handler. Fixed input blocks keep
   // the order of all three independent of the OpenMP schedule.
   auto trace_batch = [&](auto &input, bool resident, auto &&prepare) {
+    using Record = typename std::decay_t<decltype(input)>::value_type;
     struct Block {
       std::size_t begin = 0, end = 0;
       std::vector<Event> events;
       RecordExchange<Flight> queue;
     };
     std::vector<Block> blocks(static_cast<std::size_t>(thread_count()));
+    const bool vector = vector_kernels();
     clock.enter(Phase::trace);
     parallel_for(blocks.size(), [&](std::size_t b) {
       auto &block = blocks[b];
       auto &queue = blocks.size() == 1 ? outgoing : block.queue;
       block.begin = block.end = input.size() * b / blocks.size();
       const auto end = input.size() * (b + 1) / blocks.size();
-      for (auto i = block.begin; i < end; ++i) {
-        auto &p = input[i];
-        const V3 electric = prepare(p, i);
-        const int face = trace_to_event(p, mesh, walls);
-        if (face < 0) {
-          if (block.end != i) input[block.end] = p;
-          ++block.end;
-        } else if (face >= 4)
-          queue.push({p, electric}, face - 4);
+      // Short runs of particles stay in the first cache level from the kick to the
+      // sorting out, and give the vector kernel its lanes.
+      std::array<int, flight_block> origin, terminal;
+      for (auto from = block.begin; from < end; from += flight_block) {
+        const int n = static_cast<int>(std::min<std::size_t>(flight_block, end - from));
+        for (int j = 0; j < n; ++j) origin[j] = input[from + j].cell;
+        const Launch *launch = prepare(from, n);
+        if (vector)
+          trace_flights(&input[from], sizeof(input[from]), n, mesh, launch, terminal.data());
         else
-          block.events.push_back({{p, electric}, face});
+          terminal.fill(flight_unfinished);
+        for (int j = 0; j < n; ++j) {
+          auto &p = input[from + j];
+          // The field of the cell where this segment began.
+          const auto flight = [&]() -> Flight {
+            if constexpr (std::is_same<Record, Flight>::value) return p;
+            else return {p, field ? field->electric.at(origin[j]) : V3{}};
+          };
+          const int face = terminal[j] == flight_unfinished ? trace_to_event(p, mesh, walls, vector) : terminal[j];
+          if (face < 0) {
+            if (block.end != from + j) input[block.end] = p;
+            ++block.end;
+          } else if (face >= 4)
+            queue.push(flight(), face - 4);
+          else
+            block.events.push_back({flight(), face});
+        }
       }
     }, 0);
     clock.enter(Phase::route);
@@ -468,30 +493,42 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
       for (const auto &event : block.events) route(event.particle, event.face, retry);
     return retry;
   };
+  Launch launch;
+  if (field && physics.species.size() <= launch.factor.size() && dot(physics.magnetic, physics.magnetic) == 0 &&
+      vector_kernels()) {
+    launch.electric = &field->electric;
+    launch.dt = dt;
+    launch.species = static_cast<int>(physics.species.size());
+    for (std::size_t s = 0; s < physics.species.size(); ++s)
+      launch.factor[s] = physics.species[s].charge / physics.species[s].mass * (.5 * dt);
+  }
   bool first_round = true;
   int pending = 1;
   while (pending) {
     if (first_round) {
       first_round = false;
-      active = trace_batch(particles, true, [&](Particle &p, std::size_t i) {
-        if (!prepared || i < kick_count) {
-          p.remaining = dt;
-          p.crossings = 0;
-          p.end_kick = 0;
-          p.wall_state = -1;
+      active = trace_batch(particles, true, [&](std::size_t from, int n) -> const Launch * {
+        if (launch.electric && from + n <= kick_count) return &launch; // the kernel starts them itself
+        for (auto i = from; i < from + n; ++i) {
+          auto &p = particles[i];
+          if (!prepared || i < kick_count) {
+            p.remaining = dt;
+            p.crossings = 0;
+            p.end_kick = 0;
+            p.wall_state = -1;
+          }
+          // A prepared birth starts in its birth cell, like every resident.
+          if (i < kick_count) {
+            p.end_kick = .5 * dt;
+            p.v = boris_velocity(p.v, field->electric.at(p.cell), physics.magnetic, charge_mass(p), .5 * dt);
+          }
         }
-        // A prepared birth starts in its birth cell, like every resident.
-        const V3 electric = field ? field->electric.at(p.cell) : V3{};
-        if (i < kick_count) {
-          p.end_kick = .5 * dt;
-          p.v = boris_velocity(p.v, electric, physics.magnetic, charge_mass(p), .5 * dt);
-        }
-        return electric;
+        return nullptr;
       });
     }
     while (!active.empty()) {
       if (walls.empty()) {
-        active = trace_batch(active, false, [](Flight &p, std::size_t) { return p.segment_electric; });
+        active = trace_batch(active, false, [](std::size_t, int) -> const Launch * { return nullptr; });
         continue;
       }
       std::vector<int> terminal(active.size());
@@ -573,8 +610,8 @@ double ParticleSet::surface_charge() const {
   return global_sum(q, mesh.comm);
 }
 std::map<int, double> ParticleSet::body_charges() const {
-  auto charges = floating_charge;
-  for (auto &body : charges) body.second = global_sum(body.second, mesh.comm);
+  std::map<int, double> charges;
+  for (const auto &body : floating_charge) charges[body.first] = global_sum(body.second, mesh.comm);
   return charges;
 }
 double ParticleSet::kinetic_energy() const {

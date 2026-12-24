@@ -31,9 +31,12 @@ void ledger(const ParticleSet &p) {
             count[injected_event] == global_sum(double(p.injected), p.mesh.comm) &&
             count[escaped_event] == global_sum(double(p.escaped), p.mesh.comm),
         "surface_event_counts_match_particle_events", p.mesh.comm);
+  // Event charges are those of the particles; the surface keeps factor times as much.
+  const double carried = p.surface_charge() / p.physics.surface_charging_factor;
   check(std::abs(charge[absorbed_event] - charge[secondary_event] - charge[photo_event] -
-                 charge[thermal_event] - p.surface_charge() - global_sum(p.electrode_charge, p.mesh.comm)) < 2e-10 &&
-            std::abs(charge[injected_event] - charge[escaped_event] - global_sum(p.external_charge, p.mesh.comm)) < 2e-10,
+                 charge[thermal_event] - carried - global_sum(p.electrode_charge, p.mesh.comm)) < 2e-10 &&
+            std::abs(charge[injected_event] - charge[escaped_event] + p.surface_charge() - carried -
+                     global_sum(p.external_charge, p.mesh.comm)) < 2e-10,
         "signed_surface_and_external_charge_ledgers", p.mesh.comm);
 }
 Physics empty_model() {
@@ -193,6 +196,42 @@ void see_curve(MPI_Comm comm) {
       ledger(p);
     }
   pass(comm, "see_curve_threshold_peak_tail_mass_and_ledger");
+}
+void charging_factor(MPI_Comm comm) {
+  auto mesh = slab(comm, true);
+  Field f(mesh); // No field: the particle histories are the same for every factor.
+  double surface[2], electrode[2], births[2];
+  for (int k = 0; k < 2; ++k) {
+    ParticleSet p(mesh);
+    auto model = empty_model();
+    model.surface_charging_factor = k ? 2.5 : 1;
+    model.species[0].macro_weight = .001;
+    auto &law = model.surfaces[30];
+    law.emitted_species = 0;
+    law.photo_flux = 1;
+    law.photo_temperature = .01;
+    law.yield_max = 2;
+    law.yield_peak_energy = .5;
+    law.secondary_temperature = .01;
+    p.configure(model);
+    place(p, {.123, .234, .4}, {0, 0, -1}, 1, 1);  // dielectric
+    place(p, {.123, .234, .95}, {0, 0, 1}, 1, .5); // electrode
+    p.advance(f, .1, 1);
+    p.finish_step(f);
+    surface[k] = p.surface_charge();
+    electrode[k] = global_sum(p.electrode_charge, comm);
+    births[k] = global_sum(double(p.emitted), comm);
+    check(std::abs(p.plasma_charge() + surface[k] + electrode[k] -
+                   global_sum(p.external_charge, comm) - 1.5) < 1e-10,
+          "accelerated charge is accounted as external", comm);
+    ledger(p);
+  }
+  check(births[0] > 100 && births[1] == births[0] && surface[0] > 1.1 &&
+            std::abs(surface[1] - 2.5 * surface[0]) < 1e-10,
+        "charging factor scales absorption, secondaries and photoemission alike", comm);
+  check(std::abs(electrode[0] - .5) < 1e-12 && std::abs(electrode[1] - .5) < 1e-12,
+        "charging factor leaves electrodes alone", comm);
+  pass(comm, "surface_charging_factor_and_ledgers");
 }
 void births(MPI_Comm comm) {
   auto mesh = slab(comm);
@@ -432,6 +471,7 @@ void verify_physics(MPI_Comm comm) {
   impact_and_bounce(comm);
   reflection_channels(comm);
   see_curve(comm);
+  charging_factor(comm);
   births(comm);
   photo_emission(comm);
   reservoir_timing_and_temperature(comm);

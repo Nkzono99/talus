@@ -62,14 +62,14 @@ struct ParticleSet {
   Physics physics;
   // Rank-local shares; their global sum is the body's total charge. Repartition
   // does not move these scalar shares; restart assigns the total to rank zero.
-  std::map<int, double> floating_charge;
+  std::map<int, ChargeSum> floating_charge;
   // Replicated scalar controller state; independent of cell/rank ownership.
   std::map<std::pair<int, int>, ReservoirFeedback> reservoir_feedback; // (tag,species)
   std::map<int, ReservoirLayer> reservoir_layers;
   SurfaceObservables observables;
   ExponentialAverages averages;
-  double electrode_charge = 0, absorbed_energy = 0;
-  double external_charge = 0, external_energy = 0, emitted_energy = 0, reflection_heat = 0;
+  ChargeSum electrode_charge, external_charge;
+  double absorbed_energy = 0, external_energy = 0, emitted_energy = 0, reflection_heat = 0;
   double sliding_heat = 0;
   std::uint64_t dielectric_hits = 0, electrode_hits = 0, migrations = 0;
   std::uint64_t injected = 0, emitted = 0, escaped = 0, reflected = 0;
@@ -83,7 +83,10 @@ struct ParticleSet {
   void initialize(Physics model);
   void configure(Physics model);
   Particle create_particle(int cell, int species, const V3 &x, const V3 &v, double weight);
-  void surface_transfer(int cell, int face, const V3 &x, double charge);
+  // Stores surface_charging_factor times the charge carried to or from the surface and returns
+  // the excess. Serial callers add it to external_charge, which this must not touch: births call
+  // it from worker threads.
+  double surface_transfer(int cell, int face, const V3 &x, double carried);
   void emit_electrons(int cell, int face, const V3 &x, double remaining, double temperature,
                       std::uint64_t number, Random &, const Field *, std::vector<Flight> &,
                       SurfaceEvent kind = secondary_event);

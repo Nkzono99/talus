@@ -4,6 +4,7 @@
 #include "talus/balance.hpp"
 #include "talus/output.hpp"
 #include "talus/parallel.hpp"
+#include "talus/particle_kernels.hpp"
 #include "talus/phases.hpp"
 #include "talus/state_io.hpp"
 #include "talus/floating_verification.hpp"
@@ -155,7 +156,7 @@ std::string validate_restart_options() {
   overrides << "restart_cli_options=" << cli << '\n';
   const std::set<std::string> diagnostic{"-surface_average_start", "-surface_average_reset_every",
       "-ema_tau", "-ema_start", "-ema_every",
-      "-surface_flux_filter", "-output", "-output_every", "-checkpoint_every", "-output_format", "-phase_every"};
+      "-surface_flux_filter", "-surface_charging_factor", "-output", "-output_every", "-checkpoint_every", "-output_format", "-phase_every"};
   const std::set<std::string> frozen{"-n",
                                      "-mesh",
                                      "-mesh_state",
@@ -328,10 +329,14 @@ int main(int argc, char **argv) {
     if (!restart.empty()) {
       restart_overrides = validate_restart_options();
       run = ps::read_run_state(restart, PETSC_COMM_WORLD);
+      run.physics.surface_charging_factor =
+          real_option("-surface_charging_factor", run.physics.surface_charging_factor);
+      run.physics.validate();
     }
     const int initial_step = run.step;
     const int particle_sort_every = int_option("-particle_sort_every", 0);
     ps::require(particle_sort_every >= 0, "-particle_sort_every must be nonnegative");
+    ps::allow_vector_kernels(flag("-particle_simd", true));
     run.surface.average_start = real_option("-surface_average_start", run.surface.average_start);
     run.surface.reset_every = real_option("-surface_average_reset_every", run.surface.reset_every);
     run.surface.filter = flag("-surface_flux_filter", run.surface.filter);
@@ -467,7 +472,7 @@ int main(int argc, char **argv) {
           "-checkpoint_every", "-dt", "-epsilon", "-material_epsilon", "-density", "-ion_mass", "-ion_temperature",
           "-voltage_bottom", "-voltage_top", "-output", "-output_format", "-neutralizing_background",
           "-bem_max_faces", "-bem_matrix_free", "-periodic", "-distributed_mesh", "-nspecies",
-          "-magnetic_field", "-surface_tags", "-init_weight", "-particle_sort_every", "-phase_every", "-halo_layers",
+          "-magnetic_field", "-surface_tags", "-init_weight", "-particle_sort_every", "-particle_simd", "-phase_every", "-halo_layers",
           "-photo_shadowing", "-photo_shadow_samples", "-floating_tags"};
       ignored_options.insert(ignored_options.end(), unused.begin(), unused.end());
       char *all_options = nullptr;
@@ -630,7 +635,7 @@ int main(int argc, char **argv) {
                << "\nbalance_walk_weight=" << balance.walk_weight
                << "\nbalance_threshold=" << balance.threshold << "\nhalo_layers=" << mesh.halo_layers
                << "\nbalance_min_improvement=" << balance.min_improvement << '\n';
-        config << "particle_sort_every=" << particle_sort_every << '\n';
+        config << "particle_sort_every=" << particle_sort_every << "\nparticle_kernels=" << ps::kernel_name() << '\n';
         config << resolution;
         config.close();
         ps::require(bool(config), "Run configuration write failed");

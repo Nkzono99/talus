@@ -22,6 +22,7 @@
 | -seed | run.seed | int | 42 | none | all | 初期乱数 seed |
 | -restart | run.restart | string |  | none | all | HDF5 checkpoint から再開 |
 | -particle_sort_every | particles.sort_every | int | 0 | steps | all | 安定 cell sort の周期（0: 無効） |
+| -particle_simd | particles.simd | bool | true | none | all | AVX-512 のある CPU で粒子を 8 個ずつ処理する（結果は scalar 版とビット単位で同じ） |
 | — | run.end_time / run.end_time_s | real | unset | time | case | 絶対終了時刻（steps と排他、dt の整数倍） |
 
 ## mesh
@@ -104,6 +105,7 @@
 | -surface_tags | surfaces.names | ints | 10,11,20,30,50 | tags | new run | 設定を読む表面名 |
 | -photo_shadowing | surfaces.shadowing | bool | true | none | new run | 方向付き光源の幾何学的な影 |
 | -photo_shadow_samples | surfaces.shadow_samples | int | 65 | none | new run | 面の照明率を評価する固定標本数 |
+| -surface_charging_factor | surfaces.charging_factor | real | 1 | none | new run; restart | 誘電体と浮遊導体の表面電荷の増分に掛ける倍率（帯電を速める。電極には掛けない） |
 
 ## surface laws
 

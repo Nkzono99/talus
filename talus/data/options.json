@@ -143,6 +143,17 @@
     "description": "安定 cell sort の周期（0: 無効）"
   },
   {
+    "option": "-particle_simd",
+    "type": "bool",
+    "default": "true",
+    "unit": "none",
+    "key": "particles.simd",
+    "physical": "",
+    "section": "run",
+    "modes": "all",
+    "description": "AVX-512 のある CPU で粒子を 8 個ずつ処理する（結果は scalar 版とビット単位で同じ）"
+  },
+  {
     "option": "-mesh",
     "type": "string",
     "default": "",
@@ -680,6 +691,17 @@
     "section": "surfaces",
     "modes": "new run",
     "description": "面の照明率を評価する固定標本数"
+  },
+  {
+    "option": "-surface_charging_factor",
+    "type": "real",
+    "default": "1",
+    "unit": "none",
+    "key": "surfaces.charging_factor",
+    "physical": "",
+    "section": "surfaces",
+    "modes": "new run; restart",
+    "description": "誘電体と浮遊導体の表面電荷の増分に掛ける倍率（帯電を速める。電極には掛けない）"
   },
   {
     "option": "-surface_<tag>_specular",
