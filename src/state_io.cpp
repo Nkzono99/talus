@@ -585,6 +585,12 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
     f.metadata("/run/reservoir_values", values);
     f.metadata("/run/reservoir_updates", updates);
   }
+  if (p.sheath) {
+    auto saved = p.sheath->save();
+    f.metadata("/run/sheath_counts", saved.counts);
+    f.metadata("/run/sheath_values", saved.values);
+    f.metadata("/run/sheath_window", saved.sums);
+  }
   if (!p.floating_charge.empty()) {
     std::vector<int> tags;
     std::vector<double> charges, potentials;
@@ -1005,6 +1011,15 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
       layer.volume = values[3*i+2]; // Retain the saved normalization across rank changes.
       ++i;
     }
+  }
+  const bool has_sheath = H5Lexists(f.file, "/run/sheath_counts", H5P_DEFAULT) > 0;
+  require(has_sheath == bool(p.sheath), "Missing/unexpected outer sheath checkpoint state");
+  if (has_sheath) {
+    OuterSheath::Saved saved;
+    f.metadata("/run/sheath_counts", saved.counts);
+    f.metadata("/run/sheath_values", saved.values);
+    f.metadata("/run/sheath_window", saved.sums);
+    p.sheath->restore(saved);
   }
   const auto total = m.global_cells, first = m.cell_offsets[m.rank];
   const auto count = m.cells.size();

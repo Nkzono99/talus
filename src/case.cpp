@@ -259,6 +259,13 @@ CaseConfig CaseConfig::read(const std::string &filename) {
       require(c.options.at(opt)==value,key+": conflicting laws on shared dielectric interface tag");
     } else set_option(c,opt,value,key);
   }
+  for(const auto &[opt,value]:std::map<std::string,std::string>(c.options))
+    if(value=="outer_sheath"&&opt.rfind("-reservoir_",0)==0) {
+      // The outer solutions are in SI units.
+      require(c.units.density_m3>0,"mode = \"outer_sheath\" requires [normalization]");
+      set_option(c,"-sheath_reference_density_m3",number(c.units.density_m3),"normalization (outer sheath units)");
+      set_option(c,"-sheath_reference_temperature_ev",number(c.units.temperature_ev),"normalization (outer sheath units)");
+    }
   if(!configured_surfaces.empty()&&!c.options.count("-surface_tags")) {
     std::string value="10,11,20,30,50";for(int tag:configured_surfaces)if(tag!=10&&tag!=11&&tag!=20&&tag!=30&&tag!=50)value+=","+std::to_string(tag);
     set_option(c,"-surface_tags",value,"surfaces (derived tags)");

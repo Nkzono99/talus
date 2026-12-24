@@ -38,7 +38,7 @@ surfaces = ["top"]
 両方に書くなら値をそろえる。自由空間境界の開いた面には使えない。
 
 上の面が 0 V で、そこがまだシースの途中にあるときは、面の電位と入ってくる分布がその場所のものと合わない。
-箱を高くするか、下の「1 次元シースの解から設定を作る」で合わせる。
+箱を高くするか、「[上端を外側のシースにつなぐ](#上端を外側のシースにつなぐ)」で合わせる。
 
 ## 密度を合わせる
 
@@ -54,7 +54,7 @@ tau = 200.0
 
 | キー | 既定 | 意味 |
 |---|---|---|
-| `mode` | `fixed_flux` | `fixed_flux`（量は固定）か `density_matched` |
+| `mode` | `fixed_flux` | `fixed_flux`（量は固定）か `density_matched`。`outer_sheath` は次の節 |
 | `layer_offset[_m]`、`layer_width[_m]` | 0、1 | 境界から測る層までの距離と、層の幅 |
 | `tau[_s]` | 100 | 調整の時定数。10 dt 以上 |
 | `max_scale` | 100 | 入れる量の倍率の上限。下限はその逆数 |
@@ -72,9 +72,95 @@ I ← I + (dt/τ)(1 − 測った密度 / 目標の密度)
 
 経過は `reservoir.csv` に出る。`saturated` が 1 なら、倍率が上限か下限に達していて、目標に届いていない。
 
+## 上端を外側のシースにつなぐ
+
+`mode = "outer_sheath"` にすると、箱の上に続く 1 次元の定常シースを計算の途中で解き直し、上端の電位、粒子が戻る条件、入れる量と速度を合わせ続ける。
+箱がシースの途中で終わってよいので、背の低い箱で済む。外側は [sheath-model](https://github.com/Nkzono99/sheath-model) が解く。
+この機能には `-DTALUS_SHEATH_MODEL` を付けた build が要る（[build.md](build.md#外側のシースを使う)）。
+
+```toml
+[particles.reservoir.top]
+mode = "outer_sheath"
+
+[sheath]                         # 省略したキーは既定値
+outer_model = "zhao"
+update_interval_steps = 2000
+update_start_step = 4000
+```
+
+例は [cases/outer_sheath.toml](../cases/outer_sheath.toml)。次の条件がそろわないと、計算は始まらない。
+
+- `[normalization]` がある。外側の解は物理単位で解く
+- 流入の面にするのは 1 つの平面で、そこから入るのは電子（電荷 −1）とイオン（電荷 +1）の 2 種だけ。光電子など、ほかの負の種は流入を持たない
+- 電子とイオンの `inflow`（省略すれば初期の分布）に、**未擾乱の太陽風**の密度・温度・平均速度を書く。面での値ではない
+- 上端の電位（`fields.voltage_top`、`potential`）は書かない。電位の 0 は未擾乱の太陽風になる
+- 光電子は表面の設定（`surfaces.<名前>.emission`）から出す
+
+### 1 回の更新
+
+`update_interval_steps` ごとに、次の順で進む。間の step では、面の状態を変えない。
+
+1. 上向きに面へ来た電子を全部、法線方向のエネルギー K ごとに数える。戻される電子も数に入れる
+2. 面のすぐ下の電場 E を、間の全 step で平均する
+3. 外側のモデルに 1 の分布を渡し、いまの電位の上下（`scan_span`）で、とりうる解を並べる
+4. E と正味の電流 J が観測に最も近い解（χ² = ((E 外 − E 内)/σ_E)² + (J/σ_J)² が最小）へ、電位を `potential_relaxation` だけ動かす
+5. 新しい解から、電子とイオンが戻る K のしきい値と、入れる量・速度の分布を決める
+
+戻される粒子は、面で鏡のように反射する（法線速度だけ逆になる）。それ以外の粒子は消える。入る粒子は未擾乱の分布から選び、面までの電位差だけ加速・減速する。
+
+`closure = "zero_current"` では、3 と 4 の代わりに、J = 0 の解のうち E が最も近いものを使う。
+
+### 外側のモデル
+
+| `outer_model` | 使う所 | 制限 |
+|---|---|---|
+| `zhao` | 日の当たる面。電子の密度は、上流で準中性になるように決まる | 型は A、B、C |
+| `crossflow` | 同じく日の当たる面。太陽風の電子の分布と密度を固定する | 電子とイオンの密度と、面に垂直な平均速度が等しい |
+| `rarefaction` | 低い太陽、夜側。イオンの法線速度が音速より遅い、または逆向き | 電子とイオンの密度が等しい。面の電位は負 |
+| `finite_column` | 面の上 `column_height` で 0 V になる柱 | `column_height[_m]` が要る |
+| `presheath` | 太陽風の電子の分布を固定し、プレシースを含める | 電子とイオンの密度が等しい |
+
+密度と速度は 0.1 % まで違ってよい。そのときはイオンの値を使う。
+
+### 主なキー
+
+全部のキーは [Parameters.md](reference/Parameters.md) の `sheath` にある。
+
+| キー（`[sheath]`） | 既定 | 意味 |
+|---|---|---|
+| `update_interval_steps` | 2000 | 更新の間隔。面を通る電子の数と電場の雑音が十分に小さくなる長さにする |
+| `update_start_step` | 0 | この step まで面を動かさない。初期の配置が落ち着くまでの時間にする |
+| `init_from_profile` | true | 初期の状態を、放出面から解いた解の、面の高さでの値にする |
+| `height[_m]` | プラズマの体積 ÷ 面の面積 | 上の高さ。地形があるときは平均の高さになる |
+| `initial_branch`、`initial_order` | `auto`、なし | 初期の解の型を 1 つに決める、または試す順を決める |
+| `source_relaxation`、`field_relaxation`、`potential_relaxation` | 0.5、0.3、0.5 | 電子の分布、電場、電位を新しい値へ寄せる割合 |
+| `max_step[_v]` | 0.1 V | 1 回に動かす電位の上限 |
+| `hold_chi_j`、`hold_max_windows` | 3、10 | 表面がまだ帯電の途中で J が大きい間は、この回数まで電位を動かさずに待つ |
+| `combined_max_chi2` | 10 | どの解も観測に合わないとき、電位を動かさない |
+
+### 結果の見方
+
+経過は `sheath.csv` に出る（[outputs.md](outputs.md#sheathcsv)）。
+
+- `chi_field` と `chi_current` が 0 のまわりで ±2 くらいに収まり、`potential` が動かなくなれば、箱と外側がつながっている
+- `action` が `gated` のまま続くときは、1 次元の解が箱の中と合っていない。初期の緩和が終わっているか、面の高さと型を見直す
+- 面の高さを変えた計算で、表面の電位が変わらないことを確かめる
+
+### 計算時間
+
+外側の解は CPU だけで解き、rank で分担する（thread は使わない）。既定の `scan_span` と `scan_step` で、1 回の更新にかかる時間の目安は、
+1 コアで `rarefaction` 0.3 秒、`crossflow` 8 秒、`zhao` 12 秒、`presheath` 80 秒、`finite_column` 180 秒である。rank が少ないときは `scan_step` を粗くする。
+
+### 使うときの限界
+
+- 外側は 1 次元で、定常で、衝突が無い。面は、地形の影響が横にならされた高さに置く
+- 一様な磁場、太陽の動きは、外側の解に入らない
+- `barrier_reflection = false` と `reservoir_injection = false` は、つなぎ方の一部を外して比べるためのもの
+
 ## 1 次元シースの解から設定を作る
 
-箱の上端をシースの途中に置くときは、`scripts/prepare_sheath_reservoir.py` が、外側の 1 次元の定常解から上端の電位と流入を求める。
+箱の上端をシースの途中に置き、その電位と流入を計算の前に決めて固定するときは、`scripts/prepare_sheath_reservoir.py` を使う。外側の 1 次元の定常解から、
+上端の電位と流入を求める。
 Python の package [sheath-model](https://github.com/Nkzono99/sheath-model) を使う。
 
 ```bash
@@ -95,5 +181,5 @@ python scripts/prepare_sheath_reservoir.py upstream.opts --height 50 \
 - 入ってくる粒子は、個数の流束を合わせた半 Maxwell 分布で近似する。密度、圧力、エネルギーの切れ目は一般に一致しない。
   電子にドリフトが無く、上端が電位の谷より上にある場合（Type A）だけ、形も一致する
 - イオンは流体の密度と速度から作った分布で、もとの理論が速度分布を決めるわけではない
-- 計算を始めた後に、外側の解を更新することはしない
+- 書き出した値は計算の間変わらない。箱の中に合わせて更新するには `mode = "outer_sheath"` を使う
 - 光電子と二次電子を別々の温度で解くことはできない

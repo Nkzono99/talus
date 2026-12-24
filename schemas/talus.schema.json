@@ -549,7 +549,7 @@
               },
               "mode": {
                 "type": "string",
-                "description": "fixed_flux または density_matched; default=fixed_flux; normalized unit=none"
+                "description": "fixed_flux、density_matched または outer_sheath; default=fixed_flux; normalized unit=none"
               },
               "layer_width": {
                 "type": "number",
@@ -1183,6 +1183,170 @@
             },
             "additionalProperties": false
           }
+        }
+      },
+      "additionalProperties": false
+    },
+    "sheath": {
+      "type": "object",
+      "properties": {
+        "outer_model": {
+          "type": "string",
+          "description": "外側の 1 次元シースのモデル（zhao / crossflow / rarefaction / finite_column / presheath）; default=zhao; normalized unit=none"
+        },
+        "closure": {
+          "type": "string",
+          "description": "境界の電位の決め方。combined（面の下の電場と電流の両方）または zero_current（正味の電流が 0 の解）; default=combined; normalized unit=none"
+        },
+        "electron_species": {
+          "type": "string",
+          "description": "上流の電子の粒子種; default=0; normalized unit=species"
+        },
+        "ion_species": {
+          "type": "string",
+          "description": "上流のイオンの粒子種; default=1; normalized unit=species"
+        },
+        "height": {
+          "type": "number",
+          "description": "電子を放出する面から境界の面までの高さ（初期の解に使う）; default=plasma volume / plane area; normalized unit=length"
+        },
+        "height_m": {
+          "type": "number",
+          "description": "電子を放出する面から境界の面までの高さ（初期の解に使う）; default=plasma volume / plane area; normalized unit=length"
+        },
+        "init_from_profile": {
+          "type": "boolean",
+          "description": "初期の状態を、放出面から解いた解の境界の高さでの値にする。false は境界を放出面とみなした解; default=true; normalized unit=none"
+        },
+        "initial_branch": {
+          "type": "string",
+          "description": "初期の解の型（A / B / C。presheath は B の代わりに B_out / B_nw）; default=auto; normalized unit=none"
+        },
+        "initial_order": {
+          "type": "string",
+          "description": "初期の解の型を試す順。コンマ区切り（例 A,C）; default=; normalized unit=none"
+        },
+        "initial_emission_density": {
+          "type": "number",
+          "description": "初期の解に使う放出電子の半 Maxwell 密度; default=from the surface laws; normalized unit=density"
+        },
+        "initial_emission_density_m3": {
+          "type": "number",
+          "description": "初期の解に使う放出電子の半 Maxwell 密度; default=from the surface laws; normalized unit=density"
+        },
+        "initial_emission_temperature": {
+          "type": "number",
+          "description": "初期の解に使う放出電子の温度; default=from the surface laws; normalized unit=temperature"
+        },
+        "initial_emission_temperature_ev": {
+          "type": "number",
+          "description": "初期の解に使う放出電子の温度; default=from the surface laws; normalized unit=temperature"
+        },
+        "update_interval_steps": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "外側の解を更新する間隔; default=2000; normalized unit=steps"
+        },
+        "update_start_step": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "この step まで外側の解を更新しない; default=0; normalized unit=steps"
+        },
+        "source_relaxation": {
+          "type": "number",
+          "description": "観測した電子のスペクトルを前回と混ぜる割合（1: 混ぜない）; default=0.5; normalized unit=none"
+        },
+        "field_relaxation": {
+          "type": "number",
+          "description": "面の下の電場の移動平均で、新しい観測の重み; default=0.3; normalized unit=none"
+        },
+        "potential_relaxation": {
+          "type": "number",
+          "description": "目標の電位へ 1 回に近づく割合; default=0.5; normalized unit=none"
+        },
+        "max_step": {
+          "type": "number",
+          "description": "1 回の更新で動かす電位の上限（0: 上限なし）; default=0.1 V; normalized unit=potential"
+        },
+        "max_step_v": {
+          "type": "number",
+          "description": "1 回の更新で動かす電位の上限（0: 上限なし）; default=0.1 V; normalized unit=potential"
+        },
+        "scan_span": {
+          "type": "number",
+          "description": "いまの電位の上下に外側の解を探す幅; default=0.6 V; normalized unit=potential"
+        },
+        "scan_span_v": {
+          "type": "number",
+          "description": "いまの電位の上下に外側の解を探す幅; default=0.6 V; normalized unit=potential"
+        },
+        "scan_step": {
+          "type": "number",
+          "description": "外側の解を探す電位の刻み; default=0.01 V; normalized unit=potential"
+        },
+        "scan_step_v": {
+          "type": "number",
+          "description": "外側の解を探す電位の刻み; default=0.01 V; normalized unit=potential"
+        },
+        "field_sigma": {
+          "type": "number",
+          "description": "電場の雑音の下限; default=0.005 V/m; normalized unit=electric_field"
+        },
+        "field_sigma_v_m": {
+          "type": "number",
+          "description": "電場の雑音の下限; default=0.005 V/m; normalized unit=electric_field"
+        },
+        "current_sigma": {
+          "type": "number",
+          "description": "電流の雑音の下限（イオンの電流に対する比）; default=0.02; normalized unit=none"
+        },
+        "combined_max_chi2": {
+          "type": "number",
+          "description": "観測との χ² がこれを超えたら電位を動かさない（0: 判定しない）; default=10; normalized unit=none"
+        },
+        "hold_chi_j": {
+          "type": "number",
+          "description": "いまの電位での電流が雑音のこの倍率を超える間は電位を動かさない（0: 待たない）; default=3; normalized unit=none"
+        },
+        "hold_max_windows": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "続けて待つ回数の上限; default=10; normalized unit=none"
+        },
+        "barrier_reflection": {
+          "type": "boolean",
+          "description": "外側の電位の壁を越えられない粒子を箱へ戻す; default=true; normalized unit=none"
+        },
+        "reservoir_injection": {
+          "type": "boolean",
+          "description": "流入の量と速度を外側の解から決める。false は inflow の設定のまま; default=true; normalized unit=none"
+        },
+        "ion_pressure_factor": {
+          "type": "number",
+          "description": "外側の解のイオンの圧力の係数; default=1; normalized unit=none"
+        },
+        "upstream_field_floor": {
+          "type": "number",
+          "description": "zhao: 上流に残ってよい電場の大きさ; default=0.002 V/m; normalized unit=electric_field"
+        },
+        "upstream_field_floor_v_m": {
+          "type": "number",
+          "description": "zhao: 上流に残ってよい電場の大きさ; default=0.002 V/m; normalized unit=electric_field"
+        },
+        "upstream_band_tolerance": {
+          "type": "number",
+          "description": "zhao: 上流の端で解が欠ける電位の幅の許容値（いちばん低い電位の大きさに対する比）; default=0; normalized unit=none"
+        },
+        "column_height": {
+          "type": "number",
+          "description": "finite_column: 境界の面から 0 V までの距離; default=0; normalized unit=length"
+        },
+        "column_height_m": {
+          "type": "number",
+          "description": "finite_column: 境界の面から 0 V までの距離; default=0; normalized unit=length"
         }
       },
       "additionalProperties": false

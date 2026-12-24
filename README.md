@@ -11,6 +11,7 @@
 - **形**: 平坦な地面と斜面、穴、クレーター、溝、ボルダー、球・箱・円柱・管・穴あき板、それらをつないだ物体、OBJ。
   格子の幅はデバイ長と形から自動で決まり、表面の近くほど細かくなる
 - **プラズマ**: 複数の粒子種、ドリフト、継続流入、一様な固定磁場、周期境界と自由空間境界
+- **上流**: 箱の上端を、その上に続く 1 次元シースの解につなぎ、電位と流入を計算の途中で合わせ続ける（sheath-model が要る）
 - **表面**: 光電子（影の計算つき）・二次電子・熱電子の放出、反射と散乱、物体ごとの誘電率、浮遊導体
 - **計算**: MPI + OpenMP、粒子数に応じた負荷分散、rank 数を変えられる再開
 
@@ -43,6 +44,7 @@ talusx slice runs/dielectric --axis y --value .5 --field phi -o slice.png
 | `cases/dielectric.toml` | 上の例 |
 | `cases/driven_charging.toml` | 継続流入と表面からの放出 |
 | `cases/periodic.toml`、`cases/free_space.toml` | 周期境界、自由空間境界 |
+| `cases/outer_sheath.toml` | 平らな月面。箱の上端を外側のシースにつなぐ |
 | `cases/cavity_emses.toml`、`cases/cavity_emses_pe.toml` | 月面の縦穴（光電子なし、あり） |
 | `cases/geometry/` | 地形、ボルダー、OBJ |
 

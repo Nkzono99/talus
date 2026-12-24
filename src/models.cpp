@@ -78,6 +78,92 @@ double positive_normal_mean(double mean, double sigma) {
   }
   return sigma * std::exp(-.5 * a * a) * sum / std::sqrt(2 * pi);
 }
+std::string text(const std::string &key, const std::string &value) {
+  char result[256];
+  PetscBool set = PETSC_FALSE;
+  PS_PETSC(ps::OptionsGetString(nullptr, nullptr, key.c_str(), result, sizeof(result), &set));
+  return set ? result : value;
+}
+bool boolean(const std::string &key, bool value) {
+  PetscBool result = value ? PETSC_TRUE : PETSC_FALSE;
+  PS_PETSC(ps::OptionsGetBool(nullptr, nullptr, key.c_str(), &result, nullptr));
+  return result;
+}
+void read_sheath(SheathOptions &s) {
+  const std::string p = "-sheath_";
+  s.outer_model = text(p + "outer_model", s.outer_model);
+  s.closure = text(p + "closure", s.closure);
+  s.initial_branch = text(p + "initial_branch", s.initial_branch);
+  s.initial_order = text(p + "initial_order", s.initial_order);
+  s.reference_density_m3 = real(p + "reference_density_m3", 0);
+  s.reference_temperature_ev = real(p + "reference_temperature_ev", 0);
+  s.electron_species = integer(p + "electron_species", s.electron_species);
+  s.ion_species = integer(p + "ion_species", s.ion_species);
+  s.update_interval = integer(p + "update_interval_steps", s.update_interval);
+  s.update_start = integer(p + "update_start_step", s.update_start);
+  s.init_from_profile = boolean(p + "init_from_profile", s.init_from_profile);
+  s.barrier_reflection = boolean(p + "barrier_reflection", s.barrier_reflection);
+  s.reservoir_injection = boolean(p + "reservoir_injection", s.reservoir_injection);
+  s.height = real(p + "height", s.height);
+  s.initial_emission_density = real(p + "initial_emission_density", 0);
+  s.initial_emission_temperature = real(p + "initial_emission_temperature", 0);
+  s.column_height = real(p + "column_height", 0);
+  s.ion_pressure_factor = real(p + "ion_pressure_factor", s.ion_pressure_factor);
+  s.upstream_band_tolerance = real(p + "upstream_band_tolerance", s.upstream_band_tolerance);
+  s.source_relaxation = real(p + "source_relaxation", s.source_relaxation);
+  s.field_relaxation = real(p + "field_relaxation", s.field_relaxation);
+  s.potential_relaxation = real(p + "potential_relaxation", s.potential_relaxation);
+  s.current_sigma = real(p + "current_sigma", s.current_sigma);
+  s.combined_max_chi2 = real(p + "combined_max_chi2", s.combined_max_chi2);
+  s.hold_chi_j = real(p + "hold_chi_j", s.hold_chi_j);
+  s.hold_max_windows = integer(p + "hold_max_windows", s.hold_max_windows);
+  const auto optional = [&](const char *key, std::optional<double> &value) {
+    if (present(p + key)) value = real(p + key, 0);
+  };
+  optional("upstream_field_floor", s.upstream_field_floor);
+  optional("field_sigma", s.field_sigma);
+  optional("scan_span", s.scan_span);
+  optional("scan_step", s.scan_step);
+  optional("max_step", s.max_step);
+}
+void write_sheath(const SheathOptions &s, std::ostream &out) {
+  const std::string p = "-sheath_";
+  const auto put = [&](const char *key, const auto &value) { out << p << key << ' ' << value << '\n'; };
+  const auto flag = [](bool value) { return value ? "true" : "false"; };
+  put("outer_model", s.outer_model);
+  put("closure", s.closure);
+  put("initial_branch", s.initial_branch);
+  if (!s.initial_order.empty()) put("initial_order", s.initial_order);
+  put("reference_density_m3", s.reference_density_m3);
+  put("reference_temperature_ev", s.reference_temperature_ev);
+  put("electron_species", s.electron_species);
+  put("ion_species", s.ion_species);
+  put("update_interval_steps", s.update_interval);
+  put("update_start_step", s.update_start);
+  put("init_from_profile", flag(s.init_from_profile));
+  put("barrier_reflection", flag(s.barrier_reflection));
+  put("reservoir_injection", flag(s.reservoir_injection));
+  put("height", s.height);
+  put("initial_emission_density", s.initial_emission_density);
+  put("initial_emission_temperature", s.initial_emission_temperature);
+  put("column_height", s.column_height);
+  put("ion_pressure_factor", s.ion_pressure_factor);
+  put("upstream_band_tolerance", s.upstream_band_tolerance);
+  put("source_relaxation", s.source_relaxation);
+  put("field_relaxation", s.field_relaxation);
+  put("potential_relaxation", s.potential_relaxation);
+  put("current_sigma", s.current_sigma);
+  put("combined_max_chi2", s.combined_max_chi2);
+  put("hold_chi_j", s.hold_chi_j);
+  put("hold_max_windows", s.hold_max_windows);
+  if (s.upstream_field_floor) put("upstream_field_floor", *s.upstream_field_floor);
+  if (s.field_sigma) put("field_sigma", *s.field_sigma);
+  if (s.scan_span) put("scan_span", *s.scan_span);
+  if (s.scan_step) put("scan_step", *s.scan_step);
+  if (s.max_step) put("max_step", *s.max_step);
+}
+} // namespace
+double normal_temperature(const Species &s, const V3 &n) { return s.mass * normal_variance(s, n); }
 double flux_speed(double mean, double sigma, Random &rng) {
   if (sigma == 0) {
     require(mean > 0, "Cold reservoir has no incoming flux");
@@ -110,7 +196,6 @@ double flux_speed(double mean, double sigma, Random &rng) {
   }
   throw std::runtime_error("Flux sampler rejection budget exhausted");
 }
-} // namespace
 
 Species Species::inflow() const {
   Species result = *this;
@@ -184,6 +269,51 @@ bool Physics::reservoir(int tag) const {
       return true;
   return false;
 }
+int Physics::sheath_tag() const {
+  for (const auto &entry : reservoirs)
+    if (entry.second.outer_sheath) return entry.first;
+  return 0;
+}
+void SheathOptions::validate() const {
+  bool known = false;
+  for (const auto *name : sheath_models) known = known || outer_model == name;
+  require(known, "-sheath_outer_model must be zhao, crossflow, rarefaction, finite_column or presheath");
+  require(closure == "combined" || closure == "zero_current", "-sheath_closure must be combined or zero_current");
+  const std::set<std::string> branches = outer_model == "presheath"
+      ? std::set<std::string>{"A", "B_out", "B_nw", "C"}
+      : outer_model == "rarefaction" ? std::set<std::string>{"A", "C"} : std::set<std::string>{"A", "B", "C"};
+  require(initial_branch == "auto" || branches.count(initial_branch),
+          "-sheath_initial_branch is not a type of the outer model " + outer_model);
+  std::istringstream order(initial_order);
+  std::string word;
+  std::set<std::string> listed;
+  while (std::getline(order, word, ','))
+    require(branches.count(word) && listed.insert(word).second,
+            "-sheath_initial_order lists types of the outer model once each, separated by commas");
+  require(initial_order.empty() || initial_branch == "auto",
+          "-sheath_initial_order applies to -sheath_initial_branch auto");
+  require(is_finite(reference_density_m3) && reference_density_m3 > 0 &&
+              is_finite(reference_temperature_ev) && reference_temperature_ev > 0,
+          "The outer sheath needs physical units: [normalization] in the case, or "
+          "-sheath_reference_density_m3 and -sheath_reference_temperature_ev");
+  require(update_interval > 0 && update_start >= 0 && hold_max_windows >= 0,
+          "-sheath_update_interval_steps must be positive; the start step and hold_max_windows nonnegative");
+  for (double value : {height, initial_emission_density, initial_emission_temperature, column_height,
+                       ion_pressure_factor, upstream_band_tolerance, hold_chi_j})
+    require(is_finite(value) && value >= 0, "Negative/nonfinite outer sheath parameter");
+  require((initial_emission_density > 0) == (initial_emission_temperature > 0),
+          "-sheath_initial_emission_density and -sheath_initial_emission_temperature belong together");
+  require((outer_model == "finite_column") == (column_height > 0),
+          "-sheath_column_height > 0 is required by, and only used by, the finite_column model");
+  for (double value : {source_relaxation, field_relaxation, potential_relaxation})
+    require(is_finite(value) && value > 0 && value <= 1, "Outer sheath relaxation factors must be in (0,1]");
+  require(is_finite(current_sigma) && current_sigma > 0 && is_finite(combined_max_chi2),
+          "-sheath_current_sigma must be positive");
+  for (const auto &value : {field_sigma, scan_span, scan_step})
+    require(!value || (is_finite(*value) && *value > 0), "Outer sheath field_sigma, scan_span, scan_step must be positive");
+  for (const auto &value : {upstream_field_floor, max_step})
+    require(!value || (is_finite(*value) && *value >= 0), "Outer sheath upstream_field_floor, max_step must be nonnegative");
+}
 void Physics::validate() const {
   weights.validate(species);
   for (const auto &entry : reservoirs) {
@@ -243,6 +373,30 @@ void Physics::validate() const {
   }
   for (double x : magnetic)
     require(is_finite(x), "Nonfinite magnetic field");
+  if (const int tag = sheath_tag()) {
+    sheath.validate();
+    int count = 0;
+    for (const auto &entry : reservoirs) count += entry.second.outer_sheath;
+    require(count == 1, "Only one reservoir can be an outer_sheath");
+    require(!reservoirs.at(tag).potential && !reservoirs.at(tag).density_matched,
+            "The outer sheath sets the potential of its reservoir; remove the potential setting");
+    const int ns = static_cast<int>(species.size());
+    require(sheath.electron_species >= 0 && sheath.electron_species < ns && sheath.ion_species >= 0 &&
+                sheath.ion_species < ns, "Invalid outer sheath species index");
+    const auto &electron = species[sheath.electron_species], &ion = species[sheath.ion_species];
+    require(electron.charge == -1 && ion.charge == 1,
+            "The outer sheath needs an electron species of charge -1 and an ion species of charge 1");
+    for (int i = 0; i < ns; ++i) {
+      const auto &s = species[i];
+      const bool enters = std::find(s.inflow_tags.begin(), s.inflow_tags.end(), tag) != s.inflow_tags.end();
+      require(enters == (i == sheath.electron_species || i == sheath.ion_species),
+              "Exactly the electron and ion species of the outer sheath must flow in through its plane: " + s.name);
+      require(s.charge > 0 || (s.charge == -1 && s.mass == electron.mass),
+              "The outer sheath treats every negative species as electrons: " + s.name);
+    }
+    require(electron.inflow().density > 0 && ion.inflow().density > 0,
+            "The outer sheath needs positive upstream densities");
+  }
 }
 Physics read_physics(int ppc, double density, double ion_mass, double ion_temperature,
                      std::uint64_t seed) {
@@ -325,9 +479,11 @@ Physics read_physics(int ppc, double density, double ion_mass, double ion_temper
     if (present(p + "potential")) r.potential = real(p + "potential", 0);
     char mode[64] = "fixed_flux";
     PS_PETSC(ps::OptionsGetString(nullptr, nullptr, (p + "mode").c_str(), mode, sizeof(mode), nullptr));
-    require(std::string(mode) == "fixed_flux" || std::string(mode) == "density_matched",
-            p + "mode must be fixed_flux or density_matched");
+    require(std::string(mode) == "fixed_flux" || std::string(mode) == "density_matched" ||
+                std::string(mode) == "outer_sheath",
+            p + "mode must be fixed_flux, density_matched or outer_sheath");
     r.density_matched = std::string(mode) == "density_matched";
+    r.outer_sheath = std::string(mode) == "outer_sheath";
     for (const auto *key : {"layer_width", "layer_offset", "tau", "max_scale"})
       require(r.density_matched || !present(p + key), p + key + " requires density_matched mode");
     if (r.density_matched) {
@@ -338,6 +494,7 @@ Physics read_physics(int ppc, double density, double ion_mass, double ion_temper
     }
     result.reservoirs.emplace(tag, r);
   }
+  if (result.sheath_tag()) read_sheath(result.sheath);
   auto surface_tags = tags("-surface_tags", {10, 11, 20, 30, 50});
   for (const auto &body : result.floating) surface_tags.push_back(body.first);
   std::sort(surface_tags.begin(), surface_tags.end());
@@ -448,13 +605,14 @@ std::string Physics::options() const {
     const auto &r = entry.second;
     const auto p = "-reservoir_" + std::to_string(entry.first) + "_";
     if (r.potential) out << p << "potential " << *r.potential << '\n';
-    out << p << "mode " << (r.density_matched ? "density_matched" : "fixed_flux") << '\n';
+    out << p << "mode " << (r.outer_sheath ? "outer_sheath" : r.density_matched ? "density_matched" : "fixed_flux") << '\n';
     if (r.density_matched)
       out << p << "layer_width " << r.layer_width << '\n'
           << p << "layer_offset " << r.layer_offset << '\n'
           << p << "tau " << r.tau << '\n'
           << p << "max_scale " << r.max_scale << '\n';
   }
+  if (sheath_tag()) write_sheath(sheath, out);
   if (weights.mode != "none") {
     out << "-weight_control " << weights.mode << '\n'
         << "-weight_target_ppc " << weights.target_ppc << '\n'
@@ -514,15 +672,19 @@ double incoming_flux(const Species &s, const V3 &n) {
   return s.density * positive_normal_mean(dot(s.drift, n), std::sqrt(normal_variance(s, n)));
 }
 V3 incoming_velocity(const Species &s, const V3 &n, Random &rng) {
-  const double variance = normal_variance(s, n), mean = dot(s.drift, n);
-  const double vn = flux_speed(mean, std::sqrt(variance), rng);
+  const double vn = flux_speed(dot(s.drift, n), std::sqrt(normal_variance(s, n)), rng);
+  const auto v = velocity_at_normal_speed(s, n, vn, rng);
+  require(dot(v, n) > 0, "Flux sampler produced an outgoing velocity");
+  return v;
+}
+V3 velocity_at_normal_speed(const Species &s, const V3 &n, double vn, Random &rng) {
+  const double variance = normal_variance(s, n);
   auto v = maxwell_velocity(s, rng);
   if (variance > 0) {
     const double delta = (vn - dot(v, n)) / variance;
     for (int d = 0; d < 3; ++d)
       v[d] += delta * s.temperature[d] * n[d] / s.mass;
   }
-  require(dot(v, n) > 0, "Flux sampler produced an outgoing velocity");
   return v;
 }
 V3 cosine_direction(const V3 &n, Random &rng) {

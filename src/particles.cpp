@@ -331,7 +331,12 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
             "Zero-elapsed surface re-hit loop after reflection; hop/slide invariant failed");
     wall.last_hit_remaining = p.remaining;
     const double hit_energy = .5 * mass(p) * dot(hit_velocity, hit_velocity);
-    if (physics.reservoir(boundary)) {
+    bool returned = false; // by the sheath above the plane, with its velocity along the normal reversed
+    if (sheath && boundary == sheath->tag()) {
+      const double speed = dot(hit_velocity, c.outward(face));
+      returned = sheath->returns(p.species, .5 * mass(p) * speed * speed, p.weight);
+    }
+    if (physics.reservoir(boundary) && !returned) {
       external_charge -= charge(p) * p.weight;
       external_energy -= hit_energy * p.weight;
       ++escaped;
@@ -339,7 +344,11 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
       release_wall();
       return;
     }
-    const auto law = physics.surface(boundary);
+    auto law = physics.surface(boundary);
+    if (returned) {
+      law = {};
+      law.specular = 1;
+    }
     auto rng = Random::restore_particle(p.id, p.random_state);
     if (law.yield_max > 0) {
       const auto &secondary = physics.species.at(law.emitted_species);

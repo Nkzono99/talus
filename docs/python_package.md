@@ -18,7 +18,7 @@ import talus
 run = talus.open("runs/example")
 run.config, run.summary                       # 設定とまとめ
 run.timeseries.columns                        # diagnostics.csv
-run.surface_ledger, run.reservoir, run.load_balance
+run.surface_ledger, run.reservoir, run.sheath, run.load_balance
 
 state = run.states[-1]                        # 最後の state
 state = run.states.by_step[20]                # step 20 の state
