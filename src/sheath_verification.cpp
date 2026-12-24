@@ -2,6 +2,8 @@
 #include "talus/state_io.hpp"
 #include <algorithm>
 #include <functional>
+#include <iomanip>
+#include <sstream>
 
 namespace ps {
 namespace {
@@ -351,8 +353,15 @@ void verify_window(MPI_Comm comm, const std::string &directory) {
   restored_field.set_plane_potential(restored.sheath->potential());
   const auto same = [&](const char *when) {
     const auto a = sheath.save(), b = restored.sheath->save();
-    require(a.counts == b.counts && a.values == b.values && a.sums == b.sums,
-            std::string("Outer sheath checkpoint differs ") + when);
+    std::ostringstream difference;
+    difference << std::setprecision(3);
+    if (a.counts != b.counts) difference << " counts";
+    if (a.sums != b.sums) difference << " window";
+    if (a.values.size() != b.values.size()) difference << " tables";
+    else
+      for (std::size_t i = 0; i < a.values.size(); ++i)
+        if (a.values[i] != b.values[i]) difference << " value " << i << " by " << b.values[i] - a.values[i];
+    require(difference.str().empty(), std::string("Outer sheath checkpoint differs ") + when + ":" + difference.str());
   };
   same("after reading");
   const int resumed = step;
