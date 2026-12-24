@@ -139,7 +139,7 @@ void verify_plane(MPI_Comm comm) {
 void verify_inflow(const OuterSheath &sheath, const Physics &physics, const char *name) {
   const auto &s = sheath.state();
   const auto &c = sheath.config();
-  const CaseUnits units(density_m3, temperature_ev);
+  const CaseUnits units(physics.sheath.reference_density_m3, physics.sheath.reference_temperature_ev);
   const double e = 1.602176634e-19, volt = units.factor("potential");
   const double sigma = std::sqrt(e * s.electron_temperature / c.electron_mass);
   const double lowest = std::sqrt(2 * e * std::max(0., s.electron_access) / c.electron_mass);
@@ -162,7 +162,14 @@ void verify_inflow(const OuterSheath &sheath, const Physics &physics, const char
     flux = integral(lowest, top, density);
     energy = integral(lowest, top, [&](double v) { return .5 * c.electron_mass * v * v / e * density(v); });
   }
-  energy = energy / flux + s.potential;
+  // Electrons that turned in the outer region come back with a table of their own.
+  double returned = 0, returned_energy = 0;
+  for (int i = 0; i < s.replaced_bins; ++i) {
+    returned += s.replaced_bin_flux[i];
+    returned_energy += s.replaced_bin_flux[i] * .5 * (s.replaced_energy[i] + s.replaced_energy[i + 1]);
+  }
+  if (returned > 0) energy += flux * s.replaced_flux / s.electron_flux * returned_energy / returned;
+  energy = energy / (flux * (1 + s.replaced_flux / s.electron_flux)) + s.potential;
   const double flux_error = std::abs(sheath.inflow_flux(0) * units.factor("number_flux") / (flux + s.replaced_flux) - 1);
   Random rng(5521);
   Moments electrons, ions, tangential;
@@ -187,9 +194,9 @@ void verify_inflow(const OuterSheath &sheath, const Physics &physics, const char
   }
   ion_energy += s.ion_entry_potential - s.potential;
   const double ion_error = c.model == 2 ? std::abs(ions.sum / ions.count / ion_energy - 1) * 1e6 : ions.error(ion_energy);
-  const double threshold = std::max(0., s.electron_access + s.potential);
-  if (s.replaced_flux == 0)
-    require(flux_error < 1e-6 && electrons.error(energy) < 4.5, std::string("Outer sheath electron inflow failed: ") + name);
+  const double access = returned > 0 ? std::min(s.electron_access, s.replaced_energy[0]) : s.electron_access;
+  const double threshold = std::max(0., access + s.potential);
+  require(flux_error < 1e-6 && electrons.error(energy) < 4.5, std::string("Outer sheath electron inflow failed: ") + name);
   require(slowest >= threshold * (1 - 1e-9) - 1e-9 && tangential.error(physics.species[0].drift[0]) < 4.5,
           std::string("Outer sheath electron inflow energies failed: ") + name);
   require(ion_error < 4.5, std::string("Outer sheath ion inflow failed: ") + name);
@@ -210,6 +217,31 @@ void verify_models(MPI_Comm comm) {
     particles.sheath->start();
     verify_inflow(*particles.sheath, particles.physics, model);
   }
+  // Strong emission in a dense wind: some electrons turn in the outer region of the presheath and
+  // are replaced. They are few; raise them to the flux of the wind to see their distribution.
+  auto s = setup(comm);
+  auto &sheath = s.physics.sheath;
+  sheath.outer_model = "presheath";
+  sheath.initial_branch = "B_out";
+  sheath.reference_density_m3 = 2e7;
+  sheath.reference_temperature_ev = 4;
+  sheath.init_from_profile = false;
+  sheath.initial_emission_density = 45;
+  sheath.initial_emission_temperature = .55;
+  for (auto &species : s.physics.species)
+    species.drift[2] = -4e5 / CaseUnits(2e7, 4).factor("velocity");
+  s.physics.species[1].temperature = {2.5, 2.5, 2.5};
+  ParticleSet particles(s.mesh);
+  particles.initialize(s.physics);
+  particles.sheath->start();
+  auto saved = particles.sheath->save();
+  constexpr int electron_flux = 13, replaced_flux = 14; // in SheathState, from potential on
+  require(particles.sheath->state().replaced_flux > 0 &&
+              saved.values[replaced_flux] == particles.sheath->state().replaced_flux,
+          "The presheath state has no replaced electrons");
+  saved.values[replaced_flux] = saved.values[electron_flux];
+  particles.sheath->restore(saved);
+  verify_inflow(*particles.sheath, particles.physics, "presheath_replaced");
 }
 
 // Outflow of a half-Maxwellian through the plane during one step, dealt to the ranks in turn.
