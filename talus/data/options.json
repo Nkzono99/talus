@@ -976,7 +976,7 @@
     "physical": "",
     "section": "output",
     "modes": "run; restart",
-    "description": "hdf5 / vtk / both"
+    "description": "hdf5 / vtk / both / none（none は最終 state も書かない。計時用）"
   },
   {
     "option": "-checkpoint_every",
@@ -988,6 +988,17 @@
     "section": "output",
     "modes": "run; restart",
     "description": "追加 HDF5 checkpoint 周期"
+  },
+  {
+    "option": "-phase_every",
+    "type": "int",
+    "default": "0",
+    "unit": "steps",
+    "key": "output.phase_every",
+    "physical": "",
+    "section": "output",
+    "modes": "run; restart",
+    "description": "phase 別時間 phases.csv の記録周期（0: summary のみ）"
   },
   {
     "option": "-surface_average_start",
@@ -1076,6 +1087,17 @@
     "section": "balance",
     "modes": "run; restart",
     "description": "確認周期（0 で無効）"
+  },
+  {
+    "option": "-halo_layers",
+    "type": "int",
+    "default": "4",
+    "unit": "none",
+    "key": "balance.halo_layers",
+    "physical": "",
+    "section": "balance",
+    "modes": "run; restart",
+    "description": "粒子の飛翔を追うために隣の rank から持つセル幾何の層数（0: rank 境界ごとに送る）"
   },
   {
     "option": "-balance_cell_weight",

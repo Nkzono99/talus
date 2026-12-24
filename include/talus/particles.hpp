@@ -3,18 +3,26 @@
 #include "models.hpp"
 #include "surface.hpp"
 #include "averages.hpp"
+#include "distributed.hpp"
 
 namespace ps {
 struct Particle {
   std::uint64_t id = 0;
   RandomState random_state{};
   V3 x{}, v{};
-  V3 segment_electric{};
-  double weight = 1, charge = -1, mass = 1, remaining = 0;
+  double weight = 1, remaining = 0;
   double end_kick = 0;
+  // Charge and mass follow from the species: ParticleSet::charge() and mass().
   int cell = 0, species = 0, crossings = 0;
   // Index into drift's sparse transient wall records; occupies former padding.
   int wall_state = -1;
+};
+// A particle between two surface events or ranks also carries the electric field
+// of the cell where its segment began, which its end velocity depends on.
+struct Flight : Particle {
+  V3 segment_electric{};
+  Flight() = default;
+  Flight(const Particle &p, const V3 &electric) : Particle(p), segment_electric(electric) {}
 };
 struct ParticleWallState {
   // Only reflecting particles need this state; it travels separately on migration.
@@ -42,6 +50,7 @@ struct ParticleSet {
   std::vector<Particle> particles;
   // Reused by stable parallel drift compaction; transient, never checkpointed.
   std::vector<Particle> drift_buffer;
+  RecordExchange<Flight> outgoing; // migrants queued in drift; empty outside it
   std::vector<CellSurface> surface;
   std::vector<std::uint64_t> birth_counter;
   std::vector<unsigned char> weight_selected;
@@ -65,6 +74,7 @@ struct ParticleSet {
   std::uint64_t dielectric_hits = 0, electrode_hits = 0, migrations = 0;
   std::uint64_t injected = 0, emitted = 0, escaped = 0, reflected = 0;
   std::uint64_t surface_hops = 0, surface_slides = 0;
+  std::uint64_t exchange_rounds = 0; // collective migration rounds of this run, not restart state
   std::size_t peak_wall_records = 0; // transient capacity high-water mark, not restart state
   explicit ParticleSet(const Mesh &m)
       : mesh(m), surface(m.cells.size()), birth_counter(m.cells.size()) {}
@@ -75,7 +85,7 @@ struct ParticleSet {
   Particle create_particle(int cell, int species, const V3 &x, const V3 &v, double weight);
   void surface_transfer(int cell, int face, const V3 &x, double charge);
   void emit_electrons(int cell, int face, const V3 &x, double remaining, double temperature,
-                      std::uint64_t number, Random &, const Field *, std::vector<Particle> &,
+                      std::uint64_t number, Random &, const Field *, std::vector<Flight> &,
                       SurfaceEvent kind = secondary_event);
   // Reverse traversal is useful for checking stream/commit-order independence.
   void inject_sources(const Field &, double dt, std::uint64_t step, bool reverse_faces = false);
@@ -91,6 +101,9 @@ struct ParticleSet {
   // Velocity Verlet: kick half step, trace drift and migrate, solve, kick half.
   void kick(const Field &field, double dt);
   void drift(double dt, bool prepared = false, const Field *field = nullptr, std::size_t kick_count = 0);
+  double charge(const Particle &p) const { return physics.species[p.species].charge; }
+  double mass(const Particle &p) const { return physics.species[p.species].mass; }
+  double charge_mass(const Particle &p) const { return charge(p) / mass(p); }
   double plasma_charge() const;
   double surface_charge() const;
   std::map<int, double> body_charges() const;

@@ -15,6 +15,22 @@ rtol=1e-6の同一RHS解に対する電位L2相対差が約1.2e-6で、電荷収
 その値より2桁厳しくした。長時間の捕捉・対象形状で収束確認を行う。
 今回のdielectric・40stepでは、rtol=1e-11のwarm startに対する電位L2相対差は
 7.40e-10、最大絶対差は1.25e-11だった。ID/RNG/イベント数は一致した。
+GAMGの粗視化も指定する（`-pc_gamg_threshold 0.02`、`-pc_gamg_aggressive_coarsening 2`）。
+本番の空洞（79万セル、gr10451aの32 rank、再開後30 step、各1回）の比較:
+
+| 設定 | 平均反復 | Poisson ms/step |
+|---|---:|---:|
+| PETScの既定 | 16.9 | 18.8 |
+| aggressive 2 のみ | 19.2 | 19.2 |
+| threshold 0.02 | 7.7 | 14.2 |
+| threshold 0.02 + aggressive 2 | 8.0 | 12.8 |
+| threshold 0.05 + aggressive 2 | 6.0 | 12.3 |
+| threshold 0.02 + aggressive 2 + Fischer初期推定 | 8.1 | 12.4 |
+
+同じ設定でも別のjobでは11.5〜13.4 msと揺れるので、下の3つの差は区別できない。0.05は反復が最も少ないが、
+粗い格子の行列が重くrank間の偏りも大きいため、0.02にした。前処理の組み立ては起動時の1回だけ（0.16秒）。
+過去の解を使う初期推定は、反復を減らさず、checkpointから再開したときにビット単位で続かなくなるので使わない。
+
 FEM–BEMへはこの通常Poisson用options fileを直接適用せず、
 `-exterior_ksp_rtol` で別途精度を検査する。
 
@@ -65,15 +81,17 @@ customヘッダーを優先する。siteヘッダーと非debugライブラリ�
 
 ## 粒子メモリと移送
 
-確認環境の `sizeof(Particle)` は152 bytes（A1の232 bytesから80 bytes減）。
+確認環境の `sizeof(Particle)` は112 bytes。電荷と質量は粒子に持たず、種から引く。
+飛翔の途中にだけ要る電場は、rank 移送と表面イベントに載せる `Flight` が別に持つ。
 ホップ・滑り・連続衝突検出に必要な80-byte記録は、反射した粒子にだけ一時確保する。
-通常粒子には4-byteのローカル参照を以前のpaddingに収める。
+通常粒子は4-byteのローカル参照だけを持つ。
 記録のslotはstep内で再利用し、drift終了時に解放する。rank移送時は粒子IDとともに
 必要な壁記録だけを別送する。checkpointは従来どおり完了stepの状態を保存する。
 初回driftは粒子配列をその場で更新し、完了粒子を安定に詰める。
-1threadではその場でcompactionし、複数threadでは入力区間ごとのprefixで
-再利用bufferへ並列に詰める。後者は最大約152×Nparticles bytesの追加領域を使う。
-イベントがないstepはcopyしない。どちらも同一セル内の電荷加算順を保つ。
+1threadでは、飛翔・詰め直し・移送先への振り分けを粒子ごとに1回の走査で済ませ、割り付けは次の走査で行う。
+割り付けまで1回の走査にまとめる試作は、32 rankの2つの空洞で1 stepが5〜10%遅くなったため採用しない。
+複数threadでは入力区間ごとのprefixで再利用bufferへ並列に詰める。後者は最大約112×Nparticles bytesの
+追加領域を使う。どちらも同一セル内の電荷加算順を保つ。
 
 mesh scatter、分散mesh構築、粒子移送、restart、再分割、表面台帳、BEM幾何は
 recordのMPI派生型を使う。count/displacementの単位はbytesからrecordsへ変わった。
@@ -87,7 +105,7 @@ recordのMPI派生型を使う。count/displacementの単位はbytesからrecord
 |---|---|
 | MPI collectiveのrank内送信/受信records合計 | INT_MAX = 2,147,483,647 records。2 GiBのbyte上限は撤去 |
 | Gmsh mesh | cell indexはint、node indexは使用PETScのPetscInt。32-bit版ではそれぞれINT_MAX。rootのO(Nmesh)メモリは必要 |
-| Particle payload | 152-byte粒子ならMPIのrecord数上限は約326 GB相当。ただしRAMと一時bufferが先に制約する |
+| Particle payload | 112-byte粒子ならMPIのrecord数上限は約240 GB相当。ただしRAMと一時bufferが先に制約する |
 | 単一rankのrestart | MPIのbyte/count制限を通らない。HDF5 extent、size_t、実メモリが制約する |
 | 一時壁記録 | ローカルslot参照はint。大量反射時にはこのindex幅と追加RAMも制約する |
 | 出生ID | セルごとの32-bit出生counter（2^32個）、既存の枯渇診断を維持 |
@@ -131,6 +149,36 @@ IDは既存の `(cell_id << 32) | birth_counter` のままで、hash衝突を導
 旧checkpointの既存ID/RNG状態はそのまま読めるが、以後の新しい出生順序はこの規則になる。
 solverやMPI総和の丸め差から衝突そのものが変わる場合まで同じ乱数履歴を保証するものではない。
 SEEを使わない計算にこのイベント同期は追加しない。
+
+## 段階ごとの時間
+
+`summary.txt` に、1 step を飛翔・移送・割り付け・Poisson・kick などに分けた時間（rank の平均と最大）を出す。
+`-phase_every N` を付けると、N step ごとの同じ内訳を `phases.csv` に書く。各段階は重ならない。
+`solve_seconds` は電荷の割り付けと rank の待ちも含むので、KSP の時間は `poisson` を見る。
+ノードを共有する計算機では同じ版でも数割揺れる。版を比べるときは同じ job の中で交互に走らせ、最も速い区間どうしを比べる。
+時間だけを測るなら `-output_format none` で状態の書き出しを省ける。
+
+2026-12-23 の高速化の前後（89ded89 と c1e120f）。本番の空洞の state（粒子1090万）から gr10451a の32 rank・1ノードで再開し、
+60 step のうち最も速い20 step、ms/step、rank の平均。同じ job で2回ずつ測り、内訳は速いほうの回。
+
+| 段階 | U1（12万セル）前 | 後 | Fine（79万セル）前 | 後 |
+|---|---:|---:|---:|---:|
+| 飛翔（trace） | 25.0 | 21.7 | 46.9 | 43.4 |
+| 振り分けと交換（route、exchange） | 23.2 | 8.3 | 23.5 | 8.8 |
+| 並べ替えと索引（sort、index） | 8.9 | 1.5 | 9.6 | 1.6 |
+| 割り付け（accumulate、assemble） | 24.7 | 7.0 | 30.7 | 9.8 |
+| Poisson | 3.1 | 2.3 | 18.4 | 11.4 |
+| kick | 7.5 | 5.8 | 8.3 | 6.4 |
+| そのほか | 5.1 | 4.1 | 9.4 | 8.4 |
+| 合計（2回） | 97.4、98.8 | 50.8、51.8 | 146.7、156.3 | 89.6、91.2 |
+
+「後」は `cases/production.opts` の GAMG の設定を含む。設定を既定のままにすると U1 54.6、Fine 96.7。
+
+## rank 境界のセルの写し
+
+`-halo_layers N`（既定 4）は、担当区間の外側 N 層のセルの形と隣接関係を各 rank に写しておく。
+境界を出た粒子は写しの中を飛び続け、止まったセルの担当へ 1 度だけ送られる。面に当たる区間は担当の rank がやり直すので、
+軌道と表面の台帳は分割に依らない。0 で境界ごとに送る。
 
 ## 計測の再現
 

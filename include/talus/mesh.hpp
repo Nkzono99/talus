@@ -1,5 +1,6 @@
 #pragma once
 #include "types.hpp"
+#include <algorithm>
 #include <map>
 #include <unordered_map>
 
@@ -21,6 +22,29 @@ struct Node {
   int boundary;
   PetscInt vertex; // Geometric identity; multiple vertices can share a periodic field DOF.
 };
+// Shared by the full and the traversal cell; inline because every particle
+// evaluates them several times per step.
+inline std::array<double, 4> cell_barycentric(const V3 &origin, const std::array<V3, 4> &grad,
+                                              const V3 &p) {
+  // Subtract the cell-local origin before applying the inverse element map.
+  const V3 d = p - origin;
+  std::array<double, 4> l;
+  for (int i = 1; i < 4; ++i) l[i] = dot(grad[i], d);
+  l[0] = 1 - l[1] - l[2] - l[3];
+  return l;
+}
+inline double cell_barycentric_tolerance(const V3 &origin, const std::array<V3, 4> &grad,
+                                         const V3 &p, double floor) {
+  double error = 0;
+  for (const auto &g : grad) {
+    double scale = 1;
+    for (int d = 0; d < 3; ++d) scale += std::abs(g[d]) * (std::abs(p[d]) + std::abs(origin[d]));
+    error = std::max(error, 8 * std::numeric_limits<double>::epsilon() * scale);
+  }
+  require(is_finite(error) && error < .01,
+          "Cell coordinates cannot resolve particle positions: translate mesh closer to origin");
+  return std::max(floor, error);
+}
 struct Cell {
   PetscInt id = 0;
   PetscInt order = 0; // Stable global position in the initial Morton ordering.
@@ -36,8 +60,10 @@ struct Cell {
   // Zero (e.g. an unprepared hand-built cell) always takes the checked path.
   double walk_error_scale = 0;
   void geometry();
-  std::array<double, 4> barycentric(const V3 &p) const;
-  double barycentric_tolerance(const V3 &p, double floor) const;
+  std::array<double, 4> barycentric(const V3 &p) const { return cell_barycentric(x[0], grad, p); }
+  double barycentric_tolerance(const V3 &p, double floor) const {
+    return cell_barycentric_tolerance(x[0], grad, p, floor);
+  }
   V3 center() const;
   double area(int face) const { return 3 * volume * norm(grad[face]); }
   V3 outward(int face) const { return (-1.0 / norm(grad[face])) * grad[face]; }
@@ -49,19 +75,47 @@ struct MeshOptions {
 };
 // Compact traversal view. Cell remains the public construction/I/O/FEM record;
 // this derived cache is rebuilt with local nodes after topology/ownership edits.
-struct WalkCell {
+// Gradients are stored by component so that the four faces are evaluated
+// together; a flight reads the first three cache lines, periodic jumps the rest.
+struct alignas(64) WalkCell {
+  std::array<std::array<double, 4>, 3> slope{}; // slope[component][face]
   V3 x0{};
-  std::array<V3, 4> grad{}, neighbor_shift{};
+  double walk_error_scale = 0;
   std::array<int, 4> neighbor_rank{}, neighbor_cell{}, boundary{};
   int material = 1;
-  double walk_error_scale = 0;
+  int shifted = 0; // any nonzero neighbor_shift
+  std::array<V3, 4> neighbor_shift{};
+  WalkCell() = default;
   explicit WalkCell(const Cell &c)
-      : x0(c.x[0]), grad(c.grad), neighbor_shift(c.neighbor_shift),
-        neighbor_rank(c.neighbor_rank), neighbor_cell(c.neighbor_cell), boundary(c.boundary),
-        material(c.material), walk_error_scale(c.walk_error_scale) {}
-  std::array<double, 4> barycentric(const V3 &p) const;
-  double barycentric_tolerance(const V3 &p, double floor) const;
-  V3 outward(int face) const { return (-1.0 / norm(grad[face])) * grad[face]; }
+      : x0(c.x[0]), walk_error_scale(c.walk_error_scale), neighbor_rank(c.neighbor_rank),
+        neighbor_cell(c.neighbor_cell), boundary(c.boundary), material(c.material),
+        neighbor_shift(c.neighbor_shift) {
+    for (int i = 0; i < 4; ++i)
+      for (int d = 0; d < 3; ++d) {
+        slope[d][i] = c.grad[i][d];
+        if (neighbor_shift[i][d] != 0) shifted = 1;
+      }
+  }
+  // grad(face) . p for the four faces, in the operation order of dot().
+  std::array<double, 4> slopes(const V3 &p) const {
+    std::array<double, 4> l;
+    for (int i = 0; i < 4; ++i) l[i] = slope[0][i] * p[0] + slope[1][i] * p[1] + slope[2][i] * p[2];
+    return l;
+  }
+  std::array<double, 4> barycentric(const V3 &p) const {
+    auto l = slopes(p - x0);
+    l[0] = 1 - l[1] - l[2] - l[3];
+    return l;
+  }
+  double barycentric_tolerance(const V3 &p, double floor) const {
+    std::array<V3, 4> grad;
+    for (int i = 0; i < 4; ++i) grad[i] = {slope[0][i], slope[1][i], slope[2][i]};
+    return cell_barycentric_tolerance(x0, grad, p, floor);
+  }
+  V3 outward(int face) const {
+    const V3 grad{slope[0][face], slope[1][face], slope[2][face]};
+    return (-1.0 / norm(grad)) * grad;
+  }
 };
 inline bool valid_floating_tag(int tag) {
   return tag > 0 && tag != 1 && tag != 2 && tag != 10 && tag != 11 &&
@@ -75,13 +129,23 @@ struct Mesh {
   MeshOptions options;
   V3 lower{}, upper{};
   std::vector<Cell> cells;
+  // Owned cells, followed by halo_layers of plasma cells of other ranks. The halo
+  // holds geometry only: a particle may finish its flight there and is then sent
+  // to the owner once, instead of once per rank boundary it crosses.
   std::vector<WalkCell> walk_cells;
+  struct CellHome { int rank, cell; };
+  std::vector<CellHome> halo_home; // owner of walk_cells[cells.size() + i]
+  int halo_layers = 4;
   std::vector<Node> nodes;
   // Algebraic ownership stays fixed when cells/particles are rebalanced.
   std::vector<Node> field_nodes;
   std::vector<PetscInt> cell_offsets;
+  // A state saved by another number of ranks is read in equal cell counts, which
+  // ignores the particles; the run must rebalance before its first step.
+  bool resized_partition = false;
   double hmin = 0;
   void refresh_local_nodes();
+  // Collective for more than one rank: the halo is requested from its owners.
   void refresh_walk_cells();
 };
 RawMesh make_slab(int n, double amplitude = 0, double grading = 1, bool dielectric = true);

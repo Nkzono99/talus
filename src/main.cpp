@@ -4,6 +4,7 @@
 #include "talus/balance.hpp"
 #include "talus/output.hpp"
 #include "talus/parallel.hpp"
+#include "talus/phases.hpp"
 #include "talus/state_io.hpp"
 #include "talus/floating_verification.hpp"
 #include <filesystem>
@@ -154,7 +155,7 @@ std::string validate_restart_options() {
   overrides << "restart_cli_options=" << cli << '\n';
   const std::set<std::string> diagnostic{"-surface_average_start", "-surface_average_reset_every",
       "-ema_tau", "-ema_start", "-ema_every",
-      "-surface_flux_filter", "-output", "-output_every", "-checkpoint_every", "-output_format"};
+      "-surface_flux_filter", "-output", "-output_every", "-checkpoint_every", "-output_format", "-phase_every"};
   const std::set<std::string> frozen{"-n",
                                      "-mesh",
                                      "-mesh_state",
@@ -340,7 +341,8 @@ int main(int argc, char **argv) {
     run.ema.validate();
     const int n = int_option("-n", 8), steps = int_option("-steps", initial_step + 20),
               ppc = int_option("-ppc", 8), every = int_option("-output_every", 0),
-              seed = int_option("-seed", 42), checkpoint_every = int_option("-checkpoint_every", 0);
+              seed = int_option("-seed", 42), checkpoint_every = int_option("-checkpoint_every", 0),
+              phase_every = int_option("-phase_every", 0);
     const double dt = real_option("-dt", run.dt), eps = real_option("-epsilon", run.epsilon),
                  amplitude = real_option("-surface_amplitude", .06),
                  grading = real_option("-grading", 1.5);
@@ -384,12 +386,13 @@ int main(int argc, char **argv) {
       ignored_options.push_back("-bem_matrix_free");
     } else if (field_options.bem_matrix_free)
       ignored_options.push_back("-bem_max_faces");
-    ps::require(format == "hdf5" || format == "vtk" || format == "both",
-                "-output_format must be hdf5, vtk or both");
+    // "none" also skips the final state (timing runs); -checkpoint_every still writes.
+    ps::require(format == "hdf5" || format == "vtk" || format == "both" || format == "none",
+                "-output_format must be hdf5, vtk, both or none");
     if (rank == 0)
       ps::require(!std::filesystem::exists(output + "/diagnostics.csv"),
                   "Output already contains a run; choose a new -output directory");
-    ps::require(steps >= initial_step && checkpoint_every >= 0 && every >= 0 && seed >= 0 &&
+    ps::require(steps >= initial_step && checkpoint_every >= 0 && every >= 0 && phase_every >= 0 && seed >= 0 &&
                     dt > 0 && !output.empty(),
                 "Invalid run options");
     ps::require(run.ema.tau == 0 || ps::ExponentialAverages::alpha(run.ema.every * dt, run.ema.tau) > 0,
@@ -403,6 +406,8 @@ int main(int argc, char **argv) {
     balance.threshold = real_option("-balance_threshold", balance.threshold);
     balance.min_improvement = real_option("-balance_min_improvement", balance.min_improvement);
     balance.validate();
+    const int halo_layers = int_option("-halo_layers", 4);
+    ps::require(halo_layers >= 0 && halo_layers <= 64, "-halo_layers must be in [0,64]");
     const auto physics =
         restart.empty() ? ps::read_physics(ppc, density, mi, ti, static_cast<std::uint64_t>(seed))
                         : run.physics;
@@ -454,7 +459,7 @@ int main(int argc, char **argv) {
           "-checkpoint_every", "-dt", "-epsilon", "-density", "-ion_mass", "-ion_temperature",
           "-voltage_bottom", "-voltage_top", "-output", "-output_format", "-neutralizing_background",
           "-bem_max_faces", "-bem_matrix_free", "-periodic", "-distributed_mesh", "-nspecies",
-          "-magnetic_field", "-surface_tags", "-init_weight", "-particle_sort_every",
+          "-magnetic_field", "-surface_tags", "-init_weight", "-particle_sort_every", "-phase_every", "-halo_layers",
           "-photo_shadowing", "-photo_shadow_samples", "-floating_tags"};
       ignored_options.insert(ignored_options.end(), unused.begin(), unused.end());
       char *all_options = nullptr;
@@ -489,6 +494,10 @@ int main(int argc, char **argv) {
                       "-mesh_state keeps the saved periodic topology");
         if (field_options.free_space)
           ps::mark_free_space_boundary(mesh);
+      }
+      if (halo_layers != mesh.halo_layers) {
+        mesh.halo_layers = halo_layers;
+        mesh.refresh_walk_cells();
       }
       double local_plasma_volume = 0;
       for (const auto &cell : mesh.cells)
@@ -546,7 +555,9 @@ int main(int argc, char **argv) {
       run.initial_charge = q0;
       run.physics = particles.physics;
       ps::BalanceResult initial_balance;
-      if (balance.initial && restart.empty())
+      // A resumed run keeps its saved partition, so that the same rank count
+      // continues bit-identically.
+      if (balance.initial && (restart.empty() || mesh.resized_partition))
         initial_balance = ps::rebalance(mesh, particles, field, balance, true);
       else
         initial_balance.before = initial_balance.after = ps::load_stats(mesh, particles, balance);
@@ -558,7 +569,7 @@ int main(int argc, char **argv) {
       const double setup_seconds = ps::global_max(MPI_Wtime() - start, mesh.comm);
       if (rank == 0)
         std::filesystem::create_directories(output);
-      std::ofstream diagnostic, balance_log, surface_log, reservoir_log;
+      std::ofstream diagnostic, balance_log, surface_log, reservoir_log, phase_log;
       std::uint64_t rebalances = initial_balance.changed ? 1 : 0;
       std::uint64_t moved_cells = initial_balance.moved_cells,
                     moved_particles = initial_balance.moved_particles;
@@ -591,7 +602,7 @@ int main(int argc, char **argv) {
                << "\nperiodic=" << mesh.options.periodic[0] << ',' << mesh.options.periodic[1]
                << ',' << mesh.options.periodic[2] << "\nrestart=" << restart
                << "\ninitial_step=" << initial_step << "\noutput_format=" << format
-               << "\ncheckpoint_every=" << checkpoint_every
+               << "\ncheckpoint_every=" << checkpoint_every << "\nphase_every=" << phase_every
                << "\nsurface_average_start=" << run.surface.average_start
                << "\nsurface_average_reset_every=" << run.surface.reset_every
                << "\nsurface_flux_filter=" << run.surface.filter
@@ -606,7 +617,7 @@ int main(int argc, char **argv) {
                << "\nbalance_cell_weight=" << balance.cell_weight
                << "\nbalance_particle_weight=" << balance.particle_weight
                << "\nbalance_walk_weight=" << balance.walk_weight
-               << "\nbalance_threshold=" << balance.threshold
+               << "\nbalance_threshold=" << balance.threshold << "\nhalo_layers=" << mesh.halo_layers
                << "\nbalance_min_improvement=" << balance.min_improvement << '\n';
         config << "particle_sort_every=" << particle_sort_every << '\n';
         config << resolution;
@@ -630,6 +641,14 @@ int main(int argc, char **argv) {
           ps::require(bool(reservoir_log), "Cannot write reservoir diagnostics CSV");
           reservoir_log << std::setprecision(17)
                         << "step,time,tag,species,updates,sample_time,measured_density,target_density,log_scale,flux_scale,layer_volume,saturated\n";
+        }
+        if (phase_every > 0) {
+          phase_log.open(output + "/phases.csv");
+          ps::require(bool(phase_log), "Cannot write phase times CSV");
+          phase_log << "step,steps,ranks";
+          for (int i = 0; i < ps::phase_count; ++i)
+            phase_log << ',' << ps::phase_name(i) << "_mean," << ps::phase_name(i) << "_max";
+          phase_log << '\n';
         }
         surface_log.open(output + "/surface.csv");
         ps::require(bool(surface_log), "Cannot write surface observables CSV");
@@ -659,6 +678,9 @@ int main(int argc, char **argv) {
       double total_solve = 0, total_drift = 0, total_balance = 0, total_advance = 0;
       double total_sort = 0, total_weight_control = 0;
       std::uint64_t weight_control_steps = 0;
+      ps::phase_clock().start();
+      const auto initial_rounds = particles.exchange_rounds;
+      std::array<double, ps::phase_count> phase_mark{};
       for (int step = initial_step; step <= steps; ++step) {
         double solve_time = 0, drift_time = 0;
         std::array<double, 2> particle_diagnostics{};
@@ -682,8 +704,11 @@ int main(int argc, char **argv) {
           field.solve();
           solve_time = ps::global_max(MPI_Wtime() - start, mesh.comm);
           particle_diagnostics = particles.finish_step(field);
-          particles.observables.sample(field, particles, step * dt, dt);
-          particles.averages.sample(field, particles, step, dt);
+          {
+            const ps::PhaseScope scope(ps::Phase::sample);
+            particles.observables.sample(field, particles, step * dt, dt);
+            particles.averages.sample(field, particles, step, dt);
+          }
           total_solve += solve_time;
           total_drift += drift_time;
           if (balance.every > 0 && step % balance.every == 0 && step < steps) {
@@ -696,6 +721,7 @@ int main(int argc, char **argv) {
           }
           total_advance += ps::global_max(MPI_Wtime() - advance_start, mesh.comm);
         }
+        const ps::PhaseScope diagnostics_scope(ps::Phase::diagnostics);
         const double qp = step == initial_step ? particles.plasma_charge() : particle_diagnostics[0],
                      qs = particles.surface_charge(),
                      qe = ps::global_sum(particles.electrode_charge, mesh.comm),
@@ -756,14 +782,38 @@ int main(int argc, char **argv) {
         particles.observables.csv(mesh, surface_log, step, step * dt, step == initial_step);
         const bool checkpoint =
             checkpoint_every > 0 && step > initial_step && step % checkpoint_every == 0;
+        const ps::PhaseScope output_scope(ps::Phase::output);
         if (snapshot && (format == "vtk" || format == "both"))
           ps::write_output(mesh, field, particles, output, step);
         if ((snapshot && (format == "hdf5" || format == "both")) || checkpoint) {
           run.step = step;
           ps::write_state(mesh, field, particles, run, ps::step_file(output, "state", step));
         }
+        if (phase_every > 0 && step > initial_step && (step - initial_step) % phase_every == 0) {
+          // Seconds per step spent in the interval that ends here.
+          ps::phase_clock().enter(ps::Phase::output);
+          auto interval = ps::phase_clock().seconds;
+          for (int i = 0; i < ps::phase_count; ++i) interval[i] = (interval[i] - phase_mark[i]) / phase_every;
+          phase_mark = ps::phase_clock().seconds;
+          auto interval_max = interval, interval_sum = interval;
+          MPI_Reduce(interval.data(), interval_max.data(), ps::phase_count, MPI_DOUBLE, MPI_MAX, 0, mesh.comm);
+          MPI_Reduce(interval.data(), interval_sum.data(), ps::phase_count, MPI_DOUBLE, MPI_SUM, 0, mesh.comm);
+          if (rank == 0) {
+            phase_log << step << ',' << phase_every << ',' << mesh.size;
+            for (int i = 0; i < ps::phase_count; ++i)
+              phase_log << ',' << interval_sum[i] / mesh.size << ',' << interval_max[i];
+            phase_log << '\n';
+            phase_log.flush();
+            ps::require(bool(phase_log), "Phase times write failed");
+          }
+        }
       }
+      ps::phase_clock().stop();
+      auto phase_max = ps::phase_clock().seconds, phase_sum = phase_max;
+      MPI_Allreduce(MPI_IN_PLACE, phase_max.data(), ps::phase_count, MPI_DOUBLE, MPI_MAX, mesh.comm);
+      MPI_Allreduce(MPI_IN_PLACE, phase_sum.data(), ps::phase_count, MPI_DOUBLE, MPI_SUM, mesh.comm);
       const double max_cells = ps::global_max(static_cast<double>(mesh.cells.size()), mesh.comm);
+      const double max_halo = ps::global_max(static_cast<double>(mesh.halo_home.size()), mesh.comm);
       const double max_nodes = ps::global_max(static_cast<double>(mesh.nodes.size()), mesh.comm);
       const double max_particles =
           ps::global_max(static_cast<double>(particles.particles.size()), mesh.comm);
@@ -788,7 +838,7 @@ int main(int argc, char **argv) {
                 << "\nparticle_record_bytes=" << sizeof(ps::Particle)
                 << "\nwall_record_bytes=" << sizeof(ps::ParticleWallState)
                 << "\nmax_rank_wall_record_capacity=" << max_wall_records
-                << "\nmax_local_cells=" << max_cells << "\nmax_local_nodes=" << max_nodes
+                << "\nmax_halo_cells=" << max_halo << "\nmax_local_cells=" << max_cells << "\nmax_local_nodes=" << max_nodes
                 << "\nmax_local_particles=" << max_particles << "\nmesh_seconds=" << mesh_seconds
                 << "\nsetup_seconds=" << setup_seconds << "\nsolve_seconds=" << total_solve
                 << "\ndrift_seconds=" << total_drift << "\nadvance_seconds=" << total_advance
@@ -813,7 +863,11 @@ int main(int argc, char **argv) {
                 << "\ndielectric_hits=" << all[0] << "\nelectrode_hits=" << all[1]
                 << "\nmigrations=" << all[2] << "\ninjected=" << all[3] << "\nemitted=" << all[4]
                 << "\nescaped=" << all[5] << "\nreflected=" << all[6]
-                << "\nsurface_hops=" << all[7] << "\nsurface_slides=" << all[8] << '\n';
+                << "\nsurface_hops=" << all[7] << "\nsurface_slides=" << all[8]
+                << "\nexchange_rounds=" << particles.exchange_rounds - initial_rounds << '\n';
+        for (int i = 0; i < ps::phase_count; ++i)
+          summary << "phase_" << ps::phase_name(i) << "_mean_seconds=" << phase_sum[i] / mesh.size
+                  << "\nphase_" << ps::phase_name(i) << "_max_seconds=" << phase_max[i] << '\n';
         summary.close();
         ps::require(bool(summary), "Summary write failed");
         std::cout << "completed " << steps << " steps; dielectric_hits=" << all[0]

@@ -1234,13 +1234,19 @@
         },
         "format": {
           "type": "string",
-          "description": "hdf5 / vtk / both; default=hdf5; normalized unit=none"
+          "description": "hdf5 / vtk / both / none（none は最終 state も書かない。計時用）; default=hdf5; normalized unit=none"
         },
         "checkpoint_every": {
           "type": "integer",
           "minimum": -2147483648,
           "maximum": 2147483647,
           "description": "追加 HDF5 checkpoint 周期; default=0; normalized unit=steps"
+        },
+        "phase_every": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "phase 別時間 phases.csv の記録周期（0: summary のみ）; default=0; normalized unit=steps"
         },
         "surface_average_start": {
           "type": "number",
@@ -1329,6 +1335,12 @@
           "minimum": -2147483648,
           "maximum": 2147483647,
           "description": "確認周期（0 で無効）; default=20; normalized unit=none"
+        },
+        "halo_layers": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "粒子の飛翔を追うために隣の rank から持つセル幾何の層数（0: rank 境界ごとに送る）; default=4; normalized unit=none"
         },
         "cell_weight": {
           "type": "number",

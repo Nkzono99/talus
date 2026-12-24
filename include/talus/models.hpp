@@ -58,8 +58,13 @@ struct Physics {
 };
 Physics read_physics(int ppc, double density, double ion_mass, double ion_temperature,
                      std::uint64_t seed);
-V3 boris_velocity(const V3 &velocity, const V3 &electric, const V3 &magnetic, double charge_mass,
-                  double dt);
+inline V3 boris_velocity(const V3 &v, const V3 &e, const V3 &b, double qm, double dt) {
+  if (dot(b, b) == 0)
+    return v + (qm * dt) * e;
+  const auto minus = v + (.5 * qm * dt) * e;
+  const auto t = (.5 * qm * dt) * b, s = (2 / (1 + dot(t, t))) * t;
+  return minus + cross(minus + cross(minus, t), s) + (.5 * qm * dt) * e;
+}
 V3 maxwell_velocity(const Species &, Random &);
 // inward must be a unit normal; diagonal Cartesian covariance T_i/m.
 double incoming_flux(const Species &, const V3 &inward);

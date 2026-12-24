@@ -14,30 +14,30 @@ def one(mid, description, file, old, new, suite="physics", control=False):
 one("M01", "surface deposition sign", "src/particles.cpp", "load[c][i] += f[i];", "load[c][i] -= f[i];", "verify")
 one("M02", "dielectric permittivity omitted", "src/field.cpp", "= epsilon(c) * c.volume * dot(c.grad[i], c.grad[j]);", "= c.volume * dot(c.grad[i], c.grad[j]);", "verify")
 one("M03", "surface charge goes to one node", "src/sources.cpp", "weights[i] = i == face ? 0 : std::max(0., weights[i]);", "weights[i] = i == (face == 0 ? 1 : 0) ? 1 : 0;", "verify")
-one("M04", "hit velocity correction omitted", "src/particles.cpp", "p.charge / p.mass, p.end_kick - p.remaining)", "p.charge / p.mass, 0.)")
-one("M05", "reflected half kick omitted", "src/particles.cpp", "p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, p.charge / p.mass,\n                             p.end_kick);\n        if (dot(p.v, normal)", "/* omitted reflection half kick */\n        if (dot(p.v, normal)")
+one("M04", "hit velocity correction omitted", "src/particles.cpp", "charge_mass(p), p.end_kick - p.remaining)", "charge_mass(p), 0.)")
+one("M05", "reflected half kick omitted", "src/particles.cpp", "p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, charge_mass(p),\n                             p.end_kick);\n        if (dot(p.v, normal)", "/* omitted reflection half kick */\n        if (dot(p.v, normal)")
 one("M06", "SEE yield doubled", "src/models.cpp", "return yield_max * x * std::exp(1 - x);", "return 2 * yield_max * x * std::exp(1 - x);")
 one("M07", "photo cosine sign reversed", "src/sources.cpp", ": std::max(0., dot(c.outward(face), incident));", ": std::max(0., -dot(c.outward(face), incident));")
 one("M08", "inflow flux doubled", "src/sources.cpp", "stochastic_count(scale * incoming_flux(s, inward)", "stochastic_count(2 * scale * incoming_flux(s, inward)")
-one("M09", "birth full kick instead of half", "src/sources.cpp", "p.charge / p.mass, p.end_kick);", "p.charge / p.mass, remaining);")
-one("M10", "finish kick uses old field", "src/sources.cpp", "p.v = boris_velocity(p.v, field.electric.at(p.cell), physics.magnetic", "p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic", "verify")
+one("M09", "birth full kick instead of half", "src/sources.cpp", "charge_mass, p.end_kick);", "charge_mass, remaining);")
+one("M10", "finish kick omits the field", "src/sources.cpp", "p.v = boris_velocity(p.v, field.electric.at(p.cell), physics.magnetic", "p.v = boris_velocity(p.v, {}, physics.magnetic", "verify")
 one("M11", "uniform rather than Lambert cosine", "src/models.cpp", "const double mu = std::sqrt(rng.uniform()), angle", "const double mu = rng.uniform(), angle")
 one("M12", "diffuse and backscatter swapped", "src/particles.cpp", "p.v = norm(hit_velocity) * cosine_direction(-1. * normal, rng);\n      else\n        p.v = -1. * hit_velocity;", "p.v = -1. * hit_velocity;\n      else\n        p.v = norm(hit_velocity) * cosine_direction(-1. * normal, rng);")
 one("M13", "constant SEE yield", "src/models.cpp", "return yield_max * x * std::exp(1 - x);", "return yield_max + 0 * x;")
 one("M14", "SEE threshold not subtracted", "src/models.cpp", "const double x = (energy - yield_threshold) / yield_peak_energy;", "const double x = energy / yield_peak_energy;")
-one("M15", "hit time correction sign reversed", "src/particles.cpp", "p.charge / p.mass, p.end_kick - p.remaining)", "p.charge / p.mass, p.remaining - p.end_kick)")
+one("M15", "hit time correction sign reversed", "src/particles.cpp", "charge_mass(p), p.end_kick - p.remaining)", "charge_mass(p), p.remaining - p.end_kick)")
 one("M16", "inflow flux ten percent too large", "src/sources.cpp", "stochastic_count(scale * incoming_flux(s, inward)", "stochastic_count(1.1 * scale * incoming_flux(s, inward)")
-one("M17", "particle charge deposited without shape weights", "src/particles.cpp", "load[c][i] += p.weight * p.charge * w[i];", "load[c][i] += p.weight * p.charge * .25;", "verify")
+one("M17", "particle charge deposited without shape weights", "src/particles.cpp", "sum[i] += q * w[i];", "sum[i] += q * .25;", "verify")
 one("M18", "all inflow births at start of step", "src/sources.cpp", "source.births.push_back({x, v, dt * rng.uniform(), static_cast<int>(si), injected_event});", "source.births.push_back({x, v, dt + 0 * rng.uniform(), static_cast<int>(si), injected_event});")
 one("M19", "photo and thermal temperatures swapped", "src/sources.cpp", "temperature{law.photo_temperature, law.thermal_temperature};", "temperature{law.thermal_temperature, law.photo_temperature};")
 one("M20", "CONTROL: electric field sign reversed", "src/field.cpp", "electric[c] = electric[c] - potential[cell.node[i]] * cell.grad[i];", "electric[c] = electric[c] + potential[cell.node[i]] * cell.grad[i];", "verify", True)
 one("M21", "nonuniform face position sampling", "src/sources.cpp", "const double a = std::sqrt(rng.uniform()), b", "const double a = rng.uniform(), b")
-one("M22", "impact energy ignores mass", "src/particles.cpp", "const double hit_energy = .5 * p.mass * dot(hit_velocity, hit_velocity);", "const double hit_energy = .5 * dot(hit_velocity, hit_velocity);")
-one("M23", "CONTROL: Boris rotation sign reversed", "src/models.cpp", "const auto t = (.5 * qm * dt) * b, s", "const auto t = (-.5 * qm * dt) * b, s", "extensions", True)
+one("M22", "impact energy ignores mass", "src/particles.cpp", "const double hit_energy = .5 * mass(p) * dot(hit_velocity, hit_velocity);", "const double hit_energy = .5 * dot(hit_velocity, hit_velocity);")
+one("M23", "CONTROL: Boris rotation sign reversed", "include/talus/models.hpp", "const auto t = (.5 * qm * dt) * b, s", "const auto t = (-.5 * qm * dt) * b, s", "extensions", True)
 one("M24", "old end_kick after reflection", "src/particles.cpp", "const auto reflected_velocity = p.v;\n        p.segment_electric = field->electric.at(p.cell);\n        p.end_kick = .5 * p.remaining;", "const auto reflected_velocity = p.v;\n        p.segment_electric = field->electric.at(p.cell);\n        /* end_kick not updated */")
 one("N01", "A1 hop return time halved", "src/particles.cpp", "acceleration > 0 ? 2 * u / acceleration : 0", "acceleration > 0 ? u / acceleration : 0", "defects")
 one("N02", "A1 unspent time after hop discarded", "src/particles.cpp", "wall.hop_tail = p.remaining - tau;", "wall.hop_tail = 0;", "defects")
-one("N03", "A1 sliding heat sign reversed", "src/particles.cpp", "sliding_heat += .5 * p.mass * p.weight * vn * vn;", "sliding_heat -= .5 * p.mass * p.weight * vn * vn;", "defects")
+one("N03", "A1 sliding heat sign reversed", "src/particles.cpp", "sliding_heat += .5 * mass(p) * p.weight * vn * vn;", "sliding_heat -= .5 * mass(p) * p.weight * vn * vn;", "defects")
 one("N04", "A1 tangent slide velocity erased", "src/particles.cpp", "p.v = p.v - vn * normal;", "p.v = {};", "defects")
 one("N05", "A2 cumulative event count omitted", "src/surface.cpp", "++ledger.count[event];", "/* omitted lifetime count */")
 one("N06", "A2 signed event charge reversed", "src/surface.cpp", "ledger.charge[event] += q;", "ledger.charge[event] -= q;")
@@ -89,8 +89,8 @@ one("N31", "P1 flux sampler accepts the whole Gaussian below the drift", "src/mo
     "if (x > 0 && (x >= mean || rng.uniform() < x / mean)) return x;",
     "if (x > 0) return x;")
 one("N32", "P1 affine walk endpoint uses half the remaining time", "src/particles.cpp",
-    "b[i] = a[i] + p.remaining * dot(c.grad[i], p.v);",
-    "b[i] = a[i] + .5 * p.remaining * dot(c.grad[i], p.v);")
+    "b[i] = a[i] + p.remaining * b[i];",
+    "b[i] = a[i] + .5 * p.remaining * b[i];")
 one("P201", "P2 reverse scatter drops ghost contributions", "src/field.cpp",
     "  // The gather graph includes ghost nodes and maps geometric (not reduced",
     "  PetscInt first, last;\n  VecGetOwnershipRange(load, &first, &last);\n"
@@ -108,18 +108,18 @@ MUTANTS["P202"]["edits"].append(("src/field.cpp",
 one("P203", "P2 stable index duplicates the block's first particle", "src/particles.cpp",
     "indices[next[particles[i].cell]++] = i;", "indices[next[particles[i].cell]++] = begin;", "hybrid")
 one("P204", "P2 fused kinetic diagnostic loses the final velocity", "src/sources.cpp",
-    "sum[1] += .5 * p.mass * p.weight * dot(p.v, p.v);",
-    "sum[1] += .5 * p.mass * p.weight;", "hybrid")
+    "sum[1] += .5 * mass(p) * p.weight * dot(p.v, p.v);",
+    "sum[1] += .5 * mass(p) * p.weight;", "hybrid")
 one("P205", "P2 fused charge diagnostic ignores macro weight", "src/sources.cpp",
-    "sum[0] += p.weight * p.charge;", "sum[0] += p.charge;", "hybrid")
+    "sum[0] += p.weight * charge(p);", "sum[0] += charge(p);", "hybrid")
 one("P206", "P2 first-walk kick omitted for resident particles", "src/particles.cpp",
     "if (i < kick_count) {", "if (false && i < kick_count) {", "hybrid")
 one("P207", "P2 source finalization discards the birth flight time", "src/sources.cpp",
-    "prepare_birth(p, &field, physics.magnetic, birth.remaining);",
-    "prepare_birth(p, &field, physics.magnetic, 0.);", "physics")
+    "prepare_birth(p, &field, physics.magnetic, charge_mass(p), birth.remaining);",
+    "prepare_birth(p, &field, physics.magnetic, charge_mass(p), 0.);", "physics")
 one("P208", "P2 parallel migration bucket copies the wrong particle", "src/particles.cpp",
-    "outgoing[face - 4][next[face - 3]++] = input[i];",
-    "outgoing[face - 4][next[face - 3]++] = input[0];", "hybrid")
+    "queue.push({p, electric}, face - 4);",
+    "queue.push({input[0], electric}, face - 4);", "hybrid")
 one("P209", "P2 source finalization reverses external charge", "src/sources.cpp",
     "external_charge += birth.charge;", "external_charge -= birth.charge;", "hybrid")
 one("P210", "P2 source finalization reverses floating emission charge", "src/sources.cpp",

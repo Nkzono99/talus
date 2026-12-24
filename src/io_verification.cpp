@@ -64,7 +64,7 @@ void equivalent(const ParticleSet &a, const Field &af, const ParticleSet &b, con
     }
     const auto &q = *found->second;
     okay = okay && p.random_state == q.random_state && p.species == q.species &&
-           p.weight == q.weight && p.charge == q.charge && p.mass == q.mass;
+           p.weight == q.weight && b.charge(p) == a.charge(q) && b.mass(p) == a.mass(q);
     error = finite_max(error, norm(p.x - q.x) + norm(p.v - q.v));
   }
   for (std::size_t ci = 0; ci < a.surface.size(); ++ci)

@@ -4,7 +4,7 @@
 
 namespace ps {
 void verify_reservoirs(MPI_Comm comm, const std::string &directory) {
-  static_assert(sizeof(Particle) == 152, "Reservoir state must not enlarge Particle");
+  static_assert(sizeof(Particle) == 112, "Reservoir state must not enlarge Particle");
   int rank;
   MPI_Comm_rank(comm, &rank);
   auto raw = rank == 0 ? make_slab(4, 0, 1, false) : RawMesh{};

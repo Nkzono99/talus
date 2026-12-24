@@ -79,12 +79,21 @@ void single_particle(ParticleSet &p, const V3 &x, const V3 &v, double charge = 1
   }
   MPI_Allreduce(&best, &global, 1, MPI_LONG_LONG, MPI_MIN, p.mesh.comm);
   require(global < std::numeric_limits<long long>::max(), "Test particle has no containing cell");
+  // Every rank needs the species: the particle may migrate.
+  auto &species = p.physics.species;
+  const auto found = std::find_if(species.begin(), species.end(),
+                                  [&](const Species &s) { return s.charge == charge && s.mass == 1; });
+  const int index = static_cast<int>(found - species.begin());
+  if (found == species.end()) {
+    species.emplace_back();
+    species.back().charge = charge;
+  }
   if (best == global) {
     Particle a;
     a.x = x;
     a.v = v;
     a.cell = local;
-    a.charge = charge;
+    a.species = index;
     p.particles.push_back(a);
   }
 }
@@ -399,8 +408,6 @@ std::array<double, 2> plasma_mode(int n, MPI_Comm comm, const std::string &direc
         a.species = species;
         a.x = quadrature_point(c, q);
         a.weight = c.volume / 4;
-        a.charge = species == 0 ? -1 : 1;
-        a.mass = species == 0 ? 1 : 1e30;
         a.v = {0, 0, species == 0 ? std::sin(2 * pi * a.x[2]) : 0};
         p.particles.push_back(a);
       }
@@ -415,7 +422,7 @@ std::array<double, 2> plasma_mode(int n, MPI_Comm comm, const std::string &direc
   const auto moment = [&]() {
     double value = 0;
     for (const auto &a : p.particles)
-      value += a.charge * a.weight * std::cos(2 * pi * a.x[2]);
+      value += p.charge(a) * a.weight * std::cos(2 * pi * a.x[2]);
     return global_sum(value, comm);
   };
   const double initial = moment(), initial_energy = f.energy();

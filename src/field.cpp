@@ -3,6 +3,7 @@
 #include "talus/exterior.hpp"
 #include "talus/distributed.hpp"
 #include "talus/parallel.hpp"
+#include "talus/phases.hpp"
 #include <algorithm>
 #include <set>
 
@@ -362,6 +363,7 @@ void Field::setup_solver() {
     PS_PETSC(KSPSetUp(ksp));
 }
 void Field::solve() {
+  const PhaseScope scope(Phase::poisson);
   if (prolongation) {
     PS_PETSC(MatMultTranspose(prolongation, load, rhs));
     PS_PETSC(VecAXPY(rhs, -1., lift));
@@ -438,6 +440,7 @@ void Field::restore_potential() {
           "Checkpoint floating surface is not equipotential");
 }
 void Field::gather() {
+  const PhaseScope scope(Phase::gather);
   PS_PETSC(VecScatterBegin(scatter, phi, local_phi, INSERT_VALUES, SCATTER_FORWARD));
   PS_PETSC(VecScatterEnd(scatter, phi, local_phi, INSERT_VALUES, SCATTER_FORWARD));
   const PetscScalar *a;

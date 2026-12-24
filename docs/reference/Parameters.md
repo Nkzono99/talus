@@ -145,8 +145,9 @@
 |---|---|---|---|---|---|---|
 | -output | output.dir | string | runs/demo | none | run; restart | 出力ディレクトリ |
 | -output_every | output.every | int | 0 | steps | run; restart | 追加出力周期（0 は最終のみ） |
-| -output_format | output.format | string | hdf5 | none | run; restart | hdf5 / vtk / both |
+| -output_format | output.format | string | hdf5 | none | run; restart | hdf5 / vtk / both / none（none は最終 state も書かない。計時用） |
 | -checkpoint_every | output.checkpoint_every | int | 0 | steps | run; restart | 追加 HDF5 checkpoint 周期 |
+| -phase_every | output.phase_every | int | 0 | steps | run; restart | phase 別時間 phases.csv の記録周期（0: summary のみ） |
 | -surface_average_start | output.surface_average_start / output.surface_average_start_s | real | 0 | time | run; restart | 面平均開始時刻 |
 | -surface_average_reset_every | output.surface_average_reset_every / output.surface_average_reset_every_s | real | 0 | time | run; restart | 面平均リセット周期 |
 | -surface_flux_filter | output.surface_flux_filter | bool | true | none | run; restart | 表面電場 flux filter |
@@ -163,6 +164,7 @@
 |---|---|---|---|---|---|---|
 | -balance_initial | balance.initial | bool | true | none | run; restart | 初期負荷分散 |
 | -balance_every | balance.every | int | 20 | none | run; restart | 確認周期（0 で無効） |
+| -halo_layers | balance.halo_layers | int | 4 | none | run; restart | 粒子の飛翔を追うために隣の rank から持つセル幾何の層数（0: rank 境界ごとに送る） |
 | -balance_cell_weight | balance.cell_weight | real | 4 | none | run; restart | セルの費用 |
 | -balance_particle_weight | balance.particle_weight | real | 1 | none | run; restart | 粒子の費用 |
 | -balance_walk_weight | balance.walk_weight | real | 1 | none | run; restart | 追加セル訪問の費用 |

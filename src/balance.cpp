@@ -1,5 +1,6 @@
 #include "talus/balance.hpp"
 #include "talus/distributed.hpp"
+#include "talus/phases.hpp"
 #include <algorithm>
 #include <numeric>
 #include <type_traits>
@@ -101,6 +102,7 @@ LoadStats load_stats(const Mesh &mesh, const ParticleSet &particles,
 
 BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
                         const BalanceOptions &options, bool initial) {
+  const PhaseScope scope(Phase::balance);
   options.validate();
   require(&particles.mesh == &mesh && &field.mesh == &mesh, "Mismatched mesh in rebalance");
   BalanceResult result;

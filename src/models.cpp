@@ -473,13 +473,6 @@ std::string Physics::options() const {
   }
   return out.str();
 }
-V3 boris_velocity(const V3 &v, const V3 &e, const V3 &b, double qm, double dt) {
-  if (dot(b, b) == 0)
-    return v + (qm * dt) * e;
-  const auto minus = v + (.5 * qm * dt) * e;
-  const auto t = (.5 * qm * dt) * b, s = (2 / (1 + dot(t, t))) * t;
-  return minus + cross(minus + cross(minus, t), s) + (.5 * qm * dt) * e;
-}
 V3 maxwell_velocity(const Species &s, Random &rng) {
   auto v = s.drift;
   for (int d = 0; d < 3; ++d)

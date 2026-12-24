@@ -14,7 +14,7 @@ Moments moments(const ParticleSet &p, int cell = -1) {
     if (cell >= 0 && a.cell != cell)
       continue;
     m[0] += a.weight;
-    m[1] += a.charge * a.weight;
+    m[1] += p.charge(a) * a.weight;
     for (int d = 0; d < 3; ++d) {
       m[2 + d] += static_cast<long double>(a.weight) * a.x[d];
       m[5 + d] += static_cast<long double>(a.weight) * a.v[d];
@@ -57,7 +57,7 @@ std::uint64_t fingerprint(const ParticleSet &p) {
 }
 } // namespace
 void verify_weights(MPI_Comm comm, const std::string &directory) {
-  static_assert(sizeof(Particle) == 152);
+  static_assert(sizeof(Particle) == 112);
   auto mesh = distribute_slab(2, 0, 1, false, comm);
   Field f(mesh, 1, [](const Node &n) { return .3 + .7 * n.x[2]; });
   f.assemble_load();
@@ -75,7 +75,6 @@ void verify_weights(MPI_Comm comm, const std::string &directory) {
     const auto &c = mesh.cells[ci];
     auto a = p.create_particle(ci, 0, c.center(), {.3, -.4, .7}, c.volume * .83);
     a.end_kick = .007;
-    a.segment_electric = {.2, -.3, .4};
     p.particles.push_back(a);
   }
   std::vector<Moments> local_before;
@@ -90,7 +89,7 @@ void verify_weights(MPI_Comm comm, const std::string &directory) {
   bool jittered = false;
   for (const auto &a : p.particles) {
     require(ids.insert(a.id).second, "Duplicate split particle ID");
-    require(a.end_kick == .007 && a.segment_electric == V3{.2, -.3, .4},
+    require(a.end_kick == .007,
             "Split children lost the unfinished source/surface kick");
     const auto b = mesh.cells[a.cell].barycentric(a.x);
     for (double x : b)
@@ -163,7 +162,7 @@ void verify_weights(MPI_Comm comm, const std::string &directory) {
       require(a.id == b.id && a.random_state == b.random_state && a.cell == b.cell &&
                   a.x == b.x && a.v == b.v && a.weight == b.weight &&
                   a.remaining == b.remaining && a.end_kick == b.end_kick &&
-                  a.segment_electric == b.segment_electric && a.wall_state == b.wall_state,
+                  a.wall_state == b.wall_state,
               "Weight control changed an unselected particle or its drift order");
     }
   const auto held = fingerprint(masked);

@@ -672,9 +672,9 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
   write_values<double>(f, "/particles/weight", np, particle_first, particle_count, 1,
                        [&](auto i, auto) { return p.particles[i].weight; });
   write_values<double>(f, "/particles/charge", np, particle_first, particle_count, 1,
-                       [&](auto i, auto) { return p.particles[i].charge; });
+                       [&](auto i, auto) { return p.charge(p.particles[i]); });
   write_values<double>(f, "/particles/mass", np, particle_first, particle_count, 1,
-                       [&](auto i, auto) { return p.particles[i].mass; });
+                       [&](auto i, auto) { return p.mass(p.particles[i]); });
   std::vector<std::pair<int, int>> faces;
   for (std::size_t i = 0; i < m.cells.size(); ++i)
       for (int j = 0; j < 4; ++j)
@@ -866,6 +866,7 @@ Mesh read_mesh_state(const std::string &path, MPI_Comm comm) try {
   const auto cells = partition(file, "/partition/cells", mesh.global_cells),
              nodes = partition(file, "/partition/nodes", mesh.global_nodes);
   mesh.cell_offsets.assign(cells.begin(), cells.end());
+  mesh.resized_partition = file.shape("/partition/cells").at(0) != static_cast<std::uint64_t>(mesh.size + 1);
   const auto first = cells[mesh.rank], count = cells[mesh.rank + 1] - first, total = cells.back();
   mesh.cells.resize(count);
   auto id = read_values<std::int64_t>(file, "/cells/id", total, first, count);
@@ -1160,11 +1161,9 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
     particle.cell = mpi_count(cells[i] - m.cell_offsets[owner]);
     particle.species = species[i];
     particle.weight = weight[i];
-    particle.charge = charge[i];
-    particle.mass = mass[i];
     const auto &model = p.physics.species[particle.species];
     require(particle.weight > 0 && is_finite(particle.weight) &&
-                particle.charge == model.charge && particle.mass == model.mass,
+                charge[i] == model.charge && mass[i] == model.mass,
             "Invalid checkpoint particle properties");
     for (int d = 0; d < 3; ++d) {
       particle.x[d] = x[3 * i + d];
