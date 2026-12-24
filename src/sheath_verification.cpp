@@ -351,7 +351,11 @@ void verify_window(MPI_Comm comm, const std::string &directory) {
   restored.configure(saved.physics);
   restore_state(path, restored, restored_field);
   restored_field.set_plane_potential(restored.sheath->potential());
-  const auto same = [&](const char *when) {
+  // The solver adds the contributions of the other ranks in the order in which they
+  // arrive, so that two runs on several ranks may differ in the last digits of the field.
+  int ranks = 1;
+  MPI_Comm_size(comm, &ranks);
+  const auto same = [&](const char *when, double tolerance) {
     const auto a = sheath.save(), b = restored.sheath->save();
     std::ostringstream difference;
     difference << std::setprecision(3);
@@ -360,15 +364,16 @@ void verify_window(MPI_Comm comm, const std::string &directory) {
     if (a.values.size() != b.values.size()) difference << " tables";
     else
       for (std::size_t i = 0; i < a.values.size(); ++i)
-        if (a.values[i] != b.values[i]) difference << " value " << i << " by " << b.values[i] - a.values[i];
+        if (!(std::abs(b.values[i] - a.values[i]) <= tolerance * std::max(1., std::abs(a.values[i]))))
+          difference << " value " << i << " by " << b.values[i] - a.values[i];
     require(difference.str().empty(), std::string("Outer sheath checkpoint differs ") + when + ":" + difference.str());
   };
-  same("after reading");
+  same("after reading", 0);
   const int resumed = step;
   window(sheath, particles, field, 1.2 * charge, false);
   step = resumed;
   window(*restored.sheath, restored, restored_field, 1.2 * charge, false);
-  same("after the window");
+  same("after the window", ranks > 1 ? 1e-12 : 0);
   // A stronger field below: the plane must move toward states with a stronger field.
   require(report.action == OuterSheath::Action::combined && sheath.state().field > settled.field &&
               sheath.state().potential != settled.potential && report.chi_field < 0,
