@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -20,4 +21,22 @@ inline double finite_max(double a, double b) noexcept {
   return is_finite(a) && is_finite(b) ? std::max(a, b)
                                      : std::numeric_limits<double>::infinity();
 }
+// Running charge total. Every macroparticle of a species adds the same charge, so a plain double
+// rounds each addition the same way and the error grows with the number of events, not with its
+// square root: 1e-8 after 1e9 events. Carry the lost low part along (Neumaier 1974). Needs value
+// semantics from the compiler (-fp-model=precise, no -ffast-math).
+class ChargeSum {
+  double total = 0, lost = 0;
+
+public:
+  ChargeSum(double value = 0) noexcept : total(value) {}
+  operator double() const noexcept { return total + lost; }
+  ChargeSum &operator+=(double value) noexcept {
+    const double next = total + value;
+    lost += std::abs(total) >= std::abs(value) ? (total - next) + value : (value - next) + total;
+    total = next;
+    return *this;
+  }
+  ChargeSum &operator-=(double value) noexcept { return *this += -value; }
+};
 } // namespace ps

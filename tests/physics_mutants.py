@@ -124,6 +124,8 @@ one("P209", "P2 source finalization reverses external charge", "src/sources.cpp"
     "external_charge += birth.charge;", "external_charge -= birth.charge;", "hybrid")
 one("P210", "P2 source finalization reverses floating emission charge", "src/sources.cpp",
     "floating_charge.at(tag) += stored;", "floating_charge.at(tag) -= stored;", "physics")
+one("P211", "charge ledger drops the compensated low part", "include/talus/numeric.hpp",
+    "return total + lost;", "return total;", "verify")
 
 one("I101", "case physical time factor doubled", "src/case.cpp", '{"time",time}', '{"time",2*time}', "case")
 one("I102", "case file overrides the command line", "src/case.cpp", 'final[k]=v;origins[k]="command line";', 'if(!final.count(k))final[k]=v;origins[k]="command line";', "case")

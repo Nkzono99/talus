@@ -84,6 +84,8 @@ B≠0 では両半 step に Boris 型 Lorentz 更新を使う。新生粒子は�
 
 `q_electrode` は粒子の吸収収支であって、電極の誘導電荷や電源電流の全量ではない。
 検査する保存量は `Q_plasma + Q_surface + Q_electrode - Q_external = Q_initial`。
+電極・外部・浮遊導体の電荷の累計は `ChargeSum`（補正付きの和）で持つ。粒子 1 個の電荷は種ごとに一定なので、
+ただの倍精度の和では丸めが毎回同じ向きに出て、10 億回の出入りで 1e-8 までずれ、検査が正しい計算を止める。
 この総電荷収支と毎 step の Poisson solve は、Maxwell PIC の離散連続の式を満たす
 current deposition の代用にはならない。
 

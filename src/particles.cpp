@@ -573,8 +573,8 @@ double ParticleSet::surface_charge() const {
   return global_sum(q, mesh.comm);
 }
 std::map<int, double> ParticleSet::body_charges() const {
-  auto charges = floating_charge;
-  for (auto &body : charges) body.second = global_sum(body.second, mesh.comm);
+  std::map<int, double> charges;
+  for (const auto &body : floating_charge) charges[body.first] = global_sum(body.second, mesh.comm);
   return charges;
 }
 double ParticleSet::kinetic_energy() const {
