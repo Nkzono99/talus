@@ -64,11 +64,10 @@
 粒子と表面の相互作用、検証、適用限界までまとめた技術解説である。
 一般的なプラズマ物理と数値計算の知識を持ち、計算結果の物理的意味と近似の所在を
 確認したい読者を想定する。入力キーや操作手順は別の利用文書に委ね、本文では
-数式とアルゴリズムを説明する。実装との対応、確認した作業ツリー、文献の確認範囲は
-本原稿に付属する資料に記録する。
+数式とアルゴリズムを説明する。実装との対応は、付属の README に示す。
 
-本書は新しい物理実験や計算キャンペーンの報告ではない。検証の章で示す数値は
-既存の検証記録からの引用であり、本書の作成時に再実行した結果ではない。
+本書は新しい物理実験や計算キャンペーンの報告ではない。検証の章で示す数値は、
+実装の版ごとに実行する、解析解との比較の結果である。
 説明図には模式図と、生成した四面体メッシュの可視化を用いる。
 後者は幾何形状と要素分割の例であり、電場や粒子の計算結果ではない。
 実装された機能、暫定の近似、研究ケースごとに
@@ -106,8 +105,8 @@ Further options include periodic fields, finite-element/boundary-element couplin
 vacuum exterior, density-controlled reservoirs, and particle splitting and merging.
 The model excludes evolving electromagnetic fields, volume collisions, dielectric
 conduction, and dynamic mesh adaptation. This manuscript describes the implemented
-approximations, diagnostics, and convergence requirements. Numerical values quoted from
-existing verification records are not new simulation results.
+approximations, diagnostics, and convergence requirements. Quoted numerical values come
+from comparisons with analytic solutions that are run for each version of the code.
 
 \tableofcontents
 \listoffigures

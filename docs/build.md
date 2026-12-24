@@ -24,7 +24,7 @@ cmake --build build -j4
 - HDF5 が見つからないときは `-DHDF5_ROOT=/path/to/parallel-hdf5`
 - Intel のコンパイラでは、丸めと NaN の検査を守るため `-fp-model=precise` を自動で付ける。`-DTALUS_XHOST=ON` は、build した計算機の CPU に合わせた
   最適化（既定は OFF）
-- debug 版の PETSc は遅い。最適化した PETSc の作り方は [performance.md](performance.md#petsc-とコンパイラ)
+- debug 版の PETSc は遅い。最適化した PETSc の作り方は [performance.md](performance.md#最適化した-petsc)
 
 ## Python の道具
 
@@ -60,7 +60,7 @@ mpiexec -n 4 ./build/talus -mesh runs/sphere.msh -steps 40 -output runs/sphere
 
 - `scripts/kudpc_env.sh` を source すると、module と PETSc の場所がそろう。使う system と partition は `TALUS_KUDPC_SYSTEM`・`TALUS_KUDPC_PARTITION` で変える
 - MPI の実行は計算ノードで、`srun --mpi=pmi2` を使う
-- build と全テストは、1 つの割り当ての中でまとめて流せる（[verification.md](verification.md#kudpcでの全検証)）
+- build と全テストは、1 つの割り当ての中でまとめて流せる（[verification.md](verification.md#kudpc-での全検証)）
 
 `scripts/kudpc_check_job.py` は、渡したコマンドを batch job として投入し、終わるまで待つ（16 コア、60 分まで）。
 コマンドは `--workdir` の場所で動くので、path は絶対 path で渡す。
@@ -79,4 +79,3 @@ python3 scripts/kudpc_check_job.py --ranks 4 --threads 1 --minutes 10 --workdir 
 - 実行ファイルは `talus` と `talus-case`、Python は `import talus`、解析の command は `talusx`
 - 環境変数と CMake option の `PLASMASIM_*` は `TALUS_*` になった
 - 旧名の版が書いた HDF5 state はそのまま読める。格子の cache（`.talus-mesh-cache`）は作り直しになる
-- `docs/results/` の過去の記録と sha256 の一覧は、旧名のまま残してある

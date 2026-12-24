@@ -1,5 +1,5 @@
 #:schema ../schemas/talus.schema.json
-# C3 n002.opts の物理単位版。macro weight は比較用の規格化値を保持。
+# 月面の縦穴（5 m 角、深さ 20 m）が太陽風だけで帯電する例。箱は 16×16×160 m、地下 50 m。光電子なし。
 [particles]
 sort_every = 10
 

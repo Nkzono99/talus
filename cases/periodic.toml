@@ -1,5 +1,5 @@
 #:schema ../schemas/talus.schema.json
-# 旧 .opts と同じ規格化値。物理単位の例は cavity_*.toml を参照。
+# 全方向が周期の箱に 3 種の粒子と一様磁場を入れた例。規格化した単位で書いてある。
 [mesh]
 
 [[mesh.parts]]

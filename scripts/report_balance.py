@@ -17,7 +17,7 @@ def main():
     parser.add_argument("--verification-prefix", default="runs/lb_verify")
     parser.add_argument("--uneven-verification", type=Path)
     parser.add_argument("--sphere-comparison", type=Path)
-    parser.add_argument("--output", type=Path, default=Path("docs/results/load_balance.json"))
+    parser.add_argument("--output", type=Path, default=Path("runs/load_balance.json"))
     args = parser.parse_args()
     report = {"benchmark": {}, "verification": {}, "state_comparison":
               json.loads((args.benchmark / "state_comparison.json").read_text())}

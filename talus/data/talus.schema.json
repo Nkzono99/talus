@@ -103,7 +103,7 @@
           "type": "integer",
           "minimum": -2147483648,
           "maximum": 2147483647,
-          "description": "直接法を許可する自由度上限（0 は既存通り無制限）; default=0; normalized unit=none"
+          "description": "直接法を許可する自由度上限（0 は無制限）; default=0; normalized unit=none"
         }
       },
       "additionalProperties": false
@@ -789,7 +789,7 @@
         },
         "insert_feature_nodes": {
           "type": "boolean",
-          "description": "C3 の exact-wall 座標を挿入; default=false; normalized unit=none"
+          "description": "dx の格子点に乗らない壁の座標に節点を足す; default=false; normalized unit=none"
         },
         "boundaries": {
           "type": "object",
@@ -820,7 +820,7 @@
               },
               "kind": {
                 "type": "string",
-                "description": "ground/slab/rectangular_pit/trench/step/crater/boulder/obj/sphere/ellipsoid/cylinder/box; default=required; normalized unit=none"
+                "description": "ground/slab/rectangular_pit/cylindrical_pit/trench/step/crater/boulder/obj/sphere/ellipsoid/cylinder/box; default=required; normalized unit=none"
               },
               "generator": {
                 "type": "string",
@@ -1022,7 +1022,7 @@
         },
         "grid_in_metres": {
           "type": "boolean",
-          "description": "C3 と同じ物理座標で格子演算してから規格化（normalization 必須）; default=false; normalized unit=none"
+          "description": "m 単位で格子を作ってから規格化する（normalization 必須）; default=false; normalized unit=none"
         }
       },
       "additionalProperties": false
@@ -1269,11 +1269,11 @@
         },
         "surface_average_start": {
           "type": "number",
-          "description": "面平均開始時刻; default=0; normalized unit=time"
+          "description": "表面の窓平均を始める時刻（省略すると平均しない）; default=-1 (off); normalized unit=time"
         },
         "surface_average_start_s": {
           "type": "number",
-          "description": "面平均開始時刻; default=0; normalized unit=time"
+          "description": "表面の窓平均を始める時刻（省略すると平均しない）; default=-1 (off); normalized unit=time"
         },
         "surface_average_reset_every": {
           "type": "number",
@@ -1285,7 +1285,7 @@
         },
         "surface_flux_filter": {
           "type": "boolean",
-          "description": "表面電場 flux filter; default=true; normalized unit=none"
+          "description": "表面の法線電場を 1 回ならした値も出す; default=false; normalized unit=none"
         },
         "ema": {
           "type": "object",

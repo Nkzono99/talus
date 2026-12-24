@@ -1,5 +1,5 @@
 #:schema ../schemas/talus.schema.json
-# C3 pe002.opts の物理単位版。macro weight は比較用の規格化値を保持。
+# 月面の縦穴（5 m 角、深さ 20 m）に太陽風と、真上からの光による光電子（4.5 µA/m²、2.2 eV）を入れた例。箱は 16×16×160 m、地下 50 m。
 [particles]
 sort_every = 10
 
@@ -44,7 +44,7 @@ mass_me = 1.0
 
 [particles.species.distribution]
 number_density_cm3 = 0.0
-temperature = [0.22, 0.22, 0.22] # C3 の未ロード PE 分布を bitwise に保持（2.2 eV）
+temperature = [0.22, 0.22, 0.22] # 2.2 eV。初期には置かず、表面から出る粒子だけ
 
 [particles.species.sampling]
 ppc = 0

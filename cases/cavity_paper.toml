@@ -1,5 +1,5 @@
 #:schema ../schemas/talus.schema.json
-# C3 paper008.opts の物理単位版。macro weight は比較用の規格化値を保持。
+# 月面の縦穴（光電子なし）を、小さい箱（16×16×128 m、地下 30 m）で解く例。
 [particles]
 sort_every = 10
 
