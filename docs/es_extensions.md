@@ -96,6 +96,18 @@ Richardson–Dushman 則や仕事関数からの流束計算、材料の熱伝�
 外部面でのゼロ normal flux は自由表面電荷がない場合の自然境界であり、
 20に電荷を置くと対応する境界 load が加わる。
 
+### 帯電を速める倍率
+
+絶縁体の表面は、プラズマの時間よりずっと遅く帯電する。`-surface_charging_factor k`（ケースでは `surfaces.charging_factor`、既定 1）は、
+誘電体と浮遊導体が粒子から受け取る電荷と、放出で残す電荷の両方を k 倍して蓄える。EMSES の `grad_coef`（`grad_type = "constant"`、
+`smooth_coef = 1`）と同じ定義。固定電位の電極には掛けない。
+
+- 電流が 0 になる定常状態は k によらない。途中の時刻と経路は k で変わるので、時刻を k 倍して読み替えない
+- k が大きいと、1 step に増える電位が粒子の応答より速くなる。1 と比べて、使う k の影響を確かめる
+- 余分に蓄えた電荷 (k−1)·q は外から来たものとして `q_external` に入れ、`charge_defect` の検査は同じ厳しさで働く。
+  `surface.csv` と指数平均の流束は、粒子が運んだ量のまま
+- 再開のときに変えられる。速めて定常に近づけた state から `-surface_charging_factor 1` で続けると、残りを本来の速さで計算できる
+
 ## 一様固定磁場と時間積分
 
 `-magnetic_field Bx,By,Bz` を指定する。B の単位は `me/(e*t0)`。
@@ -174,7 +186,7 @@ Q_plasma + Q_surface + Q_electrode - Q_external = Q_initial
 sum(FEM load) = Q_plasma + Q_surface
 ```
 
-`Q_external` は流入で増え、流出で減る符号付き電荷。
+`Q_external` は流入で増え、流出で減る符号付き電荷。帯電の倍率を使うと、余分に蓄えた電荷もここに入る。
 `external_energy` は同じ意味の運動エネルギー流入出、`emitted_energy` は表面から
 新生した粒子の運動エネルギー、`reflection_heat` は反射時の損失、
 `absorbed_kinetic_energy` は吸収した運動エネルギー。

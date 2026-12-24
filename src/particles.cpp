@@ -394,7 +394,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
       p.random_state = rng.state();
       retry_particle();
     } else {
-      surface_transfer(p.cell, face, p.x, charge(p) * p.weight);
+      external_charge += surface_transfer(p.cell, face, p.x, charge(p) * p.weight);
       observables.record(c, face, p.species, absorbed_event, charge(p) * p.weight);
       if (boundary == 10 || boundary == 11)
         ++electrode_hits;

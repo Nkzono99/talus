@@ -682,6 +682,17 @@
     "description": "面の照明率を評価する固定標本数"
   },
   {
+    "option": "-surface_charging_factor",
+    "type": "real",
+    "default": "1",
+    "unit": "none",
+    "key": "surfaces.charging_factor",
+    "physical": "",
+    "section": "surfaces",
+    "modes": "new run; restart",
+    "description": "誘電体と浮遊導体の表面電荷の増分に掛ける倍率（帯電を速める。電極には掛けない）"
+  },
+  {
     "option": "-surface_<tag>_specular",
     "type": "real",
     "default": "tag=20: 1; otherwise 0",

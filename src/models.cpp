@@ -209,6 +209,8 @@ void Physics::validate() const {
     require(is_finite(body.second), "Nonfinite floating initial charge");
     require(!reservoir(body.first), "Floating conductor cannot be an inflow reservoir");
   }
+  require(is_finite(surface_charging_factor) && surface_charging_factor > 0,
+          "-surface_charging_factor must be positive");
   require(photo_shadow_samples >= 1 && photo_shadow_samples <= 1048577,
           "-photo_shadow_samples must be in [1,1048577]");
   require(!species.empty() && species.size() <= 1024, "nspecies must be in [1,1024]");
@@ -249,6 +251,7 @@ Physics read_physics(int ppc, double density, double ion_mass, double ion_temper
   PS_PETSC(ps::OptionsGetBool(nullptr, nullptr, "-photo_shadowing", &shadowing, nullptr));
   result.photo_shadowing = shadowing;
   result.photo_shadow_samples = integer("-photo_shadow_samples", 65);
+  result.surface_charging_factor = real("-surface_charging_factor", 1);
   char loading[32] = "equal";
   PS_PETSC(ps::OptionsGetString(nullptr, nullptr, "-init_weight", loading, sizeof(loading), nullptr));
   require(std::string(loading) == "equal" || std::string(loading) == "volume",
@@ -427,6 +430,9 @@ std::string Physics::options() const {
   out << "-init_weight " << (equal_weight ? "equal" : "volume") << '\n';
   out << "-photo_shadowing " << (photo_shadowing ? "true" : "false") << '\n'
       << "-photo_shadow_samples " << photo_shadow_samples << '\n';
+  // Written only when set, so that older checkpoints still round-trip.
+  if (surface_charging_factor != 1)
+    out << "-surface_charging_factor " << surface_charging_factor << '\n';
   if (!floating.empty()) {
     out << "-floating_tags ";
     bool first = true;

@@ -83,7 +83,10 @@ struct ParticleSet {
   void initialize(Physics model);
   void configure(Physics model);
   Particle create_particle(int cell, int species, const V3 &x, const V3 &v, double weight);
-  void surface_transfer(int cell, int face, const V3 &x, double charge);
+  // Stores surface_charging_factor times the charge carried to or from the surface and returns
+  // the excess. Serial callers add it to external_charge, which this must not touch: births call
+  // it from worker threads.
+  double surface_transfer(int cell, int face, const V3 &x, double carried);
   void emit_electrons(int cell, int face, const V3 &x, double remaining, double temperature,
                       std::uint64_t number, Random &, const Field *, std::vector<Flight> &,
                       SurfaceEvent kind = secondary_event);

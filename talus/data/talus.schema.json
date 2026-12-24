@@ -1126,6 +1126,10 @@
           "minimum": -2147483648,
           "maximum": 2147483647,
           "description": "面の照明率を評価する固定標本数; default=65; normalized unit=none"
+        },
+        "charging_factor": {
+          "type": "number",
+          "description": "誘電体と浮遊導体の表面電荷の増分に掛ける倍率（帯電を速める。電極には掛けない）; default=1; normalized unit=none"
         }
       },
       "additionalProperties": {

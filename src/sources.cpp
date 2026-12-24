@@ -143,16 +143,17 @@ void ParticleSet::initialize(Physics model) {
     }
   });
 }
-void ParticleSet::surface_transfer(int ci, int face, const V3 &x, double charge) {
+double ParticleSet::surface_transfer(int ci, int face, const V3 &x, double carried) {
   const auto &c = mesh.cells.at(ci);
+  if (c.boundary[face] == 10 || c.boundary[face] == 11) {
+    electrode_charge += carried;
+    return 0;
+  }
+  const double charge = physics.surface_charging_factor * carried;
   const auto body = floating_charge.find(c.boundary[face]);
   if (body != floating_charge.end()) {
     body->second += charge;
-    return;
-  }
-  if (c.boundary[face] == 10 || c.boundary[face] == 11) {
-    electrode_charge += charge;
-    return;
+    return charge - carried;
   }
   auto weights = c.barycentric(x);
   double sum = 0;
@@ -163,6 +164,7 @@ void ParticleSet::surface_transfer(int ci, int face, const V3 &x, double charge)
   require(sum > 0, "Invalid surface barycentric weights");
   for (int i = 0; i < 4; ++i)
     surface[ci][face][i] += charge * weights[i] / sum;
+  return charge - carried;
 }
 void ParticleSet::emit_electrons(int ci, int face, const V3 &x, double remaining,
                                  double temperature, std::uint64_t number, Random &rng,
@@ -178,7 +180,7 @@ void ParticleSet::emit_electrons(int ci, int face, const V3 &x, double remaining
   for (std::uint64_t i = 0; i < number; ++i) {
     auto p = create_particle(ci, law.emitted_species, x, incoming_velocity(s, inward, rng),
                              s.macro_weight);
-    surface_transfer(ci, face, x, -charge(p) * p.weight);
+    external_charge += surface_transfer(ci, face, x, -charge(p) * p.weight);
     emitted_energy += .5 * mass(p) * p.weight * dot(p.v, p.v);
     ++emitted;
     observables.record(c, face, law.emitted_species, kind, charge(p) * p.weight);
@@ -304,8 +306,12 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
         external_energy += birth.energy;
         ++injected;
       } else {
-        if (floating_charge.count(tag)) floating_charge.at(tag) += -birth.charge;
-        else if (tag == 10 || tag == 11) electrode_charge += -birth.charge;
+        if (tag == 10 || tag == 11) electrode_charge += -birth.charge;
+        else {
+          const double stored = physics.surface_charging_factor * -birth.charge;
+          if (floating_charge.count(tag)) floating_charge.at(tag) += stored;
+          external_charge += stored + birth.charge;
+        }
         emitted_energy += birth.energy;
         ++emitted;
       }

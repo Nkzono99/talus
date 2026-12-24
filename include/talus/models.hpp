@@ -43,6 +43,8 @@ struct WeightControl {
 struct Physics {
   WeightControl weights;
   bool equal_weight = true;
+  // Surface charge stored per unit of charge that arrives or leaves; > 1 shortens slow charging.
+  double surface_charging_factor = 1;
   bool photo_shadowing = true;
   int photo_shadow_samples = 65; // centroid plus 64 fixed equal-area strata
   std::vector<Species> species;
