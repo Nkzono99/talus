@@ -830,6 +830,10 @@
                 "type": "string",
                 "description": "materials の名前; default=unset; normalized unit=none"
               },
+              "epsilon_r": {
+                "type": "number",
+                "description": "この誘電体（ground と物体）の比誘電率; default=fields.epsilon_r; normalized unit=none"
+              },
               "center": {
                 "type": "array",
                 "items": {
@@ -1024,7 +1028,14 @@
       "properties": {
         "epsilon_r": {
           "type": "number",
-          "description": "比誘電率（全誘電体に共通）; default=4; normalized unit=none"
+          "description": "比誘電率（体積タグ 2。部品ごとの epsilon_r が無い誘電体すべて）; default=4; normalized unit=none"
+        },
+        "material_epsilon_r": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "体積タグ 3, 4, … の比誘電率（この順）; default=none; normalized unit=none"
         },
         "voltage_bottom": {
           "type": "number",

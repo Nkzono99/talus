@@ -262,6 +262,10 @@ void run_metadata(File &file, RunState &state) {
   state.top = real[3];
   state.initial_charge = real[4];
   require(real[5] == state.step * state.dt, "Checkpoint time mismatch");
+  // Absent when every dielectric shares /run/parameters[1], as in older states.
+  if (file.writing ? !state.field.material_epsilon.empty()
+                   : H5Lexists(file.file, "/run/material_epsilon", H5P_DEFAULT) > 0)
+    file.metadata("/run/material_epsilon", state.field.material_epsilon);
   std::vector<std::uint64_t> seed{state.physics.seed};
   file.metadata("/configuration/seed", seed);
   require(seed.size() == 1, "Invalid seed dataset");
@@ -883,7 +887,7 @@ Mesh read_mesh_state(const std::string &path, MPI_Comm comm) try {
     c.order = index(first + i);
     c.id = index(id[i]);
     c.material = material[i];
-    require(c.id >= 0 && c.id < mesh.global_cells && (c.material == 1 || c.material == 2),
+    require(c.id >= 0 && c.id < mesh.global_cells && valid_material(c.material),
             "Invalid checkpoint cell");
     for (int j = 0; j < 4; ++j) {
       c.vertex[j] = index(vertex[4 * i + j]);

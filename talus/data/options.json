@@ -250,7 +250,18 @@
     "physical": "",
     "section": "fields",
     "modes": "new run",
-    "description": "比誘電率（全誘電体に共通）"
+    "description": "比誘電率（体積タグ 2。部品ごとの epsilon_r が無い誘電体すべて）"
+  },
+  {
+    "option": "-material_epsilon",
+    "type": "reals",
+    "default": "none",
+    "unit": "none",
+    "key": "fields.material_epsilon_r",
+    "physical": "",
+    "section": "fields",
+    "modes": "new run",
+    "description": "体積タグ 3, 4, … の比誘電率（この順）"
   },
   {
     "option": "-voltage_bottom",
@@ -1901,6 +1912,17 @@
     "section": "geometry",
     "modes": "case",
     "description": "materials の名前"
+  },
+  {
+    "option": "",
+    "type": "real",
+    "default": "fields.epsilon_r",
+    "unit": "none",
+    "key": "mesh.parts.<i>.epsilon_r",
+    "physical": "",
+    "section": "geometry",
+    "modes": "case",
+    "description": "この誘電体（ground と物体）の比誘電率"
   },
   {
     "option": "",

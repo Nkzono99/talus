@@ -5,8 +5,13 @@
 #include <unordered_map>
 
 namespace ps {
-// Physical volume tags: 1 plasma, 2 dielectric. Surface tags: 10 lower
+// Physical volume tags: 1 plasma, 2 dielectric, 3.. dielectrics with their own
+// permittivity. Only a face between plasma and a dielectric is an interface;
+// two dielectrics in contact share an ordinary interior face. Surface tags: 10 lower
 // electrode, 11 upper electrode, 20 reflecting/zero-flux wall, 30 interface.
+constexpr int max_material = 999;
+inline bool valid_material(int m) { return m >= 1 && m <= max_material; }
+inline bool plasma_interface(int a, int b) { return (a == 1) != (b == 1); }
 struct RawCell {
   std::array<PetscInt, 4> v{};
   int material = 1;

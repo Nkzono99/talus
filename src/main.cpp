@@ -174,6 +174,7 @@ std::string validate_restart_options() {
                                      "-ion_temperature",
                                      "-magnetic_field",
                                      "-epsilon",
+                                     "-material_epsilon",
                                      "-dt",
                                      "-voltage_bottom",
                                      "-voltage_top",
@@ -360,6 +361,13 @@ int main(int argc, char **argv) {
       mesh_options.periodic[d] = static_cast<int>(periodic[d]);
     }
     ps::FieldOptions field_options = run.field;
+    {
+      std::array<PetscReal, ps::max_material> values{};
+      PetscInt count = values.size();
+      PetscBool set = PETSC_FALSE;
+      PS_PETSC(ps::OptionsGetRealArray(nullptr, nullptr, "-material_epsilon", values.data(), &count, &set));
+      if (set) field_options.material_epsilon.assign(values.begin(), values.begin() + count);
+    }
     field_options.neutralizing_background =
         flag("-neutralizing_background", field_options.neutralizing_background);
     field_options.free_space = flag("-free_space", field_options.free_space);
@@ -456,7 +464,7 @@ int main(int argc, char **argv) {
     }
     if (flag("-mesh_only")) {
       const std::vector<std::string> unused{"-steps", "-ppc", "-output_every", "-seed",
-          "-checkpoint_every", "-dt", "-epsilon", "-density", "-ion_mass", "-ion_temperature",
+          "-checkpoint_every", "-dt", "-epsilon", "-material_epsilon", "-density", "-ion_mass", "-ion_temperature",
           "-voltage_bottom", "-voltage_top", "-output", "-output_format", "-neutralizing_background",
           "-bem_max_faces", "-bem_matrix_free", "-periodic", "-distributed_mesh", "-nspecies",
           "-magnetic_field", "-surface_tags", "-init_weight", "-particle_sort_every", "-phase_every", "-halo_layers",
@@ -596,7 +604,10 @@ int main(int argc, char **argv) {
                  << "\ngrading=" << grading << "\ndielectric_generator=" << dielectric << '\n';
         config << "distributed_mesh=" << distributed_mesh << "\nmesh_state=" << mesh_state << '\n';
         config << "steps=" << steps << "\ndt=" << dt << "\nepsilon=" << eps
-               << "\nseed=" << particles.physics.seed
+               << "\nmaterial_epsilon=";
+        for (std::size_t i = 0; i < field_options.material_epsilon.size(); ++i)
+          config << (i ? "," : "") << field_options.material_epsilon[i];
+        config << "\nseed=" << particles.physics.seed
                << "\nrandom_algorithm=" << ps::random_algorithm << "\nphysics_options=physics.opts"
                << "\nvoltage_bottom=" << bottom << "\nvoltage_top=" << top
                << "\nperiodic=" << mesh.options.periodic[0] << ',' << mesh.options.periodic[1]

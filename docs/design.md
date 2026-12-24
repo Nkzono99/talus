@@ -106,6 +106,7 @@ Gmsh 2.2 ASCII (`gmsh geometry.geo -3 -format msh2`) を受け付ける。
 |---|---|---|
 | 1 | 3 | kinetic plasma、epsilon_r=1 |
 | 2 | 3 | dielectric、epsilon_r=`-epsilon` |
+| 3〜999 | 3 | 別の誘電率を持つ dielectric、epsilon_r=`-material_epsilon` の順。表面（30）になるのは plasma との境だけ |
 | 10 | 2 | phi=`-voltage_bottom`、粒子吸収 |
 | 11 | 2 | phi=`-voltage_top`、粒子吸収 |
 | 20 | 2 | 電場の zero normal flux、粒子反射 |

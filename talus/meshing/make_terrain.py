@@ -104,9 +104,10 @@ def _normalize_scene(path, raw):
         raise ValueError('domain.periodic: expected two booleans [x,y]')
     domain['periodic'] = [boolean(v, 'domain.periodic') for v in periodic]
     domain['top_tag'] = choice(d.get('top_tag', 11), (11, 50), 'domain.top_tag')
-    g = _table(raw.get('ground', {}), {'kind', 'eps_r', 'boundary_tag', 'bottom_tag'}, 'ground')
+    g = _table(raw.get('ground', {}), {'kind', 'eps_r', 'boundary_tag', 'bottom_tag', 'volume_tag'}, 'ground')
     ground = {'kind': choice(g.get('kind', 'dielectric'), ('dielectric', 'hole'), 'ground.kind'),
               'eps_r': _number(g.get('eps_r', 1.), 'ground.eps_r', True),
+              'volume_tag': int(g.get('volume_tag', 2)),
               'boundary_tag': hole_tag(g.get('boundary_tag', 20), 'ground.boundary_tag'),
               'bottom_tag': choice(g.get('bottom_tag', 10), (10, 20), 'ground.bottom_tag')}
     if ground['kind'] == 'dielectric' and 'boundary_tag' in g:
@@ -149,8 +150,8 @@ def _normalize_scene(path, raw):
                'rectangular_pit': {'size', 'depth', 'rim_radius'},
                'trench': {'size', 'depth', 'rim_radius'}, 'step': {'size', 'height'},
                'crater': {'radius', 'depth', 'rim_width', 'rim_height'},
-               'boulder': {'radius', 'radii', 'burial_fraction', 'contact_depth', 'material', 'boundary_tag', 'on'},
-               'obj': {'path', 'scale', 'rotation_deg', 'burial_fraction', 'contact_depth', 'material', 'boundary_tag', 'on'}}
+               'boulder': {'radius', 'radii', 'burial_fraction', 'contact_depth', 'material', 'boundary_tag', 'on', 'volume_tag'},
+               'obj': {'path', 'scale', 'rotation_deg', 'burial_fraction', 'contact_depth', 'material', 'boundary_tag', 'on', 'volume_tag'}}
     normalized, names = [], {}
     for i, f in enumerate(features):
         label = f'features[{i}]'
@@ -191,6 +192,7 @@ def _normalize_scene(path, raw):
         if shape in ('boulder', 'obj'):
             item['material'] = choice(f.get('material', 'dielectric'), ('dielectric', 'hole'), f'{name}.material')
             item['boundary_tag'] = hole_tag(f.get('boundary_tag', 10), f'{name}.boundary_tag')
+            item['volume_tag'] = int(f.get('volume_tag', 2))
             if item['material'] == 'dielectric' and 'boundary_tag' in f:
                 raise ValueError(f'{name}.boundary_tag requires material="hole"')
             item['burial_fraction'] = _number(f.get('burial_fraction', 0.), f'{name}.burial_fraction')
@@ -370,32 +372,36 @@ def build_occ(scene):
     occ.synchronize()
     domain_volumes = {v for dim, v in mapping[0] if dim == 3}
     mapped = [{v for dim, v in part if dim == 3} for part in mapping[1:]]
-    solid, holes, hole_tags = set(), set(), {}
+    solid, holes, hole_tags = {}, set(), {}
 
-    def assign(pieces, kind, tag):
+    # A buried object keeps its own permittivity below the ground surface.
+    def assign(pieces, kind, tag, material):
         if not pieces or not pieces <= domain_volumes:
             raise ValueError('terrain Boolean extends outside domain or lost a solid')
         if kind == 'dielectric':
-            solid.update(pieces)
+            solid.update(dict.fromkeys(pieces, material))
         else:
             holes.update(pieces)
             for surface in _surfaces(pieces):
                 hole_tags[surface] = tag
 
-    assign(set().union(*mapped[:len(ground)]), g['kind'], g['boundary_tag'])
+    assign(set().union(*mapped[:len(ground)]), g['kind'], g['boundary_tag'],
+           g.get('volume_tag', 2))
     offset = len(ground)
     body_surfaces = []
     for index, (f, entities) in enumerate(objects):
         pieces = set().union(*mapped[offset:offset + len(entities)])
-        assign(pieces, f['material'], f['boundary_tag'])
+        assign(pieces, f['material'], f['boundary_tag'], f.get('volume_tag', 2))
         if index in body_sizes:
             body_surfaces.append((sorted(_surfaces(pieces)), body_sizes[index]))
         offset += len(entities)
-    solid -= holes
-    plasma = domain_volumes - solid - holes
+    solid = {v: m for v, m in solid.items() if v not in holes}
+    plasma = domain_volumes - set(solid) - holes
     if not plasma:
         raise ValueError('terrain leaves no plasma volume')
-    materials = {1: sorted(plasma), 2: sorted(solid)}
+    materials = {1: sorted(plasma), 2: [], **{m: [] for m in sorted(set(solid.values()))}}
+    for v in sorted(solid):
+        materials[solid[v]].append(v)
     cad_volume = {str(m): sum(occ.getMass(3, v) for v in vs) for m, vs in materials.items()}
     if holes:
         occ.remove([(3, v) for v in holes], recursive=True)
@@ -409,7 +415,7 @@ def build_occ(scene):
     lateral = {0: [[], []], 1: [[], []]}
     for surface, mats in owners.items():
         if len(mats) == 2:
-            if len(set(mats)) == 2:
+            if (mats[0] == 1) != (mats[1] == 1):
                 groups[30].append(surface)
             continue
         if len(mats) != 1:

@@ -83,6 +83,26 @@ void validate_case_geometry(CaseConfig &c) {
     for(auto key:{"size","radii"})if(p->contains(key)){auto v=vec((*p)[key],{});require(v.size()==(feature&&kind!="boulder"?2:3),kind+": invalid dimension count");for(double x:v)require(x>0,"size/radii must be positive");}
     if(kind!="slab"&&kind!="ground") {auto center=vec((*p)["center"],{});require(center.size()==(feature?2:kind=="obj"?center.size():3)&&center.size()>=2&&center.size()<=3,"part.center requires 2 terrain or 3 body coordinates");}
   }
+  // Dielectrics with their own permittivity get volume tags 3, 4, ... in the
+  // order the distinct values appear; the others stay at tag 2 (fields.epsilon_r).
+  std::vector<double> epsilon;
+  if(parts)for(auto &node:*parts) {
+    auto &p=*node.as_table();if(!p.contains("epsilon_r"))continue;
+    const auto name=p["name"].value_or(std::string{}),kind=p["kind"].value_or(std::string{});
+    const double value=get(p,"epsilon_r",0);
+    require(is_finite(value)&&value>0,name+": epsilon_r must be positive");
+    require(p["surface_model"].value_or(std::string("insulator"))=="insulator",name+": epsilon_r requires surface_model insulator");
+    require(kind=="ground"||kind=="boulder"||kind=="obj"||kind=="sphere"||kind=="ellipsoid"||kind=="cylinder"||kind=="box",
+            name+": "+kind+" shapes the ground; set epsilon_r on the ground part"+(kind=="slab"?" or fields.epsilon_r":""));
+    auto found=std::find(epsilon.begin(),epsilon.end(),value);
+    if(found==epsilon.end())found=epsilon.insert(epsilon.end(),value);
+    p.insert_or_assign("volume_tag",3+static_cast<int>(found-epsilon.begin()));
+  }
+  if(!epsilon.empty()) {
+    std::ostringstream list;list<<std::setprecision(17);
+    for(double value:epsilon)list<<(list.tellp()>0?",":"")<<value;
+    c.options["-material_epsilon"]=list.str();c.data->applied_keys["-material_epsilon"]="mesh.parts.<i>.epsilon_r";
+  }
   if(ground&&parts) {
     std::string ground_name;
     for(auto &p:*parts)if((*p.as_table())["kind"]=="ground") {require(ground_name.empty(),"Only one ground part is supported");ground_name=(*p.as_table())["name"].value_or(std::string{});}
@@ -131,7 +151,7 @@ RawMesh case_kuhn(const toml::table &scene,bool validate_only) {
     const auto &p=*node.as_table();auto kind=p["kind"].value_or(std::string{});
     const auto model=p["surface_model"].value_or(std::string("insulator"));
     const auto tag=model=="conductor"?conductor++:20;
-    if(kind=="ground") {material=model=="insulator"?2:0;wall=tag;continue;}
+    if(kind=="ground") {material=model=="insulator"?p["volume_tag"].value_or(2):0;wall=tag;continue;}
     require(kind=="rectangular_pit"||kind=="trench"||kind=="step","Kuhn requires rectangular features");
     require(!p.contains("rotation")&&!p.contains("rim_radius"),"Kuhn features cannot rotate or round their rim");
     auto center=vec(p["center"],{}),size=vec(p["size"],{});

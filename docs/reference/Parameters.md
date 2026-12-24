@@ -42,7 +42,8 @@
 
 | PETSc option | TOML key / physical key | Type | Default | Unit | Modes | Description |
 |---|---|---|---|---|---|---|
-| -epsilon | fields.epsilon_r | real | 4 | none | new run | 比誘電率（全誘電体に共通） |
+| -epsilon | fields.epsilon_r | real | 4 | none | new run | 比誘電率（体積タグ 2。部品ごとの epsilon_r が無い誘電体すべて） |
+| -material_epsilon | fields.material_epsilon_r | reals | none | none | new run | 体積タグ 3, 4, … の比誘電率（この順） |
 | -voltage_bottom | fields.voltage_bottom / fields.voltage_bottom_v | real | 0 | potential | new run | 下面電極の固定電位 |
 | -voltage_top | fields.voltage_top / fields.voltage_top_v | real | 0 | potential | new run | 上面電極の固定電位 |
 | -periodic | particles.boundary.periodic | ints | 0,0,0 | none | new run | x/y/z の周期フラグ |
@@ -254,6 +255,7 @@
 | — | mesh.parts.<i>.generator | string | auto | none | case | auto/gmsh/builtin（単純物体と平坦地表は builtin、複雑地形は gmsh） |
 | — | mesh.parts.<i>.surface_model | string | insulator | none | case | insulator / conductor / wall |
 | — | mesh.parts.<i>.material | string | unset | none | case | materials の名前 |
+| — | mesh.parts.<i>.epsilon_r | real | fields.epsilon_r | none | case | この誘電体（ground と物体）の比誘電率 |
 | — | mesh.parts.<i>.center / mesh.parts.<i>.center_m | reals | 0,0,0 | length | case | 中心座標（地形は x,y; 単純物体は x,y,z） |
 | — | mesh.parts.<i>.size / mesh.parts.<i>.size_m | reals | required for box/pit | length | case | 各方向の辺長 |
 | — | mesh.parts.<i>.radii / mesh.parts.<i>.radii_m | vector | required for ellipsoid | length | case | 楕円体の半径 |

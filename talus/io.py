@@ -215,7 +215,9 @@ class StateReader:
             flags, params = f["run/schema_step_flags"][()], f["run/parameters"][()]
             return {"schema": int(flags[0]), "step": int(flags[1]), "time": float(params[5]),
                     "dt": float(params[0]), "epsilon": float(params[1]),
-                    "voltage_bottom": float(params[2]), "voltage_top": float(params[3])}
+                    "voltage_bottom": float(params[2]), "voltage_top": float(params[3]),
+                    "material_epsilon": ([float(x) for x in f["run/material_epsilon"][()]]
+                                         if "run/material_epsilon" in f else [])}
 
     def physics(self):
         if not self.has("configuration/physics_options"):

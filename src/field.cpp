@@ -28,7 +28,16 @@ PetscInt Field::dof(PetscInt gid) const {
 Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)> &bc,
              FieldOptions opts)
     : mesh(m), eps_solid(eps), options(opts) {
-  require(is_finite(eps) && eps > 0, "Dielectric relative permittivity must be positive");
+  permittivity = {1, 1, eps};
+  permittivity.insert(permittivity.end(), options.material_epsilon.begin(), options.material_epsilon.end());
+  for (double value : permittivity)
+    require(is_finite(value) && value > 0, "Dielectric relative permittivity must be positive");
+  int highest = 1;
+  for (const auto &c : mesh.cells) highest = std::max(highest, c.material);
+  // Collective: every rank must throw, or the others would wait in PETSc.
+  highest = static_cast<int>(global_max(highest, mesh.comm));
+  require(highest < static_cast<int>(permittivity.size()),
+          "No relative permittivity for volume tag " + std::to_string(highest) + "; set -material_epsilon");
   for (const auto &body : options.floating) {
     require(valid_floating_tag(body.first), "Floating tag collides with a reserved tag");
     require(is_finite(body.second), "Nonfinite floating initial charge");

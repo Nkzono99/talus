@@ -84,13 +84,16 @@ def _normalize_scene(path, scene):
                 or obj["shape"] not in params):
             raise ValueError(f"{label}.shape must be one of {sorted(params)}")
         shape = obj["shape"]
-        _table(obj, {"name", "shape", "position", "scale", "rotation_deg", "surface_size", "surface_model", "boundary_tag"}
+        _table(obj, {"name", "shape", "position", "scale", "rotation_deg", "surface_size", "surface_model", "boundary_tag",
+                     "volume_tag"}
                | params[shape], label)
         name = obj.get("name", f"object_{index}")
         if not isinstance(name, str) or not name.strip() or name in names:
             raise ValueError(f"{label}.name must be a unique, nonempty string")
         names.add(name)
         item = {"name": name, "shape": shape}
+        if 'volume_tag' in obj:
+            item['volume_tag'] = int(obj['volume_tag'])
         if obj.get('surface_model','insulator') != 'insulator':
             if obj['surface_model'] not in ('wall','conductor'):
                 raise ValueError(f'{label}: invalid surface_model')
@@ -229,24 +232,29 @@ def _build(scene):
     if not interface <= plasma_boundary:
         raise ValueError("every dielectric surface must border plasma; cavities/nested shells are unsupported")
     exterior = plasma_boundary - interface
-    dielectric=set(solid);hole_volume=0.
+    dielectric={v:2 for v in solid};hole_volume=0.
     groups = {10: [], 11: [], 20: [], 30: sorted(interface), 50: []}
     offset=0
     for obj,original,info in zip(scene['objects'],objects,details):
         volumes=set().union(*pieces[offset:offset+len(original)]);offset+=len(original)
         if obj.get('surface_model','insulator')!='insulator':
-            dielectric-=volumes
+            for v in volumes:del dielectric[v]
             surfaces=_surfaces(volumes)
             groups[30]=sorted(set(groups[30])-surfaces)
             groups.setdefault(obj['boundary_tag'],[]).extend(sorted(surfaces))
             hole_volume+=info['reference_volume']
+        else:
+            dielectric.update(dict.fromkeys(volumes,obj.get('volume_tag',2)))
+    materials={1:sorted(plasma),2:[],**{m:[] for m in sorted(set(dielectric.values()))}}
+    for v in sorted(dielectric):materials[dielectric[v]].append(v)
     for surface in sorted(exterior):
         z = occ.getCenterOfMass(2, surface)[2]
         tag = (50 if scene["domain"]["boundary"] == "open" else
                10 if abs(z - lo[2]) < tolerance else 11 if abs(z - hi[2]) < tolerance else 20)
         groups[tag].append(surface)
-    for dim, tag, entities, name in [(3, 1, sorted(plasma), "plasma"), (3, 2, sorted(dielectric), "dielectric")]:
-        if entities:gmsh.model.addPhysicalGroup(dim, entities, tag, name)
+    for tag, entities in materials.items():
+        name = {1: "plasma", 2: "dielectric"}.get(tag, f"dielectric_{tag}")
+        if entities:gmsh.model.addPhysicalGroup(3, entities, tag, name)
     for tag, surfaces in groups.items():
         if surfaces:
             gmsh.model.addPhysicalGroup(2, surfaces, tag)
@@ -270,7 +278,7 @@ def _build(scene):
     minimum = gmsh.model.mesh.field.add("Min")
     gmsh.model.mesh.field.setNumbers(minimum, "FieldsList", fields)
     gmsh.model.mesh.field.setAsBackgroundMesh(minimum)
-    return details, {1: sorted(plasma), 2: sorted(dielectric)}, groups
+    return details, materials, groups
 
 
 def _measure(scene, materials, details, groups):

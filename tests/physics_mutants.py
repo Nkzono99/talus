@@ -154,3 +154,6 @@ one("I2C06", "builtin ground contact roundoff not merged", "src/case_builtin.cpp
 one("Z29", "builtin smoothing moves interface points", "src/case_builtin.cpp", 'if(a<0||(reference_points[v][a]>=b.lower[a]&&reference_points[v][a]<=b.upper[a]))continue;', 'if(a<0||(reference_points[v][a]>=b.lower[a]&&reference_points[v][a]<=b.upper[a])){}', "builtin")
 one("Z30", "builtin smoothing ignores fixed planes", "src/case_builtin.cpp", 'for(int a=0;a<3;++a)if(fixed[a])p[a]=start[a];raw.points[v]=p;', 'raw.points[v]=p;', "builtin")
 one("Z31", "builtin smoothing accepts non-improving moves", "src/case_builtin.cpp", 'if(score>best+1e-10){best=score;selected=p;changed=true;}', 'if(score>0){best=score;selected=p;changed=true;}', "builtin")
+one("P01", "contact of two dielectrics treated as a plasma surface", "include/talus/mesh.hpp", "return (a == 1) != (b == 1);", "return a != b;", "verify")
+one("P02", "own permittivity of a volume tag replaced by the common one", "src/field.cpp", "permittivity.insert(permittivity.end(), options.material_epsilon.begin(), options.material_epsilon.end());", "permittivity.resize(3 + options.material_epsilon.size(), eps);", "verify")
+one("P03", "builtin contact of two dielectrics tagged as a surface", "src/case_builtin.cpp", "phase(material(a))!=phase(material(b))", "material(a)!=material(b)", "builtin")

@@ -15,6 +15,7 @@ struct FieldOptions {
   std::map<int, double> reservoir_potential{};
   std::vector<int> reservoir_tags{};
   bool warm_start = false; // Runtime solver policy; appended to preserve aggregate initializers.
+  std::vector<double> material_epsilon{}; // Relative permittivity of volume tags 3, 4, ...
 };
 class Exterior;
 class Field {
@@ -43,6 +44,7 @@ public:
   std::vector<std::array<double, 4>> plasma_load;
   std::vector<PetscInt> fixed;
   double eps_solid;
+  std::vector<double> permittivity; // by volume tag
   FieldOptions options;
   bool singular = false;
   double neutralizing_charge = 0;
@@ -53,7 +55,7 @@ public:
   ~Field();
   Field(const Field &) = delete;
   Field &operator=(const Field &) = delete;
-  double epsilon(const Cell &c) const { return c.material == 2 ? eps_solid : 1.; }
+  double epsilon(const Cell &c) const { return permittivity[c.material]; }
   void clear_load();
   // Set volume=false for a prescribed surface sheet (not part of plasma RHS).
   void add(const Cell &c, const std::array<double, 4> &q, bool volume = true);

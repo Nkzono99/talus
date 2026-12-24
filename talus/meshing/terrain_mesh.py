@@ -195,11 +195,12 @@ def measure(points, tets, materials, triangles, tags, minimum):
         raise ValueError(f'minimum SICN {qmin:.6g} is below mesh.min_sicn={minimum:g}; refine the mesh')
     x = points[triangles]
     areas = np.linalg.norm(np.cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0]), axis=1) / 2
+    present = sorted({1, 2} | set(np.unique(materials).tolist()))
     return {'nodes': len(points), 'tets': len(tets),
             'plasma_tets': int(np.count_nonzero(materials == 1)),
-            'solid_tets': int(np.count_nonzero(materials == 2)), 'tris': len(triangles),
-            'tetrahedra': {str(m): int(np.count_nonzero(materials == m)) for m in (1, 2)},
-            'volume': {str(m): float(volumes[materials == m].sum()) for m in (1, 2)},
+            'solid_tets': int(np.count_nonzero(materials != 1)), 'tris': len(triangles),
+            'tetrahedra': {str(m): int(np.count_nonzero(materials == m)) for m in present},
+            'volume': {str(m): float(volumes[materials == m].sum()) for m in present},
             'plasma_volume': float(volumes[materials == 1].sum()), 'min_sicn': qmin,
             'tag_areas': {str(t): float(areas[tags == t].sum()) for t in np.unique(tags)},
             'boundary_triangles': {str(t): int(np.count_nonzero(tags == t)) for t in np.unique(tags)}}
