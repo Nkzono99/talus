@@ -62,6 +62,7 @@ PS_OPTION("-reservoir_<tag>_max_scale", "real", "100", "none", "particles.reserv
 PS_OPTION("-surface_tags", "ints", "10,11,20,30,50", "tags", "surfaces.names", "", "surfaces", "new run", "設定を読む表面名")
 PS_OPTION("-photo_shadowing", "bool", "true", "none", "surfaces.shadowing", "", "surfaces", "new run", "方向付き光源の幾何学的な影")
 PS_OPTION("-photo_shadow_samples", "int", "65", "none", "surfaces.shadow_samples", "", "surfaces", "new run", "面の照明率を評価する固定標本数")
+PS_OPTION("-surface_charging_factor", "real", "1", "none", "surfaces.charging_factor", "", "surfaces", "new run; restart", "誘電体と浮遊導体の表面電荷の増分に掛ける倍率（帯電を速める。電極には掛けない）")
 PS_OPTION("-surface_<tag>_specular", "real", "tag=20: 1; otherwise 0", "none", "surfaces.<name>.specular", "", "surface laws", "new run; named surface present", "鏡面反射確率")
 PS_OPTION("-surface_<tag>_diffuse", "real", "0", "none", "surfaces.<name>.diffuse", "", "surface laws", "new run; named surface present", "Lambert 拡散反射確率")
 PS_OPTION("-surface_<tag>_backscatter", "real", "0", "none", "surfaces.<name>.backscatter", "", "surface laws", "new run; named surface present", "逆方向散乱確率")

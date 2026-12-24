@@ -123,7 +123,9 @@ one("P208", "P2 parallel migration bucket copies the wrong particle", "src/parti
 one("P209", "P2 source finalization reverses external charge", "src/sources.cpp",
     "external_charge += birth.charge;", "external_charge -= birth.charge;", "hybrid")
 one("P210", "P2 source finalization reverses floating emission charge", "src/sources.cpp",
-    "floating_charge.at(tag) += -birth.charge;", "floating_charge.at(tag) -= -birth.charge;", "physics")
+    "floating_charge.at(tag) += stored;", "floating_charge.at(tag) -= stored;", "physics")
+one("P211", "charge ledger drops the compensated low part", "include/talus/numeric.hpp",
+    "return total + lost;", "return total;", "verify")
 
 one("I101", "case physical time factor doubled", "src/case.cpp", '{"time",time}', '{"time",2*time}', "case")
 one("I102", "case file overrides the command line", "src/case.cpp", 'final[k]=v;origins[k]="command line";', 'if(!final.count(k))final[k]=v;origins[k]="command line";', "case")
@@ -157,6 +159,8 @@ one("Z31", "builtin smoothing accepts non-improving moves", "src/case_builtin.cp
 one("P01", "contact of two dielectrics treated as a plasma surface", "include/talus/mesh.hpp", "return (a == 1) != (b == 1);", "return a != b;", "verify")
 one("P02", "own permittivity of a volume tag replaced by the common one", "src/field.cpp", "permittivity.insert(permittivity.end(), options.material_epsilon.begin(), options.material_epsilon.end());", "permittivity.resize(3 + options.material_epsilon.size(), eps);", "verify")
 one("P03", "builtin contact of two dielectrics tagged as a surface", "src/case_builtin.cpp", "phase(material(a))!=phase(material(b))", "material(a)!=material(b)", "builtin")
+one("P04", "charging factor ignored where a particle meets the surface", "src/sources.cpp", "const double charge = physics.surface_charging_factor * carried;", "const double charge = carried;")
+one("P05", "charging factor ignored for births on a floating body", "src/sources.cpp", "const double stored = physics.surface_charging_factor * -birth.charge;", "const double stored = -birth.charge;", "floating")
 # The vector kernels run by default where the CPU has AVX-512; elsewhere these survive.
 one("V01", "vector walk overshoots a crossed face", "src/particle_kernels.cpp", "const __m512d part = _mm512_mul_pd(_mm512_min_pd(fraction, one), f.remaining);", "const __m512d part = f.remaining;", "verify")
 one("V02", "vector deposition without shape weights", "src/particle_kernels.cpp", "w[i] = _mm512_mul_pd(q, w[i]);", "w[i] = _mm512_mul_pd(q, _mm512_set1_pd(.25));", "verify")

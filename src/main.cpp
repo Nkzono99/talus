@@ -156,7 +156,7 @@ std::string validate_restart_options() {
   overrides << "restart_cli_options=" << cli << '\n';
   const std::set<std::string> diagnostic{"-surface_average_start", "-surface_average_reset_every",
       "-ema_tau", "-ema_start", "-ema_every",
-      "-surface_flux_filter", "-output", "-output_every", "-checkpoint_every", "-output_format", "-phase_every"};
+      "-surface_flux_filter", "-surface_charging_factor", "-output", "-output_every", "-checkpoint_every", "-output_format", "-phase_every"};
   const std::set<std::string> frozen{"-n",
                                      "-mesh",
                                      "-mesh_state",
@@ -329,6 +329,9 @@ int main(int argc, char **argv) {
     if (!restart.empty()) {
       restart_overrides = validate_restart_options();
       run = ps::read_run_state(restart, PETSC_COMM_WORLD);
+      run.physics.surface_charging_factor =
+          real_option("-surface_charging_factor", run.physics.surface_charging_factor);
+      run.physics.validate();
     }
     const int initial_step = run.step;
     const int particle_sort_every = int_option("-particle_sort_every", 0);

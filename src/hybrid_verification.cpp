@@ -219,7 +219,7 @@ void source_order(MPI_Comm comm) {
   // In this fixture inflow is at z=1 and emission at z=0. Reconstruct scalar
   // charge ledgers from the canonical birth stream, independently of source
   // finalization; parallel workers must not change the addition order.
-  double external = 0, electrode = 0;
+  ChargeSum external, electrode;
   for (const auto &p : serial.particles) {
     if (p.x[2] > .5) external += serial.charge(p) * p.weight;
     else electrode += -serial.charge(p) * p.weight;

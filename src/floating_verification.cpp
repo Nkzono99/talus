@@ -167,6 +167,7 @@ void plane(MPI_Comm comm, const std::string &directory) {
   physics.surfaces[12].emitted_species = 0;
   physics.surfaces[12].photo_flux = 1;
   physics.surfaces[12].thermal_flux = 1;
+  physics.surface_charging_factor = 2; // Every charge the body collects or emits counts twice.
   ParticleSet p(m); p.configure(physics);
   p.deposit(f); f.solve();
   check(std::abs(f.floating_potential.at(12) - .3) < 2e-10,
@@ -178,8 +179,16 @@ void plane(MPI_Comm comm, const std::string &directory) {
   check(std::abs(f.floating_potential.at(12) - .7) < 2e-10,
         "adjacent plasma nodal loads contribute to merged row", comm);
   // Actual surface-transfer paths, including emitted particles; no nodal sheet.
+  const double initial = p.plasma_charge() + p.surface_charge();
   p.advance(f, .02, 1);
   p.deposit(f); f.solve(); p.finish_step(f);
+  check(global_sum(double(p.emitted), comm) > 0 &&
+            std::abs(p.plasma_charge() + p.surface_charge() + global_sum(p.electrode_charge, comm) -
+                     global_sum(p.external_charge, comm) - initial) < 1e-11,
+        "accelerated body charge is accounted as external", comm);
+  // Half of what the body gained came with particles, the other half is the excess.
+  check(std::abs(global_sum(p.external_charge, comm) - (p.body_charges().at(12) - .3) / 2) < 1e-11,
+        "births on a floating body count twice", comm);
   bool collection_sign = true, emission_sign = true;
   for (std::size_t ci = 0; ci < m.cells.size(); ++ci)
     for (int face = 0; face < 4; ++face) if (m.cells[ci].boundary[face] == 12) {
@@ -188,13 +197,13 @@ void plane(MPI_Comm comm, const std::string &directory) {
       const double before = p.floating_charge.at(12);
       p.surface_transfer(ci, face, x, -.001);
       const double collected = p.floating_charge.at(12);
-      collection_sign = collection_sign && std::abs(collected - before + .001) < 1e-14;
+      collection_sign = collection_sign && std::abs(collected - before + .002) < 1e-14;
       std::vector<Flight> born;
       p.emit_electrons(ci, face, x, 0, 1, 1, rng, nullptr, born);
       double emitted_charge = 0;
       for (const auto &particle : born) emitted_charge += p.charge(particle) * particle.weight;
       emission_sign = emission_sign &&
-          std::abs(p.floating_charge.at(12) - collected + emitted_charge) < 1e-14;
+          std::abs(p.floating_charge.at(12) - collected + 2 * emitted_charge) < 1e-14;
       p.particles.insert(p.particles.end(), born.begin(), born.end());
     }
   // Check each transfer before their charges can cancel. The field-flux check
@@ -221,7 +230,8 @@ void plane(MPI_Comm comm, const std::string &directory) {
   auto next = read_mesh_state(path, comm);
   Field rf(next, 1, {}, restored.field);
   ParticleSet rp(next); rp.configure(restored.physics); restore_state(path, rp, rf);
-  check(std::abs(rp.body_charges().at(12) - p.body_charges().at(12)) < 1e-14 &&
+  check(restored.physics.surface_charging_factor == 2 &&
+        std::abs(rp.body_charges().at(12) - p.body_charges().at(12)) < 1e-14 &&
         std::abs(rf.floating_potential.at(12) - f.floating_potential.at(12)) < 2e-10,
         "checkpoint charge and potential", comm);
   rp.deposit(rf); rf.solve();

@@ -37,6 +37,7 @@ mpiexec -n 2 ./build/talus -restart runs/driven_charging/state_00000100.h5 -step
 
 - 物理の設定は state から読むので、元のケースは渡さない。`-steps` は通算の step 数
 - 同じ rank 数なら、続きはビット単位で同じになる。rank 数を変えると、始める前に負荷を分け直し、差は丸めの程度になる
-- 途中で変えられるのは、solver、平均、表面の診断、出力の設定（[weight_control.md](weight_control.md)）
+- 途中で変えられるのは、solver、平均、表面の診断、出力の設定（[weight_control.md](weight_control.md)）と、
+  帯電の倍率 `-surface_charging_factor`（[es_extensions.md](es_extensions.md)）
 - 表面と粒子を引き継がず、格子だけを使い直すなら `-mesh_state FILE`（[hybrid_parallel.md](hybrid_parallel.md)）
 - 乱数を PCG64 に替える前（schema v1）の state からは再開できない（[random_numbers.md](random_numbers.md)）
