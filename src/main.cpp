@@ -193,7 +193,7 @@ std::string validate_restart_options() {
     }
     ps::require(!frozen.count(token) && token.rfind("-species_", 0) != 0 &&
                     token.rfind("-surface_", 0) != 0 && token.rfind("-floating_", 0) != 0 &&
-                    token.rfind("-reservoir_", 0) != 0 && token.rfind("-weight_", 0) != 0,
+                    token.rfind("-reservoir_", 0) != 0 && token.rfind("-sheath_", 0) != 0 && token.rfind("-weight_", 0) != 0,
                 "Restart restores mesh and physical parameters; remove override " + token);
   }
   return overrides.str();
@@ -249,6 +249,13 @@ int main(int argc, char **argv) {
       const auto directory = string_option("-verify_directory", "runs/reservoir-verification");
       verification_options(allow_unused, true, false);
       ps::verify_reservoirs(PETSC_COMM_WORLD, directory);
+      PetscFinalize();
+      return 0;
+    }
+    if (flag("-verify_sheath")) {
+      const auto directory = string_option("-verify_directory", "runs/sheath-verification");
+      verification_options(allow_unused, true, false);
+      ps::verify_sheath(PETSC_COMM_WORLD, directory);
       PetscFinalize();
       return 0;
     }
@@ -446,6 +453,15 @@ int main(int argc, char **argv) {
         voltage = *r.potential;
       }
     }
+    if (const int tag = physics.sheath_tag()) {
+      PetscBool top_set = PETSC_FALSE, bottom_set = PETSC_FALSE;
+      PS_PETSC(ps::OptionsHasName(nullptr, nullptr, "-voltage_top", &top_set));
+      PS_PETSC(ps::OptionsHasName(nullptr, nullptr, "-voltage_bottom", &bottom_set));
+      ps::require(!(tag == 11 && top_set) && !(tag == 10 && bottom_set),
+                  "The outer sheath sets the potential of its plane; remove the voltage of that surface");
+      field_options.plane_tag = tag;
+      field_options.reservoir_potential[tag] = 0; // replaced once the outer solution is known
+    }
     run.dt = dt;
     run.epsilon = eps;
     run.bottom = bottom;
@@ -483,6 +499,7 @@ int main(int argc, char **argv) {
       while (names >> name)
         if (name.rfind("-species_", 0) == 0 || name.rfind("-balance_", 0) == 0 ||
             name.rfind("-floating_", 0) == 0 || name.rfind("-reservoir_", 0) == 0 || name.rfind("-weight_", 0) == 0 ||
+            name.rfind("-sheath_", 0) == 0 ||
             (name.rfind("-surface_", 0) == 0 && name != "-surface_amplitude" && name != "-surface_tags"))
           ignored_options.push_back(name);
       validate_unused_options(allow_unused, ignored_options);
@@ -551,9 +568,10 @@ int main(int argc, char **argv) {
       validate_unused_options(allow_unused, ignored_options);
       ps::ParticleSet particles(mesh);
       particles.observables.options = run.surface;
-      if (restart.empty())
+      if (restart.empty()) {
         particles.initialize(physics);
-      else {
+        if (particles.sheath) particles.sheath->start();
+      } else {
         particles.configure(physics);
         ps::restore_state(restart, particles, field);
         particles.observables.override_options(run.surface, initial_step * dt);
@@ -575,6 +593,7 @@ int main(int argc, char **argv) {
       else
         initial_balance.before = initial_balance.after = ps::load_stats(mesh, particles, balance);
       particles.deposit(field);
+      if (particles.sheath) field.set_plane_potential(particles.sheath->potential());
       // Preserve the checkpoint field exactly. Re-solving here perturbs the
       // warm-start trajectory and prevents bit-identical same-rank continuation.
       if (restart.empty()) field.solve();
@@ -582,7 +601,7 @@ int main(int argc, char **argv) {
       const double setup_seconds = ps::global_max(MPI_Wtime() - start, mesh.comm);
       if (rank == 0)
         std::filesystem::create_directories(output);
-      std::ofstream diagnostic, balance_log, surface_log, reservoir_log, phase_log;
+      std::ofstream diagnostic, balance_log, surface_log, reservoir_log, phase_log, sheath_log, spectrum_log;
       std::uint64_t rebalances = initial_balance.changed ? 1 : 0;
       std::uint64_t moved_cells = initial_balance.moved_cells,
                     moved_particles = initial_balance.moved_particles;
@@ -658,6 +677,18 @@ int main(int argc, char **argv) {
           reservoir_log << std::setprecision(17)
                         << "step,time,tag,species,updates,sample_time,measured_density,target_density,log_scale,flux_scale,layer_volume,saturated\n";
         }
+        if (particles.sheath) {
+          sheath_log.open(output + "/sheath.csv");
+          spectrum_log.open(output + "/sheath_spectrum.csv");
+          sheath_log << std::setprecision(17);
+          spectrum_log << std::setprecision(17);
+          particles.sheath->csv_header(sheath_log);
+          particles.sheath->spectrum_header(spectrum_log);
+          if (restart.empty()) particles.sheath->csv(sheath_log, initial_step * dt);
+          ps::require(sheath_log.flush() && spectrum_log.flush(), "Cannot write outer sheath diagnostics CSV");
+          std::cout << "outer sheath: plane at height " << particles.sheath->height() << ", potential "
+                    << particles.sheath->potential() << '\n';
+        }
         if (phase_every > 0) {
           phase_log.open(output + "/phases.csv");
           ps::require(bool(phase_log), "Cannot write phase times CSV");
@@ -720,6 +751,11 @@ int main(int argc, char **argv) {
           field.solve();
           solve_time = ps::global_max(MPI_Wtime() - start, mesh.comm);
           particle_diagnostics = particles.finish_step(field);
+          if (particles.sheath && particles.sheath->end_step(field, step, dt) && rank == 0) {
+            particles.sheath->csv(sheath_log, step * dt);
+            particles.sheath->spectrum(spectrum_log);
+            ps::require(sheath_log.flush() && spectrum_log.flush(), "Outer sheath diagnostics write failed");
+          }
           {
             const ps::PhaseScope scope(ps::Phase::sample);
             particles.observables.sample(field, particles, step * dt, dt);

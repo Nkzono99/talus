@@ -36,10 +36,26 @@ public:
     if (++pending == 1048576)
       carry();
   }
+  using Limbs = std::array<std::uint64_t, 68>;
+  // The exact sum, for a reduction of many sums at once and for a checkpoint. Limbs of
+  // different ranks may be added before they are read back.
+  const Limbs &limbs() {
+    carry();
+    return limb;
+  }
+  static WeightSum from(const Limbs &values) {
+    WeightSum result;
+    result.limb = values;
+    result.carry();
+    return result;
+  }
   double global(MPI_Comm comm) {
     carry();
     MPI_Allreduce(MPI_IN_PLACE, limb.data(), static_cast<int>(limb.size()), MPI_UINT64_T, MPI_SUM,
                   comm);
+    return value();
+  }
+  double value() {
     carry();
     int top = static_cast<int>(32 * limb.size()) - 1;
     const auto bit = [&](int i) { return (limb[i / 32] >> (i % 32)) & 1; };

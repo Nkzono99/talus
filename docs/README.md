@@ -10,7 +10,7 @@
 | [cases.md](cases.md) | ケース（TOML）の書き方。例、単位、設定の優先順位、確かめ方 |
 | [geometry.md](geometry.md) | 地面、穴、物体の形と、格子の作り方・細かさ |
 | [plasma.md](plasma.md) | 粒子種、初期の配置、磁場、周期境界、自由空間境界 |
-| [reservoirs.md](reservoirs.md) | 境界からの流入、上流の電位と密度、1 次元シースの解からの設定 |
+| [reservoirs.md](reservoirs.md) | 境界からの流入、上流の電位と密度、外側の 1 次元シースとの接合 |
 | [surfaces.md](surfaces.md) | 吸収・反射・電子の放出、光の影、帯電を速める倍率、浮遊導体 |
 
 ## 結果を見る

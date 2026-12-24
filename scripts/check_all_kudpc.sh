@@ -3,6 +3,7 @@
 #   sbatch -p PARTITION -t 0:40:00 --rsc p=32:t=1:c=1 -o LOG scripts/check_all_kudpc.sh REPOSITORY WORKDIR [COMMIT] [ctest options]
 # COMMIT (default HEAD) is unpacked into WORKDIR, so edits in the repository do not leak into the run.
 # TALUS_PYTHON: Python with numpy, h5py, matplotlib, jsonschema and gmsh. TALUS_FIXTURES, PETSC_DIR: optional.
+# TALUS_SHEATH_MODEL: source tree of sheath-model, for the outer sheath and its tests; optional.
 set -euo pipefail
 usage="Usage: sbatch ... scripts/check_all_kudpc.sh REPOSITORY WORKDIR [COMMIT] [ctest options]"
 repo=${1:?$usage}; work=${2:?$usage}; commit=${3:-HEAD}; shift $(( $# < 3 ? $# : 3 ))
@@ -17,7 +18,8 @@ export PYTHONDONTWRITEBYTECODE=1
 echo "commit $sha on $(hostname), $SLURM_NTASKS cores"
 cmake -S "$src" -B "$build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=mpiicx -DCMAKE_CXX_COMPILER=mpiicpx \
   -DPython3_EXECUTABLE="${TALUS_PYTHON:-$(command -v python3)}" -DTALUS_PYTHON_FIXTURES="${TALUS_FIXTURES:-}" \
-  -DMPIEXEC_EXECUTABLE="$src/scripts/srun_mpiexec.sh"
+  -DMPIEXEC_EXECUTABLE="$src/scripts/srun_mpiexec.sh" \
+  -DCMAKE_Fortran_COMPILER=ifx -DTALUS_SHEATH_MODEL="${TALUS_SHEATH_MODEL:-}"
 cmake --build "$build" -j"$SLURM_NTASKS"
 cd "$build"
 ctest -j $(( SLURM_NTASKS > 9 ? SLURM_NTASKS / 3 : 1 )) --output-on-failure --no-tests=error --timeout 1500 "$@"

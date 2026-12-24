@@ -98,6 +98,9 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
             require(!floating_node_tags.count(c.gid[i]),
                     "Floating conductor touches a Dirichlet/open boundary");
   }
+  require(options.plane_tag == 0 || (options.reservoir_potential.count(options.plane_tag) &&
+              !options.free_space && !options.neutralizing_background),
+          "A plane with a variable potential needs a reservoir potential, without free_space or a background");
   std::map<PetscInt, double> reservoir_nodes;
   if (!options.reservoir_potential.empty()) {
     std::set<int> present;
@@ -108,7 +111,10 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
               "Conflicting reservoir potentials on a shared node");
       require(!floating_node_tags.count(member.gid), "Floating conductor touches a reservoir potential");
       present.insert(member.tag);
+      if (member.tag == options.plane_tag) plane_nodes.push_back(member.gid);
     }
+    std::sort(plane_nodes.begin(), plane_nodes.end());
+    plane_nodes.erase(std::unique(plane_nodes.begin(), plane_nodes.end()), plane_nodes.end());
     for (const auto &entry : options.reservoir_potential)
       require(present.count(entry.first), "Reservoir potential tag is absent from the mesh");
   }
@@ -186,6 +192,7 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
       }
       require(is_finite(value), "Nonfinite Dirichlet potential");
       fixed.push_back(gid);
+      if (std::binary_search(plane_nodes.begin(), plane_nodes.end(), node.gid)) plane_owned.push_back(gid);
       PS_PETSC(VecSetValue(boundary_values, gid, value, INSERT_VALUES));
     }
   }
@@ -194,6 +201,24 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
   PS_PETSC(VecAssemblyBegin(boundary_values));
   PS_PETSC(VecAssemblyEnd(boundary_values));
   PS_PETSC(MatMult(stiffness, boundary_values, lift));
+  if (options.plane_tag) {
+    PS_PETSC(VecDuplicate(lift, &plane_lift));
+    PS_PETSC(VecDuplicate(lift, &fixed_lift));
+    Vec values;
+    PS_PETSC(VecDuplicate(boundary_values, &values));
+    const auto count = static_cast<PetscInt>(plane_owned.size());
+    for (const bool plane : {true, false}) {
+      if (plane) PS_PETSC(VecSet(values, 0));
+      else PS_PETSC(VecCopy(boundary_values, values));
+      const std::vector<PetscScalar> set(plane_owned.size(), plane ? 1. : 0.);
+      PS_PETSC(VecSetValues(values, count, plane_owned.data(), set.data(), INSERT_VALUES));
+      PS_PETSC(VecAssemblyBegin(values));
+      PS_PETSC(VecAssemblyEnd(values));
+      PS_PETSC(MatMult(stiffness, values, plane ? plane_lift : fixed_lift));
+    }
+    PS_PETSC(VecDestroy(&values));
+    set_plane_potential(options.reservoir_potential.at(options.plane_tag));
+  }
   if (options.free_space) {
     require(!options.neutralizing_background,
             "Free-space Poisson needs no neutralizing background");
@@ -304,9 +329,36 @@ void Field::refresh_mesh() {
   for (std::size_t c = 0; c < mesh.cells.size(); ++c)
     for (int i = 0; i < 4; ++i)
       node_entries[cursor[mesh.cells[c].node[i]]++] = 4 * c + i;
+  plane_entries.clear();
+  if (!plane_nodes.empty())
+    for (std::size_t c = 0; c < mesh.cells.size(); ++c)
+      for (int i = 0; i < 4; ++i)
+        if (std::binary_search(plane_nodes.begin(), plane_nodes.end(), mesh.cells[c].gid[i])) {
+          require(mesh.cells[c].material == 1, "Only plasma may touch a plane with a variable potential");
+          plane_entries.push_back(4 * c + i);
+        }
   electric.resize(mesh.cells.size());
   potential.resize(mesh.nodes.size());
   gather();
+}
+void Field::set_plane_potential(double value) {
+  require(options.plane_tag && is_finite(value), "Invalid plane potential");
+  const std::vector<PetscScalar> values(plane_owned.size(), value);
+  PS_PETSC(VecSetValues(boundary_values, static_cast<PetscInt>(plane_owned.size()), plane_owned.data(), values.data(),
+                        INSERT_VALUES));
+  PS_PETSC(VecAssemblyBegin(boundary_values));
+  PS_PETSC(VecAssemblyEnd(boundary_values));
+  // A function of the value alone, so that a restart rebuilds the same right-hand side.
+  PS_PETSC(VecWAXPY(lift, value, plane_lift, fixed_lift));
+}
+double Field::plane_flux() const {
+  double sum = 0;
+  for (const auto entry : plane_entries) {
+    const auto &c = mesh.cells[entry / 4];
+    const int i = entry % 4;
+    sum += epsilon(c) * c.volume * dot(c.grad[i], electric[entry / 4]) + plasma_load[entry / 4][i];
+  }
+  return global_sum(sum, mesh.comm);
 }
 Field::~Field() {
   exterior.reset();
@@ -322,6 +374,8 @@ Field::~Field() {
   VecDestroy(&phi);
   VecDestroy(&boundary_values);
   VecDestroy(&lift);
+  VecDestroy(&plane_lift);
+  VecDestroy(&fixed_lift);
   VecDestroy(&volume_weights);
   MatNullSpaceDestroy(&nullspace);
   MatDestroy(&system);

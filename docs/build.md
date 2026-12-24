@@ -26,6 +26,20 @@ cmake --build build -j4
   最適化（既定は OFF）
 - debug 版の PETSc は遅い。最適化した PETSc の作り方は [performance.md](performance.md#最適化した-petsc)
 
+## 外側のシースを使う
+
+`mode = "outer_sheath"`（[reservoirs.md](reservoirs.md#上端を外側のシースにつなぐ)）には、Fortran の library
+[sheath-model](https://github.com/Nkzono99/sheath-model) 0.15 の source と Fortran 2008 のコンパイラが要る。
+
+```bash
+git clone --depth 1 --branch v0.15.0 https://github.com/Nkzono99/sheath-model.git
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=mpicc -DCMAKE_CXX_COMPILER=mpicxx \
+  -DTALUS_SHEATH_MODEL="$PWD/sheath-model"
+```
+
+- Fortran のコンパイラは `-DCMAKE_Fortran_COMPILER=ifx` のように選べる。Intel では `ifx` と `ifort`、GNU では `gfortran` 8 以上
+- 省略すると、この機能だけが無い実行ファイルができる。使おうとすると、始まる前にエラーで止まる
+
 ## Python の道具
 
 ソルバーの実行に Python は要らない。解析、Gmsh での格子生成、図の作成に使う（3.10 以上）。

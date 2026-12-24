@@ -92,11 +92,47 @@
 | PETSc option | TOML key / physical key | Type | Default | Unit | Modes | Description |
 |---|---|---|---|---|---|---|
 | -reservoir_<tag>_potential | particles.reservoir.<name>.potential / particles.reservoir.<name>.potential_v | real | unset | potential | inflow; density_matched for layer/tau/scale | reservoir 固定電位 |
-| -reservoir_<tag>_mode | particles.reservoir.<name>.mode | string | fixed_flux | none | inflow; density_matched for layer/tau/scale | fixed_flux または density_matched |
+| -reservoir_<tag>_mode | particles.reservoir.<name>.mode | string | fixed_flux | none | inflow; density_matched for layer/tau/scale | fixed_flux、density_matched または outer_sheath |
 | -reservoir_<tag>_layer_width | particles.reservoir.<name>.layer_width / particles.reservoir.<name>.layer_width_m | real | 1 | length | inflow; density_matched for layer/tau/scale | 密度測定層の幅 |
 | -reservoir_<tag>_layer_offset | particles.reservoir.<name>.layer_offset / particles.reservoir.<name>.layer_offset_m | real | 0 | length | inflow; density_matched for layer/tau/scale | 境界から測定層までの距離 |
 | -reservoir_<tag>_tau | particles.reservoir.<name>.tau / particles.reservoir.<name>.tau_s | real | 100 | time | inflow; density_matched for layer/tau/scale | 密度フィードバック時定数 |
 | -reservoir_<tag>_max_scale | particles.reservoir.<name>.max_scale | real | 100 | none | inflow; density_matched for layer/tau/scale | 流入倍率の上限 |
+
+## sheath
+
+| PETSc option | TOML key / physical key | Type | Default | Unit | Modes | Description |
+|---|---|---|---|---|---|---|
+| -sheath_outer_model | sheath.outer_model | string | zhao | none | reservoir mode outer_sheath | 外側の 1 次元シースのモデル（zhao / crossflow / rarefaction / finite_column / presheath） |
+| -sheath_closure | sheath.closure | string | combined | none | reservoir mode outer_sheath | 境界の電位の決め方。combined（面の下の電場と電流の両方）または zero_current（正味の電流が 0 の解） |
+| -sheath_electron_species | sheath.electron_species | int | 0 | species | reservoir mode outer_sheath | 上流の電子の粒子種 |
+| -sheath_ion_species | sheath.ion_species | int | 1 | species | reservoir mode outer_sheath | 上流のイオンの粒子種 |
+| -sheath_height | sheath.height / sheath.height_m | real | plasma volume / plane area | length | reservoir mode outer_sheath | 電子を放出する面から境界の面までの高さ（初期の解に使う） |
+| -sheath_init_from_profile | sheath.init_from_profile | bool | true | none | reservoir mode outer_sheath | 初期の状態を、放出面から解いた解の境界の高さでの値にする。false は境界を放出面とみなした解 |
+| -sheath_initial_branch | sheath.initial_branch | string | auto | none | reservoir mode outer_sheath | 初期の解の型（A / B / C。presheath は B の代わりに B_out / B_nw） |
+| -sheath_initial_order | sheath.initial_order | string |  | none | reservoir mode outer_sheath | 初期の解の型を試す順。コンマ区切り（例 A,C） |
+| -sheath_initial_emission_density | sheath.initial_emission_density / sheath.initial_emission_density_m3 | real | from the surface laws | density | reservoir mode outer_sheath | 初期の解に使う放出電子の半 Maxwell 密度 |
+| -sheath_initial_emission_temperature | sheath.initial_emission_temperature / sheath.initial_emission_temperature_ev | real | from the surface laws | temperature | reservoir mode outer_sheath | 初期の解に使う放出電子の温度 |
+| -sheath_update_interval_steps | sheath.update_interval_steps | int | 2000 | steps | reservoir mode outer_sheath | 外側の解を更新する間隔 |
+| -sheath_update_start_step | sheath.update_start_step | int | 0 | steps | reservoir mode outer_sheath | この step まで外側の解を更新しない |
+| -sheath_source_relaxation | sheath.source_relaxation | real | 0.5 | none | reservoir mode outer_sheath | 観測した電子のスペクトルを前回と混ぜる割合（1: 混ぜない） |
+| -sheath_field_relaxation | sheath.field_relaxation | real | 0.3 | none | reservoir mode outer_sheath | 面の下の電場の移動平均で、新しい観測の重み |
+| -sheath_potential_relaxation | sheath.potential_relaxation | real | 0.5 | none | reservoir mode outer_sheath | 目標の電位へ 1 回に近づく割合 |
+| -sheath_max_step | sheath.max_step / sheath.max_step_v | real | 0.1 V | potential | reservoir mode outer_sheath | 1 回の更新で動かす電位の上限（0: 上限なし） |
+| -sheath_scan_span | sheath.scan_span / sheath.scan_span_v | real | 0.6 V | potential | reservoir mode outer_sheath | いまの電位の上下に外側の解を探す幅 |
+| -sheath_scan_step | sheath.scan_step / sheath.scan_step_v | real | 0.01 V | potential | reservoir mode outer_sheath | 外側の解を探す電位の刻み |
+| -sheath_field_sigma | sheath.field_sigma / sheath.field_sigma_v_m | real | 0.005 V/m | electric_field | reservoir mode outer_sheath | 電場の雑音の下限 |
+| -sheath_current_sigma | sheath.current_sigma | real | 0.02 | none | reservoir mode outer_sheath | 電流の雑音の下限（イオンの電流に対する比） |
+| -sheath_combined_max_chi2 | sheath.combined_max_chi2 | real | 10 | none | reservoir mode outer_sheath | 観測との χ² がこれを超えたら電位を動かさない（0: 判定しない） |
+| -sheath_hold_chi_j | sheath.hold_chi_j | real | 3 | none | reservoir mode outer_sheath | いまの電位での電流が雑音のこの倍率を超える間は電位を動かさない（0: 待たない） |
+| -sheath_hold_max_windows | sheath.hold_max_windows | int | 10 | none | reservoir mode outer_sheath | 続けて待つ回数の上限 |
+| -sheath_barrier_reflection | sheath.barrier_reflection | bool | true | none | reservoir mode outer_sheath | 外側の電位の壁を越えられない粒子を箱へ戻す |
+| -sheath_reservoir_injection | sheath.reservoir_injection | bool | true | none | reservoir mode outer_sheath | 流入の量と速度を外側の解から決める。false は inflow の設定のまま |
+| -sheath_ion_pressure_factor | sheath.ion_pressure_factor | real | 1 | none | reservoir mode outer_sheath | 外側の解のイオンの圧力の係数 |
+| -sheath_upstream_field_floor | sheath.upstream_field_floor / sheath.upstream_field_floor_v_m | real | 0.002 V/m | electric_field | reservoir mode outer_sheath | zhao: 上流に残ってよい電場の大きさ |
+| -sheath_upstream_band_tolerance | sheath.upstream_band_tolerance | real | 0 | none | reservoir mode outer_sheath | zhao: 上流の端で解が欠ける電位の幅の許容値（いちばん低い電位の大きさに対する比） |
+| -sheath_column_height | sheath.column_height / sheath.column_height_m | real | 0 | length | reservoir mode outer_sheath | finite_column: 境界の面から 0 V までの距離 |
+| -sheath_reference_density_m3 |  | real | 0 | none | reservoir mode outer_sheath | 規格化の密度 [m^-3]（TOML では [normalization] から入る） |
+| -sheath_reference_temperature_ev |  | real | 0 | none | reservoir mode outer_sheath | 規格化の温度 [eV]（TOML では [normalization] から入る） |
 
 ## surfaces
 
@@ -180,6 +216,7 @@
 |---|---|---|---|---|---|---|
 | -verify |  | bool | false | none | verification | verify 検証モード |
 | -verify_physics |  | bool | false | none | verification | verify_physics 検証モード |
+| -verify_sheath |  | bool | false | none | verification | verify_sheath 検証モード |
 | -verify_reservoirs |  | bool | false | none | verification | verify_reservoirs 検証モード |
 | -verify_floating |  | bool | false | none | verification | verify_floating 検証モード |
 | -verify_shadowing |  | bool | false | none | verification | verify_shadowing 検証モード |

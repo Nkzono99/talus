@@ -10,6 +10,7 @@
 | `summary.txt` | 計算全体のまとめ。rank と thread の数、イベント数、段階ごとの時間、メモリ |
 | `load_balance.csv` | 担当を分け直した前後の偏り、移した量、時間 |
 | `reservoir.csv` | 流入の密度を合わせるとき（[reservoirs.md](reservoirs.md#密度を合わせる)） |
+| `sheath.csv`、`sheath_spectrum.csv` | 上端を外側のシースにつなぐとき（[下](#sheathcsv)） |
 | `phases.csv` | `output.phase_every` を付けたとき。段階ごとの時間（[performance.md](performance.md#時間の内訳を見る)） |
 | `case.input.toml`、`case.resolved.toml` | 渡したケースと、既定値・換算後の値・格子の作り方・ハッシュ |
 | `run_config.txt`、`physics.opts` | 実行の設定と物理の設定、起動時の検査の値 |
@@ -23,6 +24,28 @@
 `vtk` は `field_*.pvtu`、`surface_*.pvtp`、粒子の CSV を書く。再開には使えない。`none` は state を書かない（時間だけを測るとき）。
 
 値はすべて規格化した単位で書かれる（[cases.md](cases.md#単位)）。物理単位には Python の package で換算できる。
+
+## sheath.csv
+
+上端を外側のシースにつなぐ計算（[reservoirs.md](reservoirs.md#上端を外側のシースにつなぐ)）で、最初の状態と、更新ごとの 1 行を書く。
+
+| 列 | 意味 |
+|---|---|
+| `action` | `initial`（最初の状態）、`delayed`（`update_start_step` の前）、`combined`（E と J に合わせて動かした）、`held`（帯電を待って電位を保った）、`gated`（合う解が無く電位を保った）、`zero_current`（J = 0 の解にした）、`kept`（前の状態のまま） |
+| `type` | 外側の解の型 |
+| `potential`、`potential_change` | 面の電位（未擾乱の太陽風が 0）と、動かした量 |
+| `field_above`、`field_below` | 外側の解の、面での電場と、箱の中から測った電場の移動平均。上向きが正 |
+| `path_minimum`、`edge_potential` | 面より上で最も低い電位。`crossflow` と `rarefaction` のシースの端の電位 |
+| `electron_barrier` | 面で法線方向のエネルギーがこれより小さい電子は戻る |
+| `electron_density` | 上流の電子の密度。`zhao` では準中性から決まる |
+| `electron_flux`、`replaced_flux`、`ion_flux` | 入れる電子（`presheath` の置き換え分は別の列）とイオンの、単位面積・時間あたりの個数 |
+| `outflow`、`escape_flux`、`return_flux`、`current` | 外側の解が使った上向きの電子、そのうち逃げる分と戻る分、正味の電流 |
+| `observed_outflow`、`observed_energy` | この間に面へ来た電子の流束と、法線方向のエネルギーの平均 |
+| `sigma_field`、`sigma_current`、`chi_field`、`chi_current` | 雑音の大きさと、それで割った食い違い |
+| `target_potential`、`chi2`、`scan_expansions` | 観測に最も近い解の電位と χ²、探す範囲を広げた回数 |
+| `escaped_*`、`returned_*` | 面から消えた、面で戻ったマクロ粒子の数 |
+
+`sheath_spectrum.csv` は、同じ間に面へ来た電子の流束を、法線方向のエネルギーの区間ごとに書く。流束が 0 の区間は省く。
 
 ## diagnostics.csv
 

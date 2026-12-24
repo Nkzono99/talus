@@ -362,6 +362,10 @@ class Run:
         return io.join_csv(self.paths, "reservoir.csv", self.configs)
 
     @cached_property
+    def sheath(self):
+        return io.join_csv(self.paths, "sheath.csv", self.configs)
+
+    @cached_property
     def load_balance(self):
         return io.join_csv(self.paths, "load_balance.csv", self.configs)
 

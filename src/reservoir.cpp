@@ -3,6 +3,38 @@
 #include <algorithm>
 
 namespace ps {
+OpenPlane open_plane(const Mesh &mesh, int tag, const std::string &purpose) {
+  // Choose one stable face, not an MPI-order-dependent average normal.
+  std::uint64_t first = std::numeric_limits<std::uint64_t>::max();
+  for (const auto &c : mesh.cells) if (c.material == 1)
+    for (int f = 0; f < 4; ++f) if (c.boundary[f] == tag)
+      first = std::min(first, 4 * static_cast<std::uint64_t>(c.id) + f);
+  auto all = first;
+  MPI_Allreduce(&first, &all, 1, MPI_UINT64_T, MPI_MIN, mesh.comm);
+  require(all != std::numeric_limits<std::uint64_t>::max(), purpose + " tag is absent");
+  int owner = first == all ? mesh.rank : mesh.size;
+  MPI_Allreduce(MPI_IN_PLACE, &owner, 1, MPI_INT, MPI_MIN, mesh.comm);
+  OpenPlane plane;
+  for (const auto &c : mesh.cells) if (static_cast<std::uint64_t>(c.id) == all / 4) {
+    const int f = all % 4;
+    plane.point = c.x[(f + 1) % 4];
+    plane.outward = c.outward(f);
+  }
+  MPI_Bcast(plane.point.data(), 3, MPI_DOUBLE, owner, mesh.comm);
+  MPI_Bcast(plane.outward.data(), 3, MPI_DOUBLE, owner, mesh.comm);
+  const double tolerance = 1e-10 * norm(mesh.upper - mesh.lower);
+  int invalid = 0;
+  for (const auto &c : mesh.cells)
+    for (int f = 0; f < 4; ++f) if (c.boundary[f] == tag) {
+      if (c.material != 1 || c.neighbor_rank[f] >= 0 ||
+          norm(c.outward(f) - plane.outward) > 1e-10) invalid = 1;
+      for (int i = 0; i < 4; ++i) if (i != f &&
+          std::abs(dot(c.x[i] - plane.point, plane.outward)) > tolerance) invalid = 1;
+    }
+  MPI_Allreduce(MPI_IN_PLACE, &invalid, 1, MPI_INT, MPI_MAX, mesh.comm);
+  require(!invalid, purpose + " requires a planar exterior plasma boundary tag");
+  return plane;
+}
 void ParticleSet::configure_reservoirs() {
   reservoir_layers.clear();
   reservoir_feedback.clear();
@@ -10,44 +42,19 @@ void ParticleSet::configure_reservoirs() {
     const int tag = entry.first;
     const auto &r = entry.second;
     if (!r.density_matched) continue;
-    // Choose one stable face, not an MPI-order-dependent average normal.
-    std::uint64_t first = std::numeric_limits<std::uint64_t>::max();
-    for (const auto &c : mesh.cells) if (c.material == 1)
-      for (int f = 0; f < 4; ++f) if (c.boundary[f] == tag)
-        first = std::min(first, 4 * static_cast<std::uint64_t>(c.id) + f);
-    auto all = first;
-    MPI_Allreduce(&first, &all, 1, MPI_UINT64_T, MPI_MIN, mesh.comm);
-    require(all != std::numeric_limits<std::uint64_t>::max(), "Density-matched reservoir tag is absent");
-    int owner = first == all ? mesh.rank : mesh.size;
-    MPI_Allreduce(MPI_IN_PLACE, &owner, 1, MPI_INT, MPI_MIN, mesh.comm);
+    const auto plane = open_plane(mesh, tag, "Density-matched reservoir");
     ReservoirLayer layer;
+    layer.point = plane.point;
+    layer.outward = plane.outward;
     layer.offset = r.layer_offset;
     layer.width = r.layer_width;
-    for (const auto &c : mesh.cells) if (static_cast<std::uint64_t>(c.id) == all / 4) {
-      const int f = all % 4;
-      layer.point = c.x[(f + 1) % 4];
-      layer.outward = c.outward(f);
-    }
-    MPI_Bcast(layer.point.data(), 3, MPI_DOUBLE, owner, mesh.comm);
-    MPI_Bcast(layer.outward.data(), 3, MPI_DOUBLE, owner, mesh.comm);
-    const double tolerance = 1e-10 * norm(mesh.upper - mesh.lower);
     long double volume = 0;
     WeightSum exact_volume;
-    int invalid = 0;
-    for (const auto &c : mesh.cells) {
+    for (const auto &c : mesh.cells)
       if (layer.contains(c)) {
         volume += c.volume;
         if (physics.weights.mode != "none") exact_volume.add(c.volume);
       }
-      for (int f = 0; f < 4; ++f) if (c.boundary[f] == tag) {
-        if (c.material != 1 || c.neighbor_rank[f] >= 0 ||
-            norm(c.outward(f) - layer.outward) > 1e-10) invalid = 1;
-        for (int i = 0; i < 4; ++i) if (i != f &&
-            std::abs(dot(c.x[i] - layer.point, layer.outward)) > tolerance) invalid = 1;
-      }
-    }
-    MPI_Allreduce(MPI_IN_PLACE, &invalid, 1, MPI_INT, MPI_MAX, mesh.comm);
-    require(!invalid, "Density-matched reservoir requires a planar exterior plasma boundary tag");
     MPI_Allreduce(MPI_IN_PLACE, &volume, 1, MPI_LONG_DOUBLE, MPI_SUM, mesh.comm);
     layer.volume = physics.weights.mode == "none" ? static_cast<double>(volume) : exact_volume.global(mesh.comm);
     require(is_finite(layer.volume) && layer.volume > 0,

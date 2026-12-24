@@ -29,6 +29,7 @@ SUITES = {
     "floating": ("-verify_floating", "PASS floating"),
     "weights": ("-verify_weights", "WEIGHT VERIFICATIONS PASSED"),
     "hybrid": ("-verify_hybrid", "HYBRID VERIFICATIONS PASSED"),
+    "sheath": ("-verify_sheath", "SHEATH VERIFICATIONS PASSED"),
     "io": ("-verify_io", "PASS parallel_HDF5"),
     "terrain": (None, "OK"),
     "builtin": (None, "OK"),
@@ -64,12 +65,22 @@ def main():
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--only", nargs="+", choices=list(MUTANTS))
     parser.add_argument("--mpiexec", default="mpiexec")
+    parser.add_argument("--sheath-model", type=Path, help="source tree; without it the sheath mutants are left out")
     args = parser.parse_args()
     source = args.source.resolve()
     validate(source)
     print(f"Validated {len(MUTANTS)} exact, current-tree mutations", flush=True)
     if args.check:
         return 0
+    if args.sheath_model is None:
+        SUITES.pop("sheath")
+        selected = [mid for mid in args.only or MUTANTS if MUTANTS[mid]["suite"] != "sheath"]
+        left_out = len(args.only or MUTANTS) - len(selected)
+        if left_out:
+            print(f"Without --sheath-model: {left_out} sheath mutants are not tested", flush=True)
+        if not selected:
+            parser.error("--sheath-model is required for the selected mutants")
+        args.only = selected
     if args.work is None or not 1 <= args.jobs <= 16:
         parser.error("--work (new private directory) and --jobs 1..16 required")
     if not args.kudpc and socket.gethostname().startswith(("gardenia", "camphor", "laurel", "cinnamon", "hpcfs")) and not os.environ.get("SLURM_JOB_ID"):
@@ -121,7 +132,8 @@ def main():
         if configure:
             record, log = run(name + "-configure", ["cmake", "-S", private, "-B", build,
                              "-DCMAKE_CXX_COMPILER=mpiicpx" if args.kudpc else "-DCMAKE_BUILD_TYPE=Release",
-                             "-DCMAKE_BUILD_TYPE=Release", f"-DPython3_EXECUTABLE={sys.executable}"],
+                             "-DCMAKE_BUILD_TYPE=Release", f"-DPython3_EXECUTABLE={sys.executable}",
+                             f"-DTALUS_SHEATH_MODEL={args.sheath_model.resolve() if args.sheath_model else ''}"],
                              threads=args.jobs)
             if record["returncode"]:
                 raise RuntimeError("Configure failed: " + record["log"])
