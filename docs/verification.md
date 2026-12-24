@@ -27,7 +27,7 @@ ctest --output-on-failure             # 全部（slow を含む）
 
 C++ の試験は `talus -verify` のように直接も流せる（`-verify_physics`、`-verify_extensions`、`-verify_floating` など。出力先は `-verify_directory`）。
 
-Python の試験には、NumPy、h5py、Matplotlib、Pillow、Gmsh、`sheath_model` と、ソルバーが書いた見本の出力が要る。
+Python の試験には、NumPy、h5py、Matplotlib、Pillow、jsonschema、Gmsh、`sheath_model` と、ソルバーが書いた見本の出力が要る。
 CMake に `-DPython3_EXECUTABLE=... -DTALUS_PYTHON_FIXTURES=...` で渡す。見本が無いときは、飛ばさずに失敗する。
 
 ## 許容値の決め方
