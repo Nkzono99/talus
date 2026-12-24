@@ -62,14 +62,14 @@ struct ParticleSet {
   Physics physics;
   // Rank-local shares; their global sum is the body's total charge. Repartition
   // does not move these scalar shares; restart assigns the total to rank zero.
-  std::map<int, double> floating_charge;
+  std::map<int, ChargeSum> floating_charge;
   // Replicated scalar controller state; independent of cell/rank ownership.
   std::map<std::pair<int, int>, ReservoirFeedback> reservoir_feedback; // (tag,species)
   std::map<int, ReservoirLayer> reservoir_layers;
   SurfaceObservables observables;
   ExponentialAverages averages;
-  double electrode_charge = 0, absorbed_energy = 0;
-  double external_charge = 0, external_energy = 0, emitted_energy = 0, reflection_heat = 0;
+  ChargeSum electrode_charge, external_charge;
+  double absorbed_energy = 0, external_energy = 0, emitted_energy = 0, reflection_heat = 0;
   double sliding_heat = 0;
   std::uint64_t dielectric_hits = 0, electrode_hits = 0, migrations = 0;
   std::uint64_t injected = 0, emitted = 0, escaped = 0, reflected = 0;

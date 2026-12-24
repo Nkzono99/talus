@@ -302,6 +302,25 @@ void tracing(MPI_Comm comm) {
   check(edge.count() == 0 && std::abs(edge.surface_charge() - 1) < 1e-12,
         "trajectory through tetrahedral edges/vertices", comm);
 }
+// A long photoelectron run adds the same three charges 1e9 times; the plain double kept as a
+// reference shows that this sequence does drift.
+void charge_ledger_rounding(MPI_Comm comm) {
+  constexpr double photoelectron = 2.2411260201166545e-6, electron = 8.964504080466618e-06;
+  constexpr int events = 2000000;
+  ChargeSum sum = 2.75;
+  double plain = 2.75;
+  for (int i = 0; i < events; ++i) {
+    sum += photoelectron;
+    plain += photoelectron;
+    if (i % 5 == 0) {
+      sum -= electron;
+      plain -= electron;
+    }
+  }
+  const double exact = 2.75 + (events * photoelectron - events / 5 * electron);
+  check(std::abs(plain - exact) > 1e-11 && std::abs(sum - exact) < 1e-14,
+        "charge ledger does not accumulate rounding", comm);
+}
 void coupled_pic(MPI_Comm comm, const std::string &directory) {
   auto m = test_mesh(4, comm, true, .08, 1.5);
   Field f(m);
@@ -605,6 +624,7 @@ void verify(MPI_Comm comm) {
   tracing(comm);
   if (rank == 0)
     std::cout << "PASS particle_tracing\n";
+  charge_ledger_rounding(comm);
   coupled_pic(comm, directory);
   if (rank == 0)
     std::cout << "PASS coupled_pic_and_output\n";
