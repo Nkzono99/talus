@@ -222,13 +222,7 @@ def _run(args):
         faces = state.averages.surface if args.average else state.surface
         if args.average and args.species is not None:
             faces = faces.select_species(state._species(args.species)[0])
-        if args.tag is not None:
-            faces = faces.select(args.tag)
-        elif faces.available and 30 in faces["tag"]:
-            faces = faces.select(30)
-        elif len(state.floating["tag"]):
-            faces = faces.select(state.floating["tag"])
-        fig = plot.surface(faces, quantity=args.field or "sigma", top=args.top,
+        fig = plot.surface(plot.shown_surface(state, args.tag, faces), quantity=args.field or "sigma", top=args.top,
                            mesh=state.mesh, images=args.images, units=units)[0]
     elif args.command == "particles":
         if args.bins < 1:

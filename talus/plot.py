@@ -21,9 +21,22 @@ def _axis(ax=None, projection=None):
     return fig, fig.add_subplot(111, projection=projection)
 
 
-def _quantity(field):
-    if field in ("absorbed_flux", "emitted_flux"):
-        return "current_density"
+# Columns whose name says something else than their unit; None is dimensionless.
+_QUANTITIES = {"absorbed_flux": "current_density", "emitted_flux": "current_density",
+               "weight_potential_change": "energy", "weight_kinetic_change": "energy"}
+# In sheath.csv every flux and current is per area, and energies are those of one particle in eV.
+_SHEATH = {"current": "current_density", "observed_energy": "temperature", "sigma_current": None, "chi_current": None,
+           "electron_barrier": "potential", "path_minimum": "potential", "electron_density": "density", "window_time": "time",
+           "field_above": "electric_field", "field_below": "electric_field", "sigma_field": "electric_field",
+           **dict.fromkeys(("electron_flux", "replaced_flux", "ion_flux", "outflow", "escape_flux", "return_flux", "observed_outflow"),
+                           "number_flux")}
+
+
+def _quantity(field, table=None):
+    if table is not None and "electron_barrier" in table and field in _SHEATH:
+        return _SHEATH[field]
+    if field in _QUANTITIES:
+        return _QUANTITIES[field]
     if field in ("density", "velocity", "temperature"):
         return field
     if field == "phi" or "potential" in field:
@@ -70,9 +83,9 @@ def timeseries(table, *, columns=None, x=None, units=None, title=None):
                 keep &= table[k] == value
             label = ", ".join(f"{k}={v}" for k, v in zip(group_keys, group))
             ax.plot(_scaled(table[x][keep], "time" if x == "time" else None, units),
-                    _scaled(table[key][keep], _quantity(key), units), marker=".", label=label)
+                    _scaled(table[key][keep], _quantity(key, table), units), marker=".", label=label)
         ax.set(xlabel=_label(x, "time" if x == "time" else None, units),
-               ylabel=_label(key, _quantity(key), units))
+               ylabel=_label(key, _quantity(key, table), units))
         ax.grid(alpha=.25)
         if group_keys:
             ax.legend(fontsize="small")
@@ -208,6 +221,16 @@ def info_panel(info):
     return fig, ax
 
 
+def shown_surface(state, tag=None, faces=None):
+    """The faces of one tag; without a tag the dielectric, or else the floating bodies, or else all."""
+    faces = state.surface if faces is None else faces
+    if tag is not None:
+        return faces.select(tag)
+    if faces.available and 30 in faces["tag"]:
+        return faces.select(30)
+    return faces.select(state.floating["tag"]) if len(state.floating["tag"]) else faces
+
+
 def animate(states, output, *, kind="slice", field=None, axis="z", value=None,
             tag=None, top=False, fps=5, images=0, units=None):
     """Write GIF via Pillow, MP4 only with available ffmpeg; fixed color limits."""
@@ -234,7 +257,7 @@ def animate(states, output, *, kind="slice", field=None, axis="z", value=None,
     def data(state):
         if kind == "slice":
             return state.slice(axis=axis, value=value, field=field)
-        return state.surface if tag is None else state.surface.select(tag)
+        return shown_surface(state, tag)
 
     lo, hi = np.inf, -np.inf
     for path in paths:
