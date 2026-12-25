@@ -200,8 +200,12 @@ def same_bits(a, b):
     assert not wrong, "differ in the last bits: " + ", ".join(detail)
 
 
-# Which rank holds what, and how often a particle changed ranks.
-PARTITION = ("partition/", "run/events", "run/field_iterations", "run/field_diagnostics")
+# Which rank holds what, the numbers of the nodes, the image that stands for a periodic node
+# (cells/points and cells/vertex have them all), and how often a particle changed ranks.
+PARTITION = ("partition/", "cells/field_dof", "surface/node_dof", "nodes/position", "nodes/vertex", "run/events",
+             "run/field_iterations", "run/field_diagnostics")
+# The nodes are numbered rank by rank; these arrays follow that order.
+BY_NODE = ("nodes/", "averages/potential")
 
 
 def same_physics(a, b, tolerance=1e-8):
@@ -217,6 +221,8 @@ def same_physics(a, b, tolerance=1e-8):
         x, y = a[name], b[name]
         if name.startswith("particles/"):
             x, y = x[order[0]], y[order[1]]
+        if name.startswith(BY_NODE):
+            x, y = x[a["cells/field_dof"]], y[b["cells/field_dof"]]
         assert x.shape == y.shape, f"{name}: {x.shape} and {y.shape}"
         if x.dtype.kind == "f":
             assert np.allclose(x, y, rtol=tolerance, atol=tolerance, equal_nan=True), \

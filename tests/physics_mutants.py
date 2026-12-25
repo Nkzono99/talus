@@ -161,6 +161,7 @@ one("P02", "own permittivity of a volume tag replaced by the common one", "src/f
 one("P03", "builtin contact of two dielectrics tagged as a surface", "src/case_builtin.cpp", "phase(material(a))!=phase(material(b))", "material(a)!=material(b)", "builtin")
 one("P04", "charging factor ignored where a particle meets the surface", "src/sources.cpp", "const double charge = physics.surface_charging_factor * carried;", "const double charge = carried;")
 one("P05", "charging factor ignored for births on a floating body", "src/sources.cpp", "const double stored = physics.surface_charging_factor * -birth.charge;", "const double stored = -birth.charge;", "floating")
+one("T02", "side walls block sunlight only within round-off", "src/shadow.cpp", "end + tolerance_ / std::abs(d[exit])", "end", "shadowing")
 one("T01", "averaging windows close without allowing for rounded times", "src/surface.cpp", "const double round_off = 32 * std::numeric_limits<double>::epsilon() * end;", "const double round_off = 0;", "extensions")
 one("W01", "contact while still leaving the wall treated as an impact", "src/particles.cpp", "if (dot(hit_velocity, normal) < 0 &&", "if (false && dot(hit_velocity, normal) < 0 &&", "defects")
 one("W02", "reflection into the other wall of an edge repeated", "src/particles.cpp", "if (wall.zero_elapsed_hits >= 8 && dot(velocity, previous_normal) > 0)", "if (false)", "defects")
