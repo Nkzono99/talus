@@ -154,7 +154,10 @@ std::map<std::string,std::string> material_lists(const std::vector<std::array<do
   for(int k=0;k<3;++k) {
     const std::string key=material_keys[k],common=k==0?"-epsilon":"-"+key;
     if(materials.empty()||(k>0&&std::none_of(materials.begin(),materials.end(),[&](const auto &m){return is_finite(m[k]);})))continue;
-    const auto given=options.find(common);const double fallback=given!=options.end()&&!given->second.empty()?std::stod(given->second):k==0?4:0;
+    double fallback=k==0?4:0;
+    if(const auto given=options.find(common);given!=options.end()&&!given->second.empty()) {
+      std::istringstream text(given->second);require(bool(text>>fallback)&&(text>>std::ws).eof(),common+" needs a number, not "+given->second);
+    }
     std::ostringstream list;list<<std::setprecision(17);
     for(const auto &m:materials)list<<(list.tellp()>0?",":"")<<(is_finite(m[k])?m[k]:fallback);
     lists[k==0?"-material_epsilon":"-material_"+key]=list.str();
@@ -275,7 +278,7 @@ CaseConfig CaseConfig::read(const std::string &filename) {
       require(c.options.at(opt)==value,key+": conflicting laws on shared dielectric interface tag");
     } else set_option(c,opt,value,key);
   }
-  for(const auto &[opt,value]:material_lists(c.data->materials,c.options))set_option(c,opt,value,"mesh.parts.<i>."+opt.substr(1));
+  for(const auto &[opt,value]:material_lists(c.data->materials,c.options))set_option(c,opt,value,"mesh.parts.<i>."+(opt=="-material_epsilon"?"epsilon_r":opt.substr(std::string("-material_").size())));
   for(const auto &[opt,value]:std::map<std::string,std::string>(c.options))
     if(value=="outer_sheath"&&opt.rfind("-reservoir_",0)==0) {
       // The outer solutions are in SI units.

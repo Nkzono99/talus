@@ -83,6 +83,9 @@ epsilon_r = 3.0
             self.assertEqual((config["material_epsilon"], config["dielectric_3_conductivity"], config["dielectric_3_surface_conductivity"]),
                              (epsilon, "0.5", sheet))
             self.assertAlmostEqual(float(config["dielectric_3_charge_relaxation_time"]), float(epsilon) / .5)
+        self.refuse("-epsilon needs a number, not abc", "-case", self.case, "-epsilon", "abc")
+        self.case.write_text(self.case.read_text().replace("epsilon_r = 3.0", "material_conductivity = [1.0]"))
+        self.refuse(r"mesh.parts.<i>.conductivity: conflicts with fields.material_conductivity", "-case", self.case)
 
     def test_unused_conductivity(self):
         self.case.write_text(CASE.replace("[fields]", "[fields]\nconductivity = 1.0"))
