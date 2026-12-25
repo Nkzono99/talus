@@ -329,6 +329,29 @@ void verify_window(MPI_Comm comm, const std::string &directory) {
   PS_PETSC(PetscPrintf(comm, "PASS sheath_window potential_V=%.6g zero_current_V=%.6g chi2=%.3g\n",
                        sheath.state().potential, root.potential, report.chi2));
 
+  // Without a matching outer state the plane waits for the given number of windows, then moves.
+  auto strict = s;
+  strict.physics.sheath.combined_max_chi2 = 1e-9;
+  strict.physics.sheath.hold_max_windows = 2;
+  Field strict_field(strict.mesh, 1, {}, strict.options);
+  ParticleSet strict_particles(strict.mesh);
+  strict_particles.initialize(strict.physics);
+  auto &waiting = *strict_particles.sheath;
+  waiting.start();
+  strict_field.set_plane_potential(waiting.potential());
+  const double before = waiting.potential();
+  const int unchanged = step;
+  for (int i = 0; i < 4; ++i) {
+    const double last = waiting.potential();
+    window(waiting, strict_particles, strict_field, 1.2 * charge, false);
+    require(i < 2 ? waiting.report().action == OuterSheath::Action::gated && waiting.potential() == before
+                  : waiting.report().action == OuterSheath::Action::combined && waiting.potential() != last,
+            "The plane must wait while no outer state matches, and only for the given number of windows");
+  }
+  step = unchanged;
+  PS_PETSC(PetscPrintf(comm, "PASS sheath_wait potential_V=%.6g from %.6g\n", waiting.state().potential,
+                       before * temperature_ev));
+
   // A checkpoint in the middle of a window continues with the same bits.
   cross(sheath, s.mesh, source, dt, nullptr);
   set_charge(particles, field, 1.2 * charge);

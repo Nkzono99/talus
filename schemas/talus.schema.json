@@ -1304,7 +1304,7 @@
         },
         "combined_max_chi2": {
           "type": "number",
-          "description": "観測との χ² がこれを超えたら電位を動かさない（0: 判定しない）; default=10; normalized unit=none"
+          "description": "観測との χ² がこれを超える間は、電位を動かさずに待つ（0: 待たない）; default=10; normalized unit=none"
         },
         "hold_chi_j": {
           "type": "number",
@@ -1314,7 +1314,7 @@
           "type": "integer",
           "minimum": -2147483648,
           "maximum": 2147483647,
-          "description": "続けて待つ回数の上限; default=10; normalized unit=none"
+          "description": "電流か χ² のために続けて待つ回数の上限。過ぎたら、いちばん近い解へ動かす; default=10; normalized unit=none"
         },
         "barrier_reflection": {
           "type": "boolean",

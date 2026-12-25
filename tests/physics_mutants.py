@@ -180,3 +180,4 @@ one("S10", "plane moves away from the best state", "src/outer_sheath.cpp", "pote
 one("S11", "outflow spectrum not divided by the plane area", "src/outer_sheath.cpp", "value() / (area_ * window_ * dt)", "value() / (window_ * dt)", "sheath")
 one("S12", "checkpoint loses the field sum of the window", "src/outer_sheath.cpp", "{field_sum_, field_mean_, field_variance_}", "{0., field_mean_, field_variance_}", "sheath")
 one("S13", "returned electrons missing from the spectrum", "src/outer_sheath.cpp", "  if (charge < 0) {\n    // Every crossing", "  if (charge < 0 && energy >= barrier) {\n    // Every crossing", "sheath")
+one("S14", "plane waits forever for a matching outer state", "src/outer_sheath.cpp", "if (unexplained && held_ < options_.hold_max_windows) {", "if (unexplained) {", "sheath")

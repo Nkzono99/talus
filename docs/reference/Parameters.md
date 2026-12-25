@@ -122,9 +122,9 @@
 | -sheath_scan_step | sheath.scan_step / sheath.scan_step_v | real | 0.01 V | potential | reservoir mode outer_sheath | 外側の解を探す電位の刻み |
 | -sheath_field_sigma | sheath.field_sigma / sheath.field_sigma_v_m | real | 0.005 V/m | electric_field | reservoir mode outer_sheath | 電場の雑音の下限 |
 | -sheath_current_sigma | sheath.current_sigma | real | 0.02 | none | reservoir mode outer_sheath | 電流の雑音の下限（イオンの電流に対する比） |
-| -sheath_combined_max_chi2 | sheath.combined_max_chi2 | real | 10 | none | reservoir mode outer_sheath | 観測との χ² がこれを超えたら電位を動かさない（0: 判定しない） |
+| -sheath_combined_max_chi2 | sheath.combined_max_chi2 | real | 10 | none | reservoir mode outer_sheath | 観測との χ² がこれを超える間は、電位を動かさずに待つ（0: 待たない） |
 | -sheath_hold_chi_j | sheath.hold_chi_j | real | 3 | none | reservoir mode outer_sheath | いまの電位での電流が雑音のこの倍率を超える間は電位を動かさない（0: 待たない） |
-| -sheath_hold_max_windows | sheath.hold_max_windows | int | 10 | none | reservoir mode outer_sheath | 続けて待つ回数の上限 |
+| -sheath_hold_max_windows | sheath.hold_max_windows | int | 10 | none | reservoir mode outer_sheath | 電流か χ² のために続けて待つ回数の上限。過ぎたら、いちばん近い解へ動かす |
 | -sheath_barrier_reflection | sheath.barrier_reflection | bool | true | none | reservoir mode outer_sheath | 外側の電位の壁を越えられない粒子を箱へ戻す |
 | -sheath_reservoir_injection | sheath.reservoir_injection | bool | true | none | reservoir mode outer_sheath | 流入の量と速度を外側の解から決める。false は inflow の設定のまま |
 | -sheath_ion_pressure_factor | sheath.ion_pressure_factor | real | 1 | none | reservoir mode outer_sheath | 外側の解のイオンの圧力の係数 |
