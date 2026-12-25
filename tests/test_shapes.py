@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 from mesh_inspector import inspect_mesh
 from talus.case import main, mesh, resolve
+from talus.meshing import make_geometry, make_terrain
 
 HEAD = '''[normalization]
 number_density_cm3 = 5.0
@@ -176,6 +177,17 @@ class ShapeTests(unittest.TestCase):
                 for pair in ((ball('a', 4.0, 5.0), ball('b', 5.0, 5.0)), (cube('a', 4.0), cube('b', 6.0))):  # an overlap, and a common face
                     self.assertRegex(self.lint(*first, *pair, **({} if first else dict(axes=''))), 'overlap|touch')
                 self.assertTrue(distance.called)
+        # Flat ellipsoids for which the CAD distance is 0 although a gap remains (0.04 and 0.67).
+        flat = (part('ellipsoid', 'a', center=[4.298920809053254, 2.4998005833358317, 3.868032389711871], rotation=[33.206474084997836, -53.71945164647351, 90.0],
+                     radii=[0.10547477752522287, 2.9749530601248972, 3.4114773723662917])
+                + part('cylinder', 'b', center=[0.6448733534041214, 1.5990583196239796, 3.0471074153365856], rotation=[-14.322817982486626, 47.068039188741835, 31.89432250456555],
+                       radius=0.0778838141858617, height=2.5826403671529126),
+                part('ellipsoid', 'a', center=[8.0, 8.0, 5.0], rotation=[-50.0, 40.0, 70.0], radii=[0.06, 2.8, 0.6])
+                + part('ellipsoid', 'b', center=[5.1, 6.7, 3.2], rotation=[40.0, 70.0, -30.0], radii=[0.5, 0.3, 0.3]))
+        for pair in flat:
+            for axes, module in (('[]', make_geometry), ('["x", "y"]', make_terrain)):
+                self.path.write_text(f'[domain]\nbox_min = [-4.0, -4.0, -6.0]\nbox_max = [14.0, 14.0, 12.0]\nperiodic_axes = {axes}\n[mesh]\nmode = "gmsh"\nsurface_size = 0.2\nbulk_size = 3.0\n' + pair)
+                module.check_scene(self.path)
         # Parts of one body may meet at a point.
         for first in ((), (ground,)):
             self.assertEqual(self.lint(*first, ball('a', 6.0, 5.0, body='s'), ball('b', 8.0, 5.0, body='s'), **({} if first else dict(axes=''))), '')
@@ -194,7 +206,7 @@ class ShapeTests(unittest.TestCase):
 
         def solid(shape):
             item = dict(shape=shape, scale=[1, 1, 1], position=[0.0, 0.0, 0.0], rotation_deg=list(random.uniform(0, 90, 3)))
-            r = random.uniform(.4, 2, 3)
+            r = np.exp(random.uniform(np.log(.05), np.log(3), 3)) if shape == 'ellipsoid' else random.uniform(.4, 2, 3)  # flat and long ones too
             return {**item, **dict(sphere=dict(radius=r[0]), ellipsoid=dict(radii=list(r)), box=dict(size=list(2 * r)), cylinder=dict(radius=r[0], height=r[1]))[shape]}
 
         def support(item, n):
@@ -218,11 +230,12 @@ class ShapeTests(unittest.TestCase):
         gmsh.option.setNumber('General.Terminal', 0)
         for first in shapes:
             for second in shapes[shapes.index(first):]:
-                for _ in range(12):
+                for _ in range(20):
                     a, b = solid(first), solid(second)
                     n = random.normal(size=3) * [1, 1, 4]
                     n /= np.linalg.norm(n)
-                    for shift, expected in ((-1e-3, True), (0, True), (1e-3, False)):
+                    # Ellipsoids are left to the entities shared after fragmentation; here they must only raise no false alarm.
+                    for shift, expected in ((-1e-3, True), (0, True), (1e-3, False), (.05, False), (1, False))['ellipsoid' in (first, second) and 2:]:
                         gmsh.clear()
                         b['position'] = (support(a, n) - support(b, -n) + shift * n).tolist()
                         rows = [(item, _object_volumes(item)[0]) for item in (a, b)]
