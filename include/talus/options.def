@@ -199,7 +199,7 @@ PS_OPTION("", "real", "0", "length", "mesh.fine_height", "mesh.fine_height_m", "
 PS_OPTION("", "bool", "false", "none", "mesh.z_grading", "", "geometry", "case", "上下面方向に graded layers")
 PS_OPTION("", "real", "1.1", "none", "mesh.growth", "", "geometry", "case", "上側の格子幅増加率")
 PS_OPTION("", "real", "1.2", "none", "mesh.solid_growth", "", "geometry", "case", "地下側の格子幅増加率")
-PS_OPTION("", "real", "0.0001", "none", "mesh.min_sicn", "", "geometry", "case", "Gmsh 品質の下限")
+PS_OPTION("", "real", "0.05", "none", "mesh.min_sicn", "", "geometry", "case", "Gmsh 品質の下限")
 PS_OPTION("", "int", "5000000", "none", "mesh.max_tets", "", "geometry", "case", "四面体数の上限")
 PS_OPTION("", "bool", "false", "none", "mesh.insert_feature_nodes", "", "geometry", "case", "dx の格子点に乗らない壁の座標に節点を足す")
 PS_OPTION("", "string", "bottom", "none", "mesh.boundaries.bottom", "", "geometry", "case", "下面の表面名")

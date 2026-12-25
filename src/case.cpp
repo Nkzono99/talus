@@ -247,7 +247,8 @@ CaseConfig CaseConfig::read(const std::string &filename) {
     std::string value;
     if(std::string(spec->unit)=="tags") {
       require(node->is_array(),key+": expected surface names array");
-      for(const auto &item:*node->as_array()) {const auto name=string_value(item,key);require(c.surfaces.count(name),key+": unknown mesh surface "+name);if(!value.empty())value+=",";value+=std::to_string(c.surfaces.at(name));}
+      std::set<int> listed; // several names can share a tag
+      for(const auto &item:*node->as_array()) {const auto name=string_value(item,key);require(c.surfaces.count(name),key+": unknown mesh surface "+name);const int tag=c.surfaces.at(name);if(!listed.insert(tag).second)continue;if(!value.empty())value+=",";value+=std::to_string(tag);}
       require(!value.empty(),key+": surface list must not be empty");
     } else if(std::string(spec->unit)=="species") {
       auto name=string_value(*node,key);require(species.count(name),key+": unknown species "+name);value=std::to_string(species.at(name));
@@ -294,6 +295,7 @@ CaseConfig CaseConfig::read(const std::string &filename) {
   for(const auto &[base,opt]:std::map<std::string,std::string>{{"run.end_time","-steps"},{"output.interval","-output_every"},{"output.checkpoint_interval","-checkpoint_every"},{"output.ema.interval","-ema_every"}}) {
     require(!(special.count(base)&&special.count(base+"_s")),base+": physical and normalized forms are mutually exclusive");
     const auto key=special.count(base)?base:base+"_s";if(!special.count(key))continue;
+    require(!c.options.count("-restart"),key+": a restart takes dt from the state; count in steps instead (run.steps, output.every, output.checkpoint_every, output.ema.every)");
     const auto t=numeric(*special.at(key),key)/(key==base?1:c.units.factor("time"));const auto steps=t/dt;
     require(steps>=0&&steps<=std::numeric_limits<int>::max()&&std::abs(steps-std::round(steps))<=1e-10*std::max(1.,steps),key+": must be a nonnegative integer multiple of dt");
     set_option(c,opt,std::to_string(static_cast<int>(std::round(steps))),key);
@@ -333,6 +335,7 @@ RawMesh CaseConfig::make_mesh(bool validate_only)const {
   if(mesh_mode=="builtin")return case_builtin(data->scene,validate_only);
   if(!data->scene["mesh"]["grid_in_metres"].value_or(false))return case_kuhn(data->scene,validate_only);
   require(units.density_m3>0,"grid_in_metres requires normalization and physical length keys");
+  require(data->sizing.empty(),"grid_in_metres requires mesh.sizing = \"manual\" with dx_m or surface_size_m; the automatic sizes are normalized");
   const auto check_lengths=[&](auto &&self,const toml::table &table,const std::string &path)->void {
     for(const auto &[key,node]:table) {
       const auto full=path+"."+std::string(key.str());
@@ -359,7 +362,16 @@ RawMesh CaseConfig::make_mesh(bool validate_only)const {
   for(auto key:{"domain","mesh"})if(auto table=data->input[key].as_table())restore(restore,*scene[key].as_table(),*table);
   auto raw=case_kuhn(scene,validate_only);for(auto &p:raw.points)for(auto &x:p)x/=scale;return raw;
 }
+void CaseConfig::require_unit_box()const {
+  if(!data||mesh_mode!="slab"||options.count("-mesh")||options.count("-mesh_state")||options.count("-restart"))return;
+  const auto &domain=*data->scene["domain"].as_table(),&mesh=*data->scene["mesh"].as_table();
+  for(const auto &[key,corner]:std::map<std::string,double>{{"box_min",0},{"box_max",1}})if(auto a=domain[key].as_array())
+    for(const auto &x:*a)require(x.value_or(corner)==corner,"domain."+key+": without parts, or with a slab part, the mesh is the unit cube; add a ground or an object");
+  require(domain["boundary"].value_or(std::string("electrodes"))=="electrodes","domain.boundary: the slab has electrodes and side walls; use fields.free_space for a vacuum outside");
+  require(!mesh.contains("boundary_models"),"mesh.boundary_models: the slab has electrodes and side walls");
+}
 void CaseConfig::select_mesh(bool external_override) {
+  if(!external_override)require_unit_box();
   if(external_override||options.count("-mesh")||options.count("-mesh_state")||mesh_mode!="gmsh")return;
   const auto dir=data->scene["mesh"]["cache"].value_or(std::string(".talus-mesh-cache"));
   const auto file=resolve_path(path,dir+"/"+cache_key+".msh");

@@ -126,7 +126,7 @@ mpiexec -n 2 talus -restart runs/first/state_00000100.h5 -steps 400 -o runs/seco
 - 1 rank なら、続きは止めなかった計算とビット単位で同じになる。複数の rank では、丸めの程度の差から始まる（[design.md](design.md#乱数と再現性)）。rank 数や thread 数を変えてもよい
 - 変えられるのは、出力、平均（`surface_average_*`、`ema`、`surface_flux_filter`）、解法、負荷分散、帯電の倍率（`-surface_charging_factor`）。ほかを変えようとすると止まる
 - 新しい CSV の最初の行は、再開した時点の値である
-- ケースで書くなら、`run.restart` と、変えてよいキーだけの小さいケースにする
+- ケースで書くなら、`run.restart` と、変えてよいキーだけの小さいケースにする。`dt` は state から来るので、`end_time` や `interval` ではなく step 数で書く
 
 続けて実行した directory は、Python では `talus.open(["runs/first", "runs/second"])` で 1 つの計算として読める。
 

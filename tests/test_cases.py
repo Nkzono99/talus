@@ -129,6 +129,44 @@ reference_volume_m3=1.0
             cpp=read_msh(out);py=kuhn(read_scene(path));np.testing.assert_array_equal(cpp[0],py[0]);np.testing.assert_array_equal(cpp[1],np.column_stack((py[1],py[2])))
             expected={tuple(sorted(f)):int(tag) for f,tag in zip(py[3],py[4])};self.assertEqual(cpp[2],expected)
             print('MESH_EQUAL',name,len(cpp[0]),len(cpp[1]))
+    def test_settings_without_effect_are_refused(self):
+        ground='[mesh]\nsurface_size=0.5\n[domain]\nbox_min=[0.0,0.0,-2.0]\nbox_max=[4.0,4.0,4.0]\n[[mesh.parts]]\nkind="ground"\nname="ground"\n'
+        pit='[[mesh.parts]]\nkind="rectangular_pit"\nname="pit"\ncenter=[2.0,2.0]\nsize=[1.0,1.0]\ndepth=1.0\n'
+        units='[normalization]\nnumber_density_cm3=5.0\ntemperature_ev=10.0\n'
+        for text,message in [('[domain]\nbox_max=[2.0,1.0,1.0]\n','unit cube'),
+                             ('[domain]\nboundary="open"\n','electrodes and side walls'),
+                             ('[mesh.boundary_models]\ntop="open"\n','electrodes and side walls'),
+                             (ground+'[mesh.boundary_models]\nsides="fixed"\n','sides must be wall/open'),
+                             (ground+pit+'surface_model="conductor"\n','part of the ground'),
+                             (units+ground.replace('surface_size=0.5\n','grid_in_metres=true\n').replace('box_min','box_min_m').replace('box_max','box_max_m'),'sizing'),
+                             ('[run]\nrestart="state.h5"\nend_time=1.0\n','dt from the state'),
+                             ('[run]\nrestart="state.h5"\n[output]\ninterval=0.1\n','dt from the state')]:
+            with self.subTest(text=text),self.assertRaisesRegex(ValueError,message):self.read(text)
+        self.read('[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\n')
+        self.read('[mesh]\nfile="other.msh"\n[domain]\nbox_max=[2.0,1.0,1.0]\n')
+        self.read('[run]\nrestart="state.h5"\nsteps=10\n[output]\nevery=2\n')
+        r=self.read(ground+pit+'surface_model="insulator"\n');self.assertEqual(r['surfaces']['pit'],r['surfaces']['ground'])
+        r=self.read(ground+'surface_model="conductor"\n'+pit);self.assertEqual((r['surfaces']['ground'],r['surfaces']['pit']),(100,100))
+    def test_names_that_share_a_tag(self):
+        text='[domain]\nbox_max=[4.0,4.0,4.0]\nboundary="open"\n[mesh]\nsurface_size=0.5\n[[mesh.parts]]\nkind="sphere"\nname="ball"\ncenter=[2.0,2.0,2.0]\nradius=1.0\n'
+        text+='[[particles.species]]\nname="electron"\n[particles.species.inflow]\nsurfaces=["top","sides","bottom"]\n'
+        self.assertEqual(self.read(text)['options']['-species_0_inflow_tags'],'50')
+        self.assertEqual(self.read(text+'[mesh.boundary_models]\nbottom="fixed"\n')['options']['-species_0_inflow_tags'],'50,10')
+    def test_fixed_face_of_an_open_box(self):
+        box='[domain]\nbox_min=[0.0,0.0,-2.0]\nbox_max=[4.0,4.0,4.0]\nboundary="open"\n[mesh]\nsurface_size=0.5\nbulk_size=1.0\nmode="{mode}"\n[mesh.boundary_models]\nbottom="fixed"\n'
+        parts={'auto':'[[mesh.parts]]\nkind="sphere"\nname="ball"\ncenter=[2.0,2.0,1.0]\nradius=1.0\n','kuhn':'[[mesh.parts]]\nkind="ground"\nname="ground"\n'}
+        for mode,shape in parts.items():
+            result=self.read(box.format(mode=mode)+shape);out=self.directory/(mode+'.msh')
+            self.assertEqual(result['surfaces']['bottom'],10)
+            subprocess.run([os.environ['TALUS_CASE_TOOL'],str(self.path),'--mesh',str(out)],capture_output=True,text=True,check=True)
+            points,_,faces=read_msh(out)
+            for face,tag in faces.items():
+                if tag==30:continue
+                with self.subTest(mode=mode):self.assertEqual(tag,10 if np.all(points[list(face),2]==-2) else 50)
+    def test_size_of_the_ground(self):
+        text='[domain]\nbox_min=[0.0,0.0,-2.0]\nbox_max=[8.0,8.0,8.0]\n[mesh]\nsurface_size=0.5\nbulk_size=2.0\n[[mesh.parts]]\nkind="sphere"\nname="ball"\ncenter=[4.0,4.0,3.0]\nradius=1.0\n[[mesh.parts]]\nkind="ground"\nname="ground"\n'
+        mesh=self.read(text)['scene']['mesh'];self.assertEqual(mesh['surface_size'],.5);self.assertNotIn('surface_size',mesh['parts'][0])
+        mesh=self.read(text+'surface_size=1.0\n')['scene']['mesh'];self.assertEqual((mesh['surface_size'],mesh['parts'][0]['surface_size']),(1.,.5))
     def test_cache_and_part_generator(self):
         base='''[domain]
 box_min=[0.0,0.0,0.0]

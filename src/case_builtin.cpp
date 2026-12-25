@@ -630,10 +630,7 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
     }else {
       int axis=-1,side=0;for(int k=0;k<3;++k)for(int s=0;s<2;++s){const double x=s?hi[k]:lo[k];if(raw.points[f[0]][k]==x&&raw.points[f[1]][k]==x&&raw.points[f[2]][k]==x){axis=k;side=s;}}
       require(axis>=0,"builtin interior crack: unmatched face");
-      if(material(a)&&!periodic[axis]) {
-        const auto model=m["boundary_models"][axis<2?"sides":side?"top":"bottom"].value_or(std::string{});
-        raw.faces[f]=model=="open"?50:model=="wall"?20:d["boundary"]=="open"?50:axis<2?20:side?11:10;
-      }
+      if(material(a)&&!periodic[axis])raw.faces[f]=exterior_tag(d,m,axis,side);
     }i=end;
   }
   std::vector<RawCell> kept;kept.reserve(raw.cells.size());for(std::size_t i=0;i<raw.cells.size();++i)if(int mat=material(regions[i])){auto c=raw.cells[i];c.material=mat;kept.push_back(c);}raw.cells=std::move(kept);

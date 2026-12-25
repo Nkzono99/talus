@@ -10,7 +10,7 @@
 | `domain.box_min[_m]`、`box_max[_m]` | 箱の下端と上端。地面を置くとき、地表は z = 0 |
 | `domain.periodic_axes` | 周期にする軸。`["x", "y"]` など |
 | `domain.boundary` | `electrodes`（既定。上下が固定電位、側面が絶縁の壁）か `open`（全部の面が開いている） |
-| `mesh.boundary_models.bottom`、`top`、`sides` | 面ごとに `fixed`（固定電位）、`wall`（壁）、`open`（開いた面） |
+| `mesh.boundary_models.bottom`、`top`、`sides` | 面ごとに `fixed`（固定電位。上下だけ）、`wall`（壁）、`open`（開いた面）。Gmsh の地形では、上は `wall`、下は `open` にできない |
 
 固定電位の値は `fields.voltage_bottom[_v]`、`fields.voltage_top[_v]`（既定 0）。境界の意味は [plasma.md](plasma.md#領域の境界) にある。
 
@@ -126,14 +126,14 @@ epsilon_r = 7.5       # 地面に埋まった部分も含めて、この石の�
 
 ## 格子の作り方
 
-`mesh.mode` が決める。既定の `auto` は、形に合う方法を選ぶ。
+`mesh.mode` が決める。既定の `auto` は、形に合う方法を選ぶ（`builtin` は `auto` からだけ選ばれるので、`mode` には書かない）。
 
-| `mode` | 向いた形 | 作られる場所 |
+| 方法 | 向いた形 | 作られる場所 |
 |---|---|---|
 | `builtin` | 平らな地面と、離れた球・楕円体・軸に平行な円柱と直方体 | 計算の開始時（Python は要らない） |
 | `kuhn` | 平らな地面と、四角い穴・溝・段 | 計算の開始時 |
 | `gmsh` | 円い穴、クレーター、石、OBJ、回した円柱と直方体、地形と物体の組み合わせ | 計算の前に `talusx mesh` で作る |
-| `slab` | 部品なしの単位箱 | 計算の開始時（rank ごとに分散） |
+| `slab` | 部品なしの単位箱（一辺 1。箱の大きさと境界の種類は変えられない） | 計算の開始時（rank ごとに分散） |
 
 `auto` は、`builtin` では作れない配置（物体どうしの重なり、狭い隙間、点や線での接触、要素数の上限を超えるもの）を `gmsh` に回す。
 選ばれた方法と理由は、出力先の `case.resolved.toml` の `generator_used`、`generator_reason` に残る。
@@ -180,7 +180,7 @@ mesh (gmsh): about 987,360 tetrahedra; bulk size 4 m, reached 18.7 m from a surf
 
 | キー | 意味 |
 |---|---|
-| `surface_size[_m]`、`bulk_size[_m]` | 表面と、離れた所の幅。部品にも `surface_size` を書ける |
+| `surface_size[_m]`、`bulk_size[_m]` | 表面と、離れた所の幅。部品にも `surface_size` を書ける（`ground` に書いた値は、値を書かない部品には移らない） |
 | `distance_min[_m]`、`distance_max[_m]` | 広げ始める距離と、広げ終わる距離 |
 | `growth` | `builtin` では、隣り合う幅の比の上限（1〜2）。省略すると上の直線だけ |
 | `max_tets` | 四面体の数の上限（既定 500 万）。超えたら止まる |
@@ -224,7 +224,7 @@ mesh (gmsh): about 987,360 tetrahedra; bulk size 4 m, reached 18.7 m from a surf
 | `z_grading`、`fine_height[_m]` | 上下に離れるほど粗くするか、細かいままにする高さ |
 | `growth`、`solid_growth` | 上側と地中側の、隣り合う幅の比（既定 1.1、1.2） |
 | `insert_feature_nodes` | 壁が `dx` の格子点に乗らないとき、その座標に節点を足す |
-| `grid_in_metres` | m 単位で格子を作ってから規格化する |
+| `grid_in_metres` | m 単位で格子を作ってから規格化する。格子の幅は自分で決める |
 
 ## Gmsh の格子を先に作る
 
