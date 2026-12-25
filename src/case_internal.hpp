@@ -14,4 +14,5 @@ void validate_case_geometry(CaseConfig &config);
 void automatic_sizes(CaseConfig &config);
 std::string mesh_digest(const RawMesh &mesh);
 std::string distributed_mesh_digest(const Mesh &mesh);
+void verify_case(MPI_Comm);
 }
