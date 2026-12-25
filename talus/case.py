@@ -47,7 +47,7 @@ def legacy_scene(path, terrain):
     """Internal adapter to the existing OCC kernels, never an alternate input schema."""
     result=resolve(path);s=result['scene'];d=s['domain'];m=dict(s['mesh']);parts=m.pop('parts',[])
     sizes={k:v for k,v in m.items() if k in ('mode','surface_size','bulk_size','distance_min','distance_max','z_grading','fine_height','growth','solid_growth','dx','min_sicn','max_tets')}
-    lo=d.get('box_min',[0.,0.,-1. if terrain else 0.]);hi=d.get('box_max',[1.,1.,2. if terrain else 1.])
+    lo=d.get('box_min',[0.,0.,0.]);hi=d.get('box_max',[1.,1.,1.])
     if terrain:
         ground=next((p for p in parts if p['kind']=='ground'),{'name':None,'surface_model':'none'})
         model=ground.get('surface_model','insulator')
@@ -69,7 +69,8 @@ def legacy_scene(path, terrain):
             f={k:v for k,v in p.items() if k not in ('kind','generator','surface_model','material','epsilon_r')}
             f['shape']=p['kind']
             if 'rotation' in f:f['rotation_deg']=f.pop('rotation')
-            if p.get('surface_model','insulator')!='insulator':
+            # Pits, steps and craters are cut into the ground and take its surface.
+            if p['kind'] in ('boulder','obj') and p.get('surface_model','insulator')!='insulator':
                 f.update(material='hole',boundary_tag=result['surfaces'][p['name']])
             features.append(f)
         sizes['mode']=result['mesh_mode']
@@ -85,7 +86,8 @@ def legacy_scene(path, terrain):
             o.update(shape=p['kind'],position=p.get('center',[0,0,0]),rotation_deg=p.get('rotation',[0,0,0]))
             if p.get('surface_model','insulator')!='insulator':o.update(surface_model=p['surface_model'],boundary_tag=result['surfaces'][p['name']])
             objects.append(o)
-        raw={'domain':{'min':lo,'max':hi,'boundary':d.get('boundary','electrodes')},'mesh':{k:v for k,v in sizes.items() if k in ('surface_size','bulk_size','distance_min','distance_max')},'objects':objects}
+        tags=[result['surfaces'][m.get('boundaries',{}).get(side,side)] for side in ('bottom','top','sides')]
+        raw={'domain':{'min':lo,'max':hi,'tags':tags},'mesh':{k:v for k,v in sizes.items() if k in ('surface_size','bulk_size','distance_min','distance_max','min_sicn','max_tets')},'objects':objects}
     return raw,result
 
 def mesh(path,binary=None):
