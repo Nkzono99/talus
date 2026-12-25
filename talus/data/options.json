@@ -888,7 +888,7 @@
     "physical": "",
     "section": "sheath",
     "modes": "reservoir mode outer_sheath",
-    "description": "観測との χ² がこれを超えたら電位を動かさない（0: 判定しない）"
+    "description": "観測との χ² がこれを超える間は、電位を動かさずに待つ（0: 待たない）"
   },
   {
     "option": "-sheath_hold_chi_j",
@@ -910,7 +910,7 @@
     "physical": "",
     "section": "sheath",
     "modes": "reservoir mode outer_sheath",
-    "description": "続けて待つ回数の上限"
+    "description": "電流か χ² のために続けて待つ回数の上限。過ぎたら、いちばん近い解へ動かす"
   },
   {
     "option": "-sheath_barrier_reflection",

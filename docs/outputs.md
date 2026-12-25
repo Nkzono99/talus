@@ -37,7 +37,7 @@ CSV は rank 0 の裏のスレッドが書き、計算はディスクを待た�
 
 | 列 | 意味 |
 |---|---|
-| `action` | `initial`（最初の状態）、`delayed`（`update_start_step` の前）、`combined`（E と J に合わせて動かした）、`held`（帯電を待って電位を保った）、`gated`（合う解が無く電位を保った）、`zero_current`（J = 0 の解にした）、`kept`（前の状態のまま） |
+| `action` | `initial`（最初の状態）、`delayed`（`update_start_step` の前）、`combined`（E と J に合わせて動かした）、`held`（帯電を待って電位を保った）、`gated`（合う解が無く、電位を保って待った）、`zero_current`（J = 0 の解にした）、`kept`（前の状態のまま） |
 | `type` | 外側の解の型 |
 | `potential`、`potential_change` | 面の電位（未擾乱の太陽風が 0）と、動かした量 |
 | `field_above`、`field_below` | 外側の解の、面での電場と、箱の中から測った電場の移動平均。上向きが正 |
@@ -123,7 +123,7 @@ mpiexec -n 2 talus -restart runs/first/state_00000100.h5 -steps 400 -o runs/seco
 ```
 
 - 形、物理の設定、`dt`、乱数の状態は state から読むので、元のケースは渡さない。`-steps` は通算の step 数（省略すると保存した step + 20）
-- 同じ rank 数なら、続きは止めなかった計算とビット単位で同じになる。rank 数や thread 数を変えてもよく、差は丸めの程度から始まる
+- 1 rank なら、続きは止めなかった計算とビット単位で同じになる。複数の rank では、丸めの程度の差から始まる（[design.md](design.md#乱数と再現性)）。rank 数や thread 数を変えてもよい
 - 変えられるのは、出力、平均（`surface_average_*`、`ema`、`surface_flux_filter`）、解法、負荷分散、帯電の倍率（`-surface_charging_factor`）。ほかを変えようとすると止まる
 - 新しい CSV の最初の行は、再開した時点の値である
 - ケースで書くなら、`run.restart` と、変えてよいキーだけの小さいケースにする

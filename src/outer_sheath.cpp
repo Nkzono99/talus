@@ -512,8 +512,11 @@ OuterSheath::Choice OuterSheath::combine(const Source &source, const SheathState
   };
   int present = table.nearest(previous, state_.branch, state_.path_minimum);
   if (present >= 0 && std::abs(table.rows[present].potential - previous) > .5 * step_) present = -1;
-  if (options_.combined_max_chi2 > 0 && report.chi2 > options_.combined_max_chi2) {
-    // No outer state explains the observations: keep the potential, renew the exchange of particles.
+  // No outer state explains the observations while the box settles: keep the potential and renew the
+  // exchange of particles, but not forever. Held at a wrong potential, the box never comes to match.
+  const bool unexplained = options_.combined_max_chi2 > 0 && report.chi2 > options_.combined_max_chi2;
+  if (unexplained && held_ < options_.hold_max_windows) {
+    ++held_;
     report.action = Action::gated;
     if (present >= 0 && apply(table.rows[present])) return Choice::applied;
     return Choice::keep;
@@ -526,7 +529,7 @@ OuterSheath::Choice OuterSheath::combine(const Source &source, const SheathState
     report.action = Action::held;
     return apply(table.rows[present]) ? Choice::applied : Choice::none;
   }
-  held_ = 0;
+  if (!unexplained) held_ = 0; // otherwise keep moving until a state matches
   double move = options_.potential_relaxation * (target.potential - previous);
   if (max_step_ > 0) move = std::clamp(move, -max_step_, max_step_);
   report.action = Action::combined;

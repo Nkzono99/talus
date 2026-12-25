@@ -26,7 +26,8 @@ Poisson 方程式を解き、誘電体と浮遊導体の表面にたまる電荷
 - **1 rank・1 thread の結果はビット単位で保つ。** 高速化は旧版と同じ checkpoint から再開し、
   `scripts/compare_states.py` で比べる。rank 数や thread 数を変えたときの差は丸め（1e-13 程度）まで。
   結果を変える変更は、変わる理由と大きさを文書に書く。
-- **同じ rank 数の再開はビット単位で続く。** 過去の解に依る初期推定（`-ksp_guess_type`）を既定にしない。
+- **1 rank の再開はビット単位で続く。** 過去の解に依る初期推定（`-ksp_guess_type`）を既定にしない。複数の rank では、
+  再開しなくても丸めの差が入る（[docs/design.md](docs/design.md#乱数と再現性)）。試験では 1 rank をビット単位、複数の rank を丸めの範囲で比べる。
 - **通らない条件は止める。** 粒子の見失い、電荷収支、残差の検査を緩めて先へ進めない。
 - **変異テストの一覧を合わせる。** `tests/physics_mutants.py` は source の 1 か所に一意に対応する文字列を持つ。
   `python3 -B tests/mutation_campaign.py --check` を通す。
