@@ -191,7 +191,7 @@ TOML の中の path はケースの file から、コマンドラインの path 
 
 | コマンド | 分かること |
 |---|---|
-| `talusx lint case.toml` | キー、型、単位、名前、形の誤り。要素数・粒子数・メモリ・出力の量の目安 |
+| `talusx lint case.toml` | キー、型、単位、名前、形の誤り、部品どうしの重なりと接触。要素数・粒子数・メモリ・出力の量の目安 |
 | `talusx inspect case.toml` | 解決した値と、その出どころ |
 | `talusx describe temperature_ev` | キーの説明。`talus -help solver` でも引ける |
 | `talusx mesh case.toml` | Gmsh の格子を先に作る（[geometry.md](geometry.md#gmsh-の格子を先に作る)） |

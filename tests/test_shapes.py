@@ -1,17 +1,21 @@
 """Shapes and automatic sizes, from the case file to the mesh. Every solid is compared with its analytic volume."""
+import contextlib
+import io
 import json
 import math
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 from mesh_inspector import inspect_mesh
-from talus.case import mesh, resolve
+from talus.case import main, mesh, resolve
+from talus.meshing import make_geometry, make_terrain
 
 HEAD = '''[normalization]
 number_density_cm3 = 5.0
@@ -145,6 +149,122 @@ class ShapeTests(unittest.TestCase):
         self.case(parts[0], parts[1].replace('body = "spacecraft"\n', ''))
         with self.assertRaisesRegex(ValueError, 'overlap or touch|builtin'):
             mesh(self.path)
+
+    def lint(self, *parts, **box):
+        """The message of `talusx lint`, empty when it passes. `talusx mesh` has to agree."""
+        self.case(*parts, **{'sizes': 'surface_size_m = 0.8\nbulk_size_m = 3.0', **box})
+        errors = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+            try:
+                main(['lint', str(self.path)])
+            except SystemExit:
+                pass
+        if errors.getvalue():
+            with self.assertRaises(ValueError):
+                mesh(self.path)
+        else:
+            mesh(self.path)
+        return errors.getvalue()
+
+    def test_lint_finds_contacts(self):
+        ground = part('ground', 'ground')
+        ball = lambda name, x, z, **keys: part('sphere', name, center_m=[x, 8.0, z], radius_m=1.0, **keys)
+        stone = lambda **keys: part('boulder', 'stone', center_m=[8.0, 8.0], radius_m=2.0, burial_fraction=0.25, **keys)  # top at z = 3 m
+        metal = dict(surface_model='conductor')
+        bodies, conductors = 'bodies overlap or touch', 'different floating conductors overlap or touch'
+        for first in ((), (ground,)):  # without and with ground: two generators
+            box = {} if first else dict(axes='')
+            self.assertEqual(self.lint(*first, ball('a', 4.0, 3.0), ball('b', 7.0, 3.0), **box), '')
+            for x in (5.0, 6.0):  # crossing, and touching at a point
+                self.assertRegex(self.lint(*first, ball('a', 4.0, 3.0), ball('b', x, 3.0), **box), bodies + '|objects (overlap|touch)')
+            # The builtin mesher cannot resolve a gap much narrower than its cells, and lint says so before the run starts.
+            self.assertRegex(self.lint(*first, ball('a', 4.0, 3.0), ball('b', 6.1, 3.0), **box), 'reduce surface_size')
+            self.assertEqual(self.result['mesh_mode'], 'builtin')
+        # A tilted box is clear of the ball although their bounding boxes overlap.
+        self.assertEqual(self.lint(ground, part('box', 'bar', center_m=[8.0, 8.0, 5.0], size_m=[8.0, 1.0, 1.0], rotation=[0.0, 45.0, 0.0]), ball('a', 10.0, 7.0)), '')
+        for z in (3.5, 4.0, 1.5):  # crossing, touching at a point, inside
+            self.assertRegex(self.lint(ground, stone(**metal), ball('a', 8.0, z, **metal)), conductors)
+        self.assertRegex(self.lint(part('ground', 'ground', **metal), ball('a', 8.0, 0.5, **metal)), conductors)
+        self.assertRegex(self.lint(part('ground', 'ground', **metal), part('box', 'box', center_m=[8.0, 8.0, 1.0], size_m=[2.0, 2.0, 2.0], **metal)), conductors)
+        # A conductor may stand on, or in, a dielectric; two dielectrics form a union with the value of the body.
+        self.assertEqual(self.lint(ground, stone(), ball('a', 8.0, 3.5, **metal)), '')
+        self.assertEqual(self.lint(ground, ball('a', 8.0, 0.0, **metal)), '')
+        # Near a pole of the spheres: a shallow overlap, with ground and without, and a point contact.
+        for first, x, y, z, radius in (((ground,), 9.0, 8.7, 6.1, 0.5), ((), 9.0, 8.7, 6.1, 0.5), ((), 7.760694600258964, 8.125119020362646, 7.990874359886349, 2.0)):
+            pair = [part('sphere', 'a', center_m=[8.0, 8.0, 4.0], radius_m=2.0), part('sphere', 'b', center_m=[x, y, z], radius_m=radius)]
+            self.assertRegex(self.lint(*first, *pair, top=12.0, **({} if first else dict(axes=''))), 'overlap or touch')
+        # The entities shared after fragmentation are a second, independent check: it has to work without the distances.
+        cube = lambda name, x: part('box', name, center_m=[x, 8.0, 5.0], size_m=[2.0, 2.0, 2.0], generator='gmsh')
+        for first, module in (((), 'make_geometry'), ((ground,), 'make_terrain')):
+            with unittest.mock.patch(f'talus.meshing.{module}.contact', return_value=False) as distance:
+                for pair in ((ball('a', 4.0, 5.0), ball('b', 5.0, 5.0)), (cube('a', 4.0), cube('b', 6.0))):  # an overlap, and a common face
+                    self.assertRegex(self.lint(*first, *pair, **({} if first else dict(axes=''))), 'overlap|touch')
+                self.assertTrue(distance.called)
+        # Flat ellipsoids for which the CAD distance is 0 although a gap remains (0.04 and 0.67).
+        flat = (part('ellipsoid', 'a', center=[4.298920809053254, 2.4998005833358317, 3.868032389711871], rotation=[33.206474084997836, -53.71945164647351, 90.0],
+                     radii=[0.10547477752522287, 2.9749530601248972, 3.4114773723662917])
+                + part('cylinder', 'b', center=[0.6448733534041214, 1.5990583196239796, 3.0471074153365856], rotation=[-14.322817982486626, 47.068039188741835, 31.89432250456555],
+                       radius=0.0778838141858617, height=2.5826403671529126),
+                part('ellipsoid', 'a', center=[8.0, 8.0, 5.0], rotation=[-50.0, 40.0, 70.0], radii=[0.06, 2.8, 0.6])
+                + part('ellipsoid', 'b', center=[5.1, 6.7, 3.2], rotation=[40.0, 70.0, -30.0], radii=[0.5, 0.3, 0.3]))
+        for pair in flat:
+            for axes, module in (('[]', make_geometry), ('["x", "y"]', make_terrain)):
+                self.path.write_text(f'[domain]\nbox_min = [-4.0, -4.0, -6.0]\nbox_max = [14.0, 14.0, 12.0]\nperiodic_axes = {axes}\n[mesh]\nmode = "gmsh"\nsurface_size = 0.2\nbulk_size = 3.0\n' + pair)
+                module.check_scene(self.path)
+        # Parts of one body may meet at a point.
+        for first in ((), (ground,)):
+            self.assertEqual(self.lint(*first, ball('a', 6.0, 5.0, body='s'), ball('b', 8.0, 5.0, body='s'), **({} if first else dict(axes=''))), '')
+        # A mesh of its own replaces the one of the parts, which then only name the surfaces.
+        self.lint(ground, ball('a', 8.0, 5.0))
+        own = mesh(self.path)
+        self.assertEqual(self.lint(ground, ball('a', 8.0, 5.0), ball('b', 8.8, 5.0), sizes=f'file = {json.dumps(str(own))}'), '')
+        volumes, _ = self.volumes(ground, stone(), ball('a', 8.0, 1.5, epsilon_r=9.0), sizes='surface_size_m = 0.3\nbulk_size_m = 3.0')
+        self.assertAlmostEqual(volumes[3], 4 * math.pi / 3, delta=.1 * 4 * math.pi / 3)
+
+    def test_contact_of_convex_solids(self):
+        """Contacts made from support functions, without any CAD distance: the point of B farthest along -n on the one of A farthest along n."""
+        import gmsh
+        from talus.meshing.make_geometry import _object_volumes, contact
+        random = np.random.default_rng(3)
+
+        def solid(shape):
+            item = dict(shape=shape, scale=[1, 1, 1], position=[0.0, 0.0, 0.0], rotation_deg=list(random.uniform(0, 90, 3)))
+            r = np.exp(random.uniform(np.log(.05), np.log(3), 3)) if shape == 'ellipsoid' else random.uniform(.4, 2, 3)  # flat and long ones too
+            return {**item, **dict(sphere=dict(radius=r[0]), ellipsoid=dict(radii=list(r)), box=dict(size=list(2 * r)), cylinder=dict(radius=r[0], height=r[1]))[shape]}
+
+        def support(item, n):
+            turn = np.eye(3)
+            for a, degrees in enumerate(item['rotation_deg']):
+                c, s, u, v = math.cos(math.radians(degrees)), math.sin(math.radians(degrees)), (a + 1) % 3, (a + 2) % 3
+                step = np.eye(3)
+                step[[u, v, u, v], [u, v, v, u]] = c, c, -s, s
+                turn = step @ turn
+            m = turn.T @ n
+            if item['shape'] == 'box':
+                return turn @ (np.sign(m) * item['size'] / 2)
+            if item['shape'] == 'cylinder':
+                return turn @ np.array([*(item['radius'] * m[:2] / np.hypot(*m[:2])), math.copysign(item['height'] / 2, m[2])])
+            r = np.array(item.get('radii', [item.get('radius')] * 3))
+            return turn @ (r * r * m / np.linalg.norm(r * m))
+
+        shapes = ('sphere', 'ellipsoid', 'box', 'cylinder')
+        gmsh.initialize([], readConfigFiles=False)
+        self.addCleanup(gmsh.finalize)
+        gmsh.option.setNumber('General.Terminal', 0)
+        for first in shapes:
+            for second in shapes[shapes.index(first):]:
+                for _ in range(20):
+                    a, b = solid(first), solid(second)
+                    n = random.normal(size=3) * [1, 1, 4]
+                    n /= np.linalg.norm(n)
+                    # Ellipsoids are left to the entities shared after fragmentation; here they must only raise no false alarm.
+                    for shift, expected in ((-1e-3, True), (0, True), (1e-3, False), (.05, False), (1, False))['ellipsoid' in (first, second) and 2:]:
+                        gmsh.clear()
+                        b['position'] = (support(a, n) - support(b, -n) + shift * n).tolist()
+                        rows = [(item, _object_volumes(item)[0]) for item in (a, b)]
+                        before = gmsh.model.occ.getEntities()
+                        self.assertEqual(contact(*rows, 2e-6), expected, (first, second, shift, a, b))
+                        self.assertEqual(gmsh.model.occ.getEntities(), before)
 
     def test_automatic_sizes(self):
         ground, pit = part('ground', 'ground'), part('rectangular_pit', 'pit', center_m=[8.0, 8.0], size_m=[5.0, 5.0], depth_m=8.0)

@@ -23,10 +23,11 @@ def _helper(binary=None):
     if not executable: raise RuntimeError('talus-case が必要です。ビルド後 PATH または TALUS_CASE_TOOL を設定してください。')
     return str(executable)
 
-def resolve(path, binary=None):
+def resolve(path, binary=None, check=False):
+    """The case as the solver reads it. check also generates a kuhn or builtin mesh, to meet the errors of the start of a run."""
     path=Path(path).resolve()
     executable=_helper(binary)
-    proc=subprocess.run([str(executable),str(path)],text=True,capture_output=True)
+    proc=subprocess.run([str(executable),str(path)]+['--check']*check,text=True,capture_output=True)
     if proc.returncode: raise ValueError(proc.stderr.strip())
     return json.loads(proc.stdout)
 
@@ -161,12 +162,14 @@ def main(argv):
         path=Path(args.path)
         if args.command=='inspect' and path.is_dir():
             print(json.dumps(tomllib.loads((path/'case.resolved.toml').read_text()),indent=2,ensure_ascii=False));return 0
-        schema_check(path);result=resolve(path,args.binary)
-        # Gmsh-specific geometry contracts also run during lint without meshing.
+        lint=args.command=='lint'
+        schema_check(path);result=resolve(path,args.binary,check=lint)
+        # Lint builds the solids for Gmsh too, without meshing, so overlaps and contacts show up before talusx mesh.
+        lint=lint and not {'-mesh','-mesh_state'}&set(result['options'])  # a mesh of its own replaces the one of the parts
         if result['mesh_mode']=='gmsh':
             from .meshing import make_terrain,make_geometry
             terrain=terrain_scene(result)
-            (make_terrain if terrain else make_geometry).read_scene(path)
+            module=make_terrain if terrain else make_geometry;(module.check_scene if lint else module.read_scene)(path)
         result['estimates']=estimates(result)
         result['values']={}
         for option,value in result['options'].items():
@@ -180,6 +183,6 @@ def main(argv):
                     break
             result['values'][option]=row
         if args.command=='inspect' or args.json:print(json.dumps(result,indent=2,ensure_ascii=False))
-        else:print('status=ok checks=toml,schema,preflight\n'+json.dumps(result['estimates'],ensure_ascii=False)+('\n'+sizing_text(result) if result.get('mesh_sizing') else ''))
+        else:print('status=ok checks=toml,schema,preflight'+({'gmsh':',solids','slab':''}.get(result['mesh_mode'],',mesh') if lint else '')+'\n'+json.dumps(result['estimates'],ensure_ascii=False)+('\n'+sizing_text(result) if result.get('mesh_sizing') else ''))
         return 0
     except (ValueError,OSError,RuntimeError,ImportError,KeyError) as exc:parser.exit(2,f'talusx: {exc}\n')
