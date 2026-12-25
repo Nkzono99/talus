@@ -163,6 +163,7 @@ def main(argv):
         lint=args.command=='lint'
         schema_check(path);result=resolve(path,args.binary,check=lint)
         # Lint builds the solids for Gmsh too, without meshing, so overlaps and contacts show up before talusx mesh.
+        lint=lint and not {'-mesh','-mesh_state'}&set(result['options'])  # a mesh of its own replaces the one of the parts
         if result['mesh_mode']=='gmsh':
             from .meshing import make_terrain,make_geometry
             terrain=terrain_scene(result)
@@ -180,6 +181,6 @@ def main(argv):
                     break
             result['values'][option]=row
         if args.command=='inspect' or args.json:print(json.dumps(result,indent=2,ensure_ascii=False))
-        else:print('status=ok checks=toml,schema,preflight'+{'gmsh':',solids','slab':''}.get(result['mesh_mode'],',mesh')+'\n'+json.dumps(result['estimates'],ensure_ascii=False)+('\n'+sizing_text(result) if result.get('mesh_sizing') else ''))
+        else:print('status=ok checks=toml,schema,preflight'+({'gmsh':',solids','slab':''}.get(result['mesh_mode'],',mesh') if lint else '')+'\n'+json.dumps(result['estimates'],ensure_ascii=False)+('\n'+sizing_text(result) if result.get('mesh_sizing') else ''))
         return 0
     except (ValueError,OSError,RuntimeError,ImportError,KeyError) as exc:parser.exit(2,f'talusx: {exc}\n')

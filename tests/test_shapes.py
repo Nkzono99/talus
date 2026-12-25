@@ -137,6 +137,8 @@ class ShapeTests(unittest.TestCase):
         if errors.getvalue():
             with self.assertRaises(ValueError):
                 mesh(self.path)
+        else:
+            mesh(self.path)
         return errors.getvalue()
 
     def test_lint_finds_contacts(self):
@@ -162,8 +164,63 @@ class ShapeTests(unittest.TestCase):
         # A conductor may stand on, or in, a dielectric; two dielectrics form a union with the value of the body.
         self.assertEqual(self.lint(ground, stone(), ball('a', 8.0, 3.5, **metal)), '')
         self.assertEqual(self.lint(ground, ball('a', 8.0, 0.0, **metal)), '')
+        # Near a pole of the spheres: a shallow overlap, with ground and without, and a point contact.
+        for first, x, y, z, radius in (((ground,), 9.0, 8.7, 6.1, 0.5), ((), 9.0, 8.7, 6.1, 0.5), ((), 7.760694600258964, 8.125119020362646, 7.990874359886349, 2.0)):
+            pair = [part('sphere', 'a', center_m=[8.0, 8.0, 4.0], radius_m=2.0), part('sphere', 'b', center_m=[x, y, z], radius_m=radius)]
+            self.assertRegex(self.lint(*first, *pair, top=12.0, **({} if first else dict(axes=''))), 'overlap or touch')
+        # Parts of one body may meet at a point.
+        for first in ((), (ground,)):
+            self.assertEqual(self.lint(*first, ball('a', 6.0, 5.0, body='s'), ball('b', 8.0, 5.0, body='s'), **({} if first else dict(axes=''))), '')
+        # A mesh of its own replaces the one of the parts, which then only name the surfaces.
+        self.lint(ground, ball('a', 8.0, 5.0))
+        own = mesh(self.path)
+        self.assertEqual(self.lint(ground, ball('a', 8.0, 5.0), ball('b', 8.8, 5.0), sizes=f'file = {json.dumps(str(own))}'), '')
         volumes, _ = self.volumes(ground, stone(), ball('a', 8.0, 1.5, epsilon_r=9.0), sizes='surface_size_m = 0.3\nbulk_size_m = 3.0')
         self.assertAlmostEqual(volumes[3], 4 * math.pi / 3, delta=.1 * 4 * math.pi / 3)
+
+    def test_contact_of_convex_solids(self):
+        """Contacts made from support functions, without any CAD distance: the point of B farthest along -n on the one of A farthest along n."""
+        import gmsh
+        from talus.meshing.make_geometry import _object_volumes, contact
+        random = np.random.default_rng(3)
+
+        def solid(shape):
+            item = dict(shape=shape, scale=[1, 1, 1], position=[0.0, 0.0, 0.0], rotation_deg=list(random.uniform(0, 90, 3)))
+            r = random.uniform(.4, 2, 3)
+            return {**item, **dict(sphere=dict(radius=r[0]), ellipsoid=dict(radii=list(r)), box=dict(size=list(2 * r)), cylinder=dict(radius=r[0], height=r[1]))[shape]}
+
+        def support(item, n):
+            turn = np.eye(3)
+            for a, degrees in enumerate(item['rotation_deg']):
+                c, s, u, v = math.cos(math.radians(degrees)), math.sin(math.radians(degrees)), (a + 1) % 3, (a + 2) % 3
+                step = np.eye(3)
+                step[[u, v, u, v], [u, v, v, u]] = c, c, -s, s
+                turn = step @ turn
+            m = turn.T @ n
+            if item['shape'] == 'box':
+                return turn @ (np.sign(m) * item['size'] / 2)
+            if item['shape'] == 'cylinder':
+                return turn @ np.array([*(item['radius'] * m[:2] / np.hypot(*m[:2])), math.copysign(item['height'] / 2, m[2])])
+            r = np.array(item.get('radii', [item.get('radius')] * 3))
+            return turn @ (r * r * m / np.linalg.norm(r * m))
+
+        shapes = ('sphere', 'ellipsoid', 'box', 'cylinder')
+        gmsh.initialize([], readConfigFiles=False)
+        self.addCleanup(gmsh.finalize)
+        gmsh.option.setNumber('General.Terminal', 0)
+        for first in shapes:
+            for second in shapes[shapes.index(first):]:
+                for _ in range(12):
+                    a, b = solid(first), solid(second)
+                    n = random.normal(size=3) * [1, 1, 4]
+                    n /= np.linalg.norm(n)
+                    for shift, expected in ((-1e-3, True), (0, True), (1e-3, False)):
+                        gmsh.clear()
+                        b['position'] = (support(a, n) - support(b, -n) + shift * n).tolist()
+                        rows = [(item, _object_volumes(item)[0]) for item in (a, b)]
+                        before = gmsh.model.occ.getEntities()
+                        self.assertEqual(contact(*rows, 2e-6), expected, (first, second, shift, a, b))
+                        self.assertEqual(gmsh.model.occ.getEntities(), before)
 
     def test_automatic_sizes(self):
         ground, pit = part('ground', 'ground'), part('rectangular_pit', 'pit', center_m=[8.0, 8.0], size_m=[5.0, 5.0], depth_m=8.0)

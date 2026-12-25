@@ -19,7 +19,7 @@ except ImportError:
 import gmsh
 import numpy as np
 
-from .make_geometry import _table, _number, _object_volumes, _surfaces, check_solids, contact, join_bodies, sized_surfaces
+from .make_geometry import _table, _number, _object_volumes, _surfaces, check_solids, closure, contact, join_bodies, sized_surfaces
 from .obj_surface import read_obj
 from .terrain_mesh import kuhn, check_periodic, measure, write_msh
 
@@ -374,6 +374,16 @@ def _plate(p, domain):
     return [v for _, v in plate]
 
 
+def _clash(a, b):
+    """Why two solids (name, group, tag of a floating conductor or 0, whether it is a body) may not meet, or None."""
+    if a[1] == b[1]:
+        return None
+    if a[3] and b[3]:
+        return f'{a[0]} and {b[0]}: bodies overlap or touch; leave a gap, or give them the same body name'
+    if a[2] and b[2] and a[2] != b[2]:
+        return f'{a[0]} and {b[0]}: different floating conductors overlap or touch; leave a gap'
+
+
 def build_occ(scene):
     occ = gmsh.model.occ
     d, g, sizing = scene['domain'], scene['ground'], scene['mesh']
@@ -391,6 +401,8 @@ def build_occ(scene):
     else:
         ground = [(3, occ.addBox(x0, y0, bottom, x1 - x0, y1 - y0, -bottom))]
     details, objects = [], []
+    floating = lambda tag: tag if tag >= 100 else 0
+    parts = [(('the ground', None, floating(g['boundary_tag']) if g['kind'] == 'hole' else 0, False), {'shape': 'ground'}, ground)]
     for f in scene['features']:
         shape = f['shape']; x, y = f['center']
         if shape in ('boulder', 'obj'):
@@ -399,6 +411,7 @@ def build_occ(scene):
                 item.update(shape='ellipsoid', scale=[1., 1., 1.], rotation_deg=[0., 0., 0.])
             tags, info = _object_volumes(item)
             objects.append((f, [(3, v) for v in tags]))
+            parts.append(((f['name'], f['name'], floating(f['boundary_tag']) if f['material'] == 'hole' else 0, False), item, objects[-1][1]))
             details.append({**f, **info})
             continue
         info = dict(f)
@@ -436,6 +449,15 @@ def build_occ(scene):
     bodies = scene.get('bodies', []) + scene.get('plates', [])
     built = [_plate(obj, d) if 'axis' in obj else None for obj in bodies]
     built = [(tags, {}) if tags else _object_volumes(obj) for obj, tags in zip(bodies, built)]
+    parts[0] = (*parts[0][:2], ground)  # with its pits and steps
+    for obj, (tags, _) in zip(bodies, built):
+        tag = floating(obj['boundary_tag']) if obj.get('surface_model') == 'conductor' else 0
+        parts.append(((obj['name'], obj.get('body', obj['name']), tag, True), {'shape': 'plate', **obj}, [(3, v) for v in tags]))
+    for i, (who, item, entities) in enumerate(parts):
+        for other, item_, entities_ in parts[:i]:
+            message = _clash(who, other)
+            if message and contact((item, [v for _, v in entities]), (item_, [v for _, v in entities_]), tolerance):
+                raise ValueError(message)
     for obj, tags, info in zip(*join_bodies(bodies, [t for t, _ in built], [i for _, i in built])):
         joined = [o for o in bodies if o is obj or o['name'] == obj['name'] or (obj.get('body') and o.get('body') == obj['body'])]
         for v in tags:
@@ -445,16 +467,6 @@ def build_occ(scene):
         feature=dict(obj,material='dielectric' if obj.get('surface_model','insulator')=='insulator' else 'hole',boundary_tag=obj.get('boundary_tag',30))
         objects.append((feature,[(3,v) for v in tags]));details.append({**{k: v for k, v in obj.items() if k != 'part_sizes'}, **info})
         body_sizes[len(objects)-1] = obj
-    # Bodies with different names keep a gap. So do different floating conductors (tags from 100), stones and the ground included.
-    placed = [('the ground', [v for _, v in ground], g['kind'] == 'hole' and g['boundary_tag'], False)] if ground else []
-    for index, (f, entities) in enumerate(objects):
-        row = (f['name'], [v for _, v in entities], f['material'] == 'hole' and f['boundary_tag'], index in body_sizes)
-        for other in placed:
-            bodies_, conductors = row[3] and other[3], min(row[2], other[2]) >= 100 and row[2] != other[2]
-            if (bodies_ or conductors) and contact(row[1], other[1], tolerance):
-                raise ValueError(f'{row[0]} and {other[0]}: ' + ('bodies overlap or touch; leave a gap, or give them the same body name' if bodies_
-                                                                 else 'different floating conductors overlap or touch; leave a gap'))
-        placed.append(row)
     # Fragment all sources together. Overlap with the ground is intentional;
     # all interfaces are shared, and holes take precedence in buried portions.
     domain = (3, occ.addBox(x0, y0, bottom, x1-x0, y1-y0, top-bottom))
@@ -481,9 +493,18 @@ def build_occ(scene):
                g.get('volume_tag', 2))
     offset = len(ground)
     body_surfaces, own_surfaces = [], set()
+    # Once more by the pieces and entities that the solids share after fragmentation.
+    placed = [(parts[0][0], set().union(*mapped[:len(ground)]), closure(set().union(*mapped[:len(ground)])))] if ground else []
     for index, (f, entities) in enumerate(objects):
         pieces = set().union(*mapped[offset:offset + len(entities)])
         assign(pieces, f['material'], f['boundary_tag'], f.get('volume_tag', 2))
+        who = (f['name'], f.get('body', f['name']), floating(f['boundary_tag']) if f['material'] == 'hole' else 0, index in body_sizes)
+        boundary = closure(pieces)
+        for other, pieces_, boundary_ in placed:
+            message = _clash(who, other)
+            if message and (pieces & pieces_ or boundary & boundary_):
+                raise ValueError(message)
+        placed.append((who, pieces, boundary))
         if index in body_sizes:
             own = _surfaces(pieces)
             own_surfaces |= own
