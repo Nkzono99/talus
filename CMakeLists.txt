@@ -66,9 +66,11 @@ add_library(talus_core
   src/shadow.cpp
   src/slab_geometry.cpp
   src/sources.cpp
+  src/state_file.cpp
   src/state_io.cpp
   src/surface.cpp
-  src/weights.cpp)
+  src/weights.cpp
+  src/xdmf.cpp)
 target_include_directories(talus_core PUBLIC include ${HDF5_INCLUDE_DIRS})
 target_include_directories(talus_core SYSTEM PRIVATE third_party/tomlplusplus)
 target_link_libraries(talus_core PUBLIC OpenSSL::Crypto Threads::Threads MPI::MPI_CXX PkgConfig::PETSC
