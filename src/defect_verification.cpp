@@ -245,8 +245,36 @@ void early_return_tests(const Mesh &mesh) {
       check(p.count() == 1 && global_sum(p.reflected, mesh.comm) == static_cast<std::uint64_t>(returns) &&
                 global_sum(p.surface_slides, mesh.comm) == 0,
             "a particle pulled back to its wall is reflected once per return", mesh.comm);
-      check(error < 4e-6, "a particle pulled back to its wall keeps its normal energy", mesh.comm);
+      // The start lies height above the wall, and the hops along the wall itself: a few heights.
+      check(error < 4 * height, "a particle pulled back to its wall keeps its normal energy", mesh.comm);
     }
+  // A surface that only emits. The cold secondaries fall back at once, so the charge of the particle
+  // remains where it returned, 2 u vt further on.
+  SurfaceLaw law;
+  law.specular = 0;
+  law.yield_max = 50;
+  law.yield_peak_energy = .05;
+  law.secondary_temperature = 1e-10;
+  law.emitted_species = 0;
+  ParticleSet p(mesh);
+  p.configure(model(law));
+  const V3 x{height, .321, .654}, v{.03, vt, 0};
+  const int ci = owner(mesh, x);
+  if (ci >= 0) p.particles.push_back(p.create_particle(ci, 0, x, v, 1));
+  p.advance(field, dt, 1);
+  p.finish_step(field);
+  double charge = 0, moment = 0;
+  for (std::size_t c = 0; c < mesh.cells.size(); ++c)
+    for (const auto &face : p.surface[c])
+      for (int j = 0; j < 4; ++j) {
+        charge += face[j];
+        moment += face[j] * mesh.cells[c].x[j][1];
+      }
+  charge = global_sum(charge, mesh.comm);
+  moment = global_sum(moment, mesh.comm);
+  check(global_sum(p.emitted, mesh.comm) > 10 && std::abs(charge + 1) < 1e-10 &&
+            std::abs(moment / charge - (x[1] + 2 * v[0] * vt)) < 1e-4,
+        "secondaries are born where the particle returns", mesh.comm);
   if (mesh.rank == 0) std::cout << "PASS trapped_early_return max_error=" << worst << '\n';
 }
 // The field presses thermal particles into a corner of a closed box, where up to three walls meet.
@@ -286,6 +314,7 @@ void corner_test(MPI_Comm comm) {
       p.advance(field, dt, step);
       p.finish_step(field);
     }
+    // The hops use the field at their start and the push is of second order: about 2 dt^2 in 40 steps.
     check(p.count() == count && std::abs(energy() - before) < 3 * dt * dt,
           "particles pressed into a corner stay and keep their energy", comm);
   }

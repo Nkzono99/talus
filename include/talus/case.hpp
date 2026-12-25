@@ -21,7 +21,7 @@ struct CaseConfig {
   static CaseConfig read(const std::string &path);
   bool generates_mesh() const;
   RawMesh make_mesh(bool validate_only=false) const;
-  void require_unit_box() const; // the slab mesh fills the unit cube with fixed boundaries
+  void require_unit_box() const; // the slab mesh fills the unit cube, and its boundaries are given
   void select_mesh(bool external_override=false);
   void write_resolved(const std::string &output, const std::map<std::string,std::string> &final,
                       const std::map<std::string,std::string> &origins) const;

@@ -367,11 +367,14 @@ void CaseConfig::require_unit_box()const {
   const auto &domain=*data->scene["domain"].as_table(),&mesh=*data->scene["mesh"].as_table();
   for(const auto &[key,corner]:std::map<std::string,double>{{"box_min",0},{"box_max",1}})if(auto a=domain[key].as_array())
     for(const auto &x:*a)require(x.value_or(corner)==corner,"domain."+key+": without parts, or with a slab part, the mesh is the unit cube; add a ground or an object");
-  require(domain["boundary"].value_or(std::string("electrodes"))=="electrodes","domain.boundary: the slab has electrodes and side walls; use fields.free_space for a vacuum outside");
-  require(!mesh.contains("boundary_models"),"mesh.boundary_models: the slab has electrodes and side walls");
+  const auto free=options.find("-free_space");const bool open=free!=options.end()&&free->second=="true";
+  require(open||domain["boundary"].value_or(std::string("electrodes"))=="electrodes","domain.boundary: the slab has electrodes and side walls; it is open only with fields.free_space");
+  if(auto models=mesh["boundary_models"].as_table())for(const auto &[side,model]:*models) {
+    const std::string own=open?"open":side.str()=="sides"?"wall":"fixed";
+    require(model.value_or(own)==own,"mesh.boundary_models."+std::string(side.str())+": this side of the slab is "+own+"; add a ground or an object to choose");
+  }
 }
 void CaseConfig::select_mesh(bool external_override) {
-  if(!external_override)require_unit_box();
   if(external_override||options.count("-mesh")||options.count("-mesh_state")||mesh_mode!="gmsh")return;
   const auto dir=data->scene["mesh"]["cache"].value_or(std::string(".talus-mesh-cache"));
   const auto file=resolve_path(path,dir+"/"+cache_key+".msh");
@@ -434,7 +437,9 @@ void CaseArguments::apply() {
     for(auto &[name,tag]:config.surfaces)
       require(tag<100||floating.count(std::to_string(tag)),"conductor part '"+name+"' (tag "+std::to_string(tag)+") must be listed in fields.floating_surfaces");
   }
-  config.select_mesh(final.count("-mesh")||final.count("-mesh_state")||final.count("-restart")||final.count("-check_case"));
+  const bool external=final.count("-mesh")||final.count("-mesh_state")||final.count("-restart");
+  if(!external)config.require_unit_box();
+  config.select_mesh(external||final.count("-check_case"));
   if(config.options.count("-mesh")&&!final.count("-mesh")){final["-mesh"]=config.options.at("-mesh");origins["-mesh"]=config.sources.at("-mesh");}
   for(auto &[k,v]:final)PS_PETSC(PetscOptionsSetValue(nullptr,k.c_str(),v.empty()?nullptr:v.c_str()));
   config.options=final;config.sources=origins;

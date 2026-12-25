@@ -208,8 +208,8 @@ PARTITION = ("partition/", "cells/field_dof", "surface/node_dof", "nodes/positio
 BY_NODE = ("nodes/", "averages/potential")
 
 
-def same_physics(a, b, tolerance=1e-8):
-    """Equal up to round-off, for another number of threads or ranks."""
+def same_physics(a, b, tolerance=1e-10):
+    """Equal up to round-off, for another number of threads or ranks; docs/design.md gives its size."""
     assert a.keys() == b.keys(), f"datasets differ: {sorted(a.keys() ^ b.keys())}"
     order = [np.argsort(s["particles/id"]) for s in (a, b)]
     assert np.array_equal(a["particles/id"][order[0]], b["particles/id"][order[1]]), "different particles"

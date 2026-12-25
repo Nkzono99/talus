@@ -43,7 +43,7 @@ CMake に `-DPython3_EXECUTABLE=... -DTALUS_PYTHON_FIXTURES=...` で渡す。見
 
 ## 変異テスト
 
-試験が誤りを見つけられるかを、わざと壊したコードで確かめる。`tests/physics_mutants.py` に、符号の取り違えや項の抜けなど 140 か所を定義してある。
+試験が誤りを見つけられるかを、わざと壊したコードで確かめる。`tests/physics_mutants.py` に、符号の取り違えや項の抜けなど 141 か所を定義してある。
 
 ```bash
 python3 -B tests/mutation_campaign.py --check              # 置き換える場所が今のコードに 1 つずつあるか（数秒）

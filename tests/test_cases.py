@@ -134,8 +134,9 @@ reference_volume_m3=1.0
         pit='[[mesh.parts]]\nkind="rectangular_pit"\nname="pit"\ncenter=[2.0,2.0]\nsize=[1.0,1.0]\ndepth=1.0\n'
         units='[normalization]\nnumber_density_cm3=5.0\ntemperature_ev=10.0\n'
         for text,message in [('[domain]\nbox_max=[2.0,1.0,1.0]\n','unit cube'),
-                             ('[domain]\nboundary="open"\n','electrodes and side walls'),
-                             ('[mesh.boundary_models]\ntop="open"\n','electrodes and side walls'),
+                             ('[domain]\nboundary="open"\n','open only with fields.free_space'),
+                             ('[mesh.boundary_models]\ntop="open"\n','side of the slab is fixed'),
+                             ('[fields]\nfree_space=true\n[mesh.boundary_models]\nsides="wall"\n','side of the slab is open'),
                              (ground+'[mesh.boundary_models]\nsides="fixed"\n','sides must be wall/open'),
                              (ground+pit+'surface_model="conductor"\n','part of the ground'),
                              (units+ground.replace('surface_size=0.5\n','grid_in_metres=true\n').replace('box_min','box_min_m').replace('box_max','box_max_m'),'sizing'),
@@ -143,6 +144,7 @@ reference_volume_m3=1.0
                              ('[run]\nrestart="state.h5"\n[output]\ninterval=0.1\n','dt from the state')]:
             with self.subTest(text=text),self.assertRaisesRegex(ValueError,message):self.read(text)
         self.read('[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\n')
+        self.read('[mesh.boundary_models]\ntop="fixed"\nbottom="fixed"\nsides="wall"\n')
         self.read('[mesh]\nfile="other.msh"\n[domain]\nbox_max=[2.0,1.0,1.0]\n')
         self.read('[run]\nrestart="state.h5"\nsteps=10\n[output]\nevery=2\n')
         r=self.read(ground+pit+'surface_model="insulator"\n');self.assertEqual(r['surfaces']['pit'],r['surfaces']['ground'])

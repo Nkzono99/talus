@@ -73,6 +73,18 @@ class CommandLineTests(unittest.TestCase):
             self.refuse(name + " .ignored", "-case", self.case, "-mesh_only", "-write_mesh", "other.msh", name, "3")
         self.refuse("Unused options.*-stepz", "-case", self.case, "-mesh_only", "-write_mesh", "other.msh", "-stepz", "3")
 
+    def test_free_space_slab(self):
+        self.case.write_text(CASE.replace("[domain]", '[domain]\nboundary = "open"').replace('periodic_axes = ["x", "y"]', "")
+                             .replace("voltage_top = 0.5", "free_space = true").replace("ksp_rtol = 1e-9", "") + '[particles.species.inflow]\nsurfaces = ["top"]\n')
+        self.accept("-case", self.case, "-output", "vacuum")  # the names must match the tags of the generated mesh
+
+    def test_check_case(self):
+        self.accept("-case", self.case, "-check_case")
+        self.case.write_text(CASE.replace("[domain]", "[domain]\nbox_max = [2.0, 1.0, 1.0]"))
+        for check in ((), ("-check_case",)):
+            self.refuse("unit cube", "-case", self.case, *check)
+        self.accept("-case", self.case, "-check_case", "-mesh", "other.msh")
+
     def test_misspelled_options(self):
         self.refuse("Unused options.*-stepz", "-case", self.case, "-stepz", "3")
         self.refuse("Unused options.*-stepz", "-verify_case", "-stepz", "3")

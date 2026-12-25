@@ -327,6 +327,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
       ++wall.zero_elapsed_hits;
     else
       wall.zero_elapsed_hits = 0;
+    // Few hits lead out of an edge by themselves; from the eighth on the walls mirror, see below.
     require(wall.zero_elapsed_hits < 64,
             "Zero-elapsed surface re-hit loop after reflection; hop/slide invariant failed");
     wall.last_hit_remaining = p.remaining;
@@ -379,9 +380,10 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
     const bool sheath_plane = sheath && boundary == sheath->tag();
     // A particle that has just left the wall can be pulled back within the step. Its straight path
     // then meets the wall while it still moves away. A surface that may send it back must not see
-    // that velocity: reflecting it would drive the particle into the wall. It returns first.
+    // that velocity: reflecting it would drive the particle into the wall. Nor may one that emits:
+    // its secondaries would be born too early. The particle returns first.
     if (dot(hit_velocity, normal) < 0 &&
-        (sheath_plane || (!physics.reservoir(boundary) && law.specular + law.diffuse + law.backscatter > 0))) {
+        (sheath_plane || (!physics.reservoir(boundary) && law.specular + law.diffuse + law.backscatter + law.yield_max > 0))) {
       leave_wall(hit_velocity);
       return;
     }
@@ -425,7 +427,7 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
       observables.record(c, face, p.species, reflected_event, charge(p) * p.weight);
       p.random_state = rng.state();
       // In the edge of two walls the law of each can send the particle into the other, for backscatter
-      // for ever. After a few such hits the other wall mirrors it, which leads out of any wedge.
+      // for ever. After a few such hits the other wall mirrors it, which leads out of the edges of a box.
       if (wall.zero_elapsed_hits >= 8 && dot(velocity, previous_normal) > 0)
         velocity = velocity - (2 * dot(velocity, previous_normal)) * previous_normal;
       leave_wall(std::sqrt(1 - law.energy_loss) * velocity);

@@ -164,6 +164,7 @@ one("P05", "charging factor ignored for births on a floating body", "src/sources
 one("T02", "side walls block sunlight only within round-off", "src/shadow.cpp", "end + tolerance_ / std::abs(d[exit])", "end", "shadowing")
 one("T01", "averaging windows close without allowing for rounded times", "src/surface.cpp", "const double round_off = 32 * std::numeric_limits<double>::epsilon() * end;", "const double round_off = 0;", "extensions")
 one("W01", "contact while still leaving the wall treated as an impact", "src/particles.cpp", "if (dot(hit_velocity, normal) < 0 &&", "if (false && dot(hit_velocity, normal) < 0 &&", "defects")
+one("W03", "secondaries born while the particle still leaves the wall", "src/particles.cpp", "law.backscatter + law.yield_max > 0))) {", "law.backscatter > 0))) {", "defects")
 one("W02", "reflection into the other wall of an edge repeated", "src/particles.cpp", "if (wall.zero_elapsed_hits >= 8 && dot(velocity, previous_normal) > 0)", "if (false)", "defects")
 # The vector kernels run by default where the CPU has AVX-512; elsewhere these survive.
 one("V01", "vector walk overshoots a crossed face", "src/particle_kernels.cpp", "const __m512d part = _mm512_mul_pd(_mm512_min_pd(fraction, one), f.remaining);", "const __m512d part = f.remaining;", "verify")
