@@ -24,6 +24,7 @@ SUITES = {
     "physics": ("-verify_physics", "PASS analytic_physics"),
     "verify": ("-verify", "ALL VERIFICATIONS PASSED"),
     "extensions": ("-verify_extensions", "PHYSICS EXTENSION VERIFICATIONS PASSED"),
+    "conduction": ("-verify_conduction", "CONDUCTION VERIFICATIONS PASSED"),
     "defects": ("-verify_defects", "PASS trapped"),
     "shadowing": ("-verify_shadowing", "PASS shadow"),
     "floating": ("-verify_floating", "PASS floating"),

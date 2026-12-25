@@ -271,6 +271,27 @@ surface_model='conductor'
             path.write_text((text if bad.startswith('epsilon_r=0') else text.replace("surface_model='insulator'","surface_model='conductor'"))+bad)
             run=subprocess.run([os.environ['TALUS_CASE_TOOL'],str(path)],capture_output=True,text=True)
             self.assertNotEqual(run.returncode,0);self.assertIn('epsilon_r',run.stderr)
+    def test_conductivity_by_part(self):
+        # Equal materials share a tag; a part takes from [fields] what it does not set.
+        text=scene('box',h=.08,ground=True,rotation=(0.,0.,0.),z=.175)
+        plain,_=generate(self.directory,text,'plain')
+        both=text.replace("name='ground'\n","name='ground'\nconductivity=0.5\n")+'surface_conductivity=0.25\n'
+        own,resolved=generate(self.directory,both,'own');options=resolved['options']
+        self.assertEqual((options['-material_epsilon'],options['-material_conductivity'],options['-material_surface_conductivity']),('4,4','0.5,0','0,0.25'))
+        self.assertTrue(np.array_equal(plain[1][:,:4],own[1][:,:4]));self.assertEqual(plain[2],own[2])
+        self.assertEqual(sorted(set(own[1][:,4].tolist())),[1,3,4])
+        _,common=generate(self.directory,both+'[fields]\nepsilon_r=2.0\nconductivity=0.125\n','common')
+        self.assertEqual((common['options']['-material_epsilon'],common['options']['-material_conductivity']),('2,2','0.5,0.125'))
+        self.assertEqual(resolved['cache_key'],common['cache_key'])
+        eps0,e,me=8.8541878128e-12,1.602176634e-19,9.1093837015e-31;length=math.sqrt(eps0*10/(5e6*e));time=math.sqrt(eps0*me/(5e6*e*e))
+        si='[normalization]\nnumber_density_cm3=5.0\ntemperature_ev=10.0\n'+both.replace('conductivity=0.5','conductivity_s_m=1.0e-6').replace('surface_conductivity=0.25','surface_conductivity_siemens=1.0e-6')
+        _,si=generate(self.directory,si,'si');value=lambda key,i:float(si['options'][key].split(',')[i])
+        self.assertAlmostEqual(value('-material_conductivity',0)/(1e-6*time/eps0),1,places=6);self.assertAlmostEqual(value('-material_surface_conductivity',1)/(1e-6*time/(eps0*length)),1,places=6)
+        for bad in ("conductivity=-1.0\n","conductivity=1.0\n"):
+            path=Path(self.directory)/'bad.toml'
+            path.write_text((text if '-' in bad else text.replace("surface_model='insulator'","surface_model='conductor'"))+bad)
+            run=subprocess.run([os.environ['TALUS_CASE_TOOL'],str(path)],capture_output=True,text=True)
+            self.assertNotEqual(run.returncode,0);self.assertIn('conductivity',run.stderr)
     def test_axis_aligned_features(self):
         for rotation in ((0.,0.,0.),(90.,0.,90.)):
             mesh,_=generate(self.directory,scene('box',h=.065,rotation=rotation))

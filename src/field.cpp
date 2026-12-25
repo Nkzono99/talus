@@ -5,6 +5,7 @@
 #include "talus/parallel.hpp"
 #include "talus/phases.hpp"
 #include <algorithm>
+#include <numeric>
 #include <set>
 
 namespace ps {
@@ -38,6 +39,17 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
   highest = static_cast<int>(global_max(highest, mesh.comm));
   require(highest < static_cast<int>(permittivity.size()),
           "No relative permittivity for volume tag " + std::to_string(highest) + "; set -material_epsilon");
+  bool conducts = false;
+  for (auto *list : {&options.conductivity, &options.surface_conductivity}) {
+    require(list->size() <= permittivity.size() - 2, "Conductivity given for a volume tag without a permittivity");
+    for (double value : *list) {
+      require(is_finite(value) && value >= 0, "Conductivity must be nonnegative");
+      conducts = conducts || value > 0;
+    }
+    list->resize(permittivity.size() - 2);
+  }
+  require(!conducts || (is_finite(options.conduction_step) && options.conduction_step > 0),
+          "Conduction needs a positive time step");
   for (const auto &body : options.floating) {
     require(valid_floating_tag(body.first), "Floating tag collides with a reserved tag");
     require(is_finite(body.second), "Nonfinite floating initial charge");
@@ -145,6 +157,10 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
     for (int i = 0; i < 4; ++i)
       for (int j = 0; j < 4; ++j)
         values[16 * ci + 4 * i + j] = epsilon(c) * c.volume * dot(c.grad[i], c.grad[j]);
+    if (conducts && c.material > 1)
+      for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+          values[16 * ci + 4 * i + j] += options.conduction_step * conductance(c, c.grad[i], c.grad[j]);
   });
   PS_PETSC(MatSetValuesCOO(stiffness, values.data(), ADD_VALUES));
   std::vector<PetscScalar>().swap(values);
@@ -173,10 +189,17 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
   PS_PETSC(VecSet(algebra_phi, 0));
   PS_PETSC(VecSet(phi, 0));
   PS_PETSC(VecSet(boundary_values, 0));
+  if (conducts) {
+    PS_PETSC(VecDuplicate(phi, &conducted));
+    PS_PETSC(VecSet(conducted, 0));
+  }
   PetscInt start, end;
   PS_PETSC(VecGetOwnershipRange(algebra_phi, &start, &end));
   std::vector<PetscReal> coordinates;
-  for (const auto &node : mesh.field_nodes) {
+  for (std::size_t i = 0; i < mesh.field_nodes.size(); ++i) {
+    const auto &node = mesh.field_nodes[i];
+    if (const auto body = floating_node_tags.find(node.gid); body != floating_node_tags.end())
+      sinks.emplace_back(i, body->second);
     if (std::binary_search(removed_nodes.begin(), removed_nodes.end(), node.gid)) continue;
     const auto gid = dof(node.gid);
     require(gid >= start && gid < end, "Invalid reduced node ownership");
@@ -192,6 +215,7 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
       }
       require(is_finite(value), "Nonfinite Dirichlet potential");
       fixed.push_back(gid);
+      sinks.emplace_back(i, 0);
       if (std::binary_search(plane_nodes.begin(), plane_nodes.end(), node.gid)) plane_owned.push_back(gid);
       PS_PETSC(VecSetValue(boundary_values, gid, value, INSERT_VALUES));
     }
@@ -367,6 +391,7 @@ Field::~Field() {
   VecDestroy(&local_phi);
   KSPDestroy(&ksp);
   VecDestroy(&load);
+  VecDestroy(&conducted);
   VecDestroy(&rhs);
   if (algebra_phi != phi) VecDestroy(&algebra_phi);
   VecDestroy(&multiplicity);
@@ -418,6 +443,72 @@ void Field::assemble_load() {
   PS_PETSC(VecScatterBegin(scatter, local_load, load, ADD_VALUES, SCATTER_REVERSE));
   PS_PETSC(VecScatterEnd(scatter, local_load, load, ADD_VALUES, SCATTER_REVERSE));
   PS_PETSC(VecSet(local_load, 0));
+  if (conducted) PS_PETSC(VecAXPY(load, 1., conducted));
+}
+double Field::conductance(const Cell &c, const V3 &a, const V3 &b) const {
+  double sum = options.conductivity[c.material - 2] * c.volume * dot(a, b);
+  const double sheet = options.surface_conductivity[c.material - 2];
+  if (sheet > 0)
+    for (int f = 0; f < 4; ++f)
+      if (c.boundary[f] == 30) { // the tangential field is the same on both sides of the face
+        const auto n = c.outward(f);
+        sum += sheet * c.area(f) * (dot(a, b) - dot(a, n) * dot(b, n));
+      }
+  return sum;
+}
+std::map<int, double> Field::conduct() {
+  std::map<int, double> reached;
+  if (!conducted) return reached;
+  std::vector<std::array<double, 4>> loads(mesh.cells.size());
+  parallel_for(mesh.cells.size(), [&](std::size_t ci) {
+    const auto &c = mesh.cells[ci];
+    if (c.material == 1) return;
+    auto &q = loads[ci];
+    for (int i = 1; i < 4; ++i) { // node 0 closes the sum: conduction only moves charge
+      q[i] = options.conduction_step * conductance(c, c.grad[i], electric[ci]);
+      q[0] -= q[i];
+    }
+  });
+  add_cell_loads(loads);
+  Vec moved;
+  PS_PETSC(VecDuplicate(load, &moved));
+  PS_PETSC(VecSet(moved, 0));
+  PS_PETSC(VecScatterBegin(scatter, local_load, moved, ADD_VALUES, SCATTER_REVERSE));
+  PS_PETSC(VecScatterEnd(scatter, local_load, moved, ADD_VALUES, SCATTER_REVERSE));
+  PS_PETSC(VecSet(local_load, 0));
+  PetscScalar *values;
+  PS_PETSC(VecGetArray(moved, &values));
+  for (const auto &[node, tag] : sinks) {
+    reached[tag] += values[node];
+    values[node] = 0;
+  }
+  PS_PETSC(VecRestoreArray(moved, &values));
+  PS_PETSC(VecAXPY(conducted, 1., moved));
+  PS_PETSC(VecAXPY(load, 1., moved));
+  PS_PETSC(VecDestroy(&moved));
+  return reached;
+}
+double Field::conducted_charge() const {
+  if (!conducted) return 0;
+  const PetscScalar *values;
+  PetscInt count;
+  PS_PETSC(VecGetLocalSize(conducted, &count));
+  PS_PETSC(VecGetArrayRead(conducted, &values));
+  const double sum = std::accumulate(values, values + count, 0.);
+  PS_PETSC(VecRestoreArrayRead(conducted, &values));
+  return sum;
+}
+std::vector<double> Field::local_values(Vec nodal) const {
+  Vec local;
+  PS_PETSC(VecDuplicate(local_phi, &local));
+  PS_PETSC(VecScatterBegin(scatter, nodal, local, INSERT_VALUES, SCATTER_FORWARD));
+  PS_PETSC(VecScatterEnd(scatter, nodal, local, INSERT_VALUES, SCATTER_FORWARD));
+  const PetscScalar *data;
+  PS_PETSC(VecGetArrayRead(local, &data));
+  std::vector<double> result(data, data + mesh.nodes.size());
+  PS_PETSC(VecRestoreArrayRead(local, &data));
+  PS_PETSC(VecDestroy(&local));
+  return result;
 }
 void Field::setup_solver() {
   if (exterior)

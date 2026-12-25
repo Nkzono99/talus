@@ -1,0 +1,46 @@
+#:schema ../schemas/talus.schema.json
+# 電気を少し通す地面に、上から電子ビームが当たり続ける例。
+# たまった電荷は地面の中を通って下の電極へ抜け、地表の電位は V = −j d/σ に落ち着く。
+# j = e n v = 5.2e-7 A/m²、地面の厚さ d = 5 m、導電率 σ = 1e-6 S/m なので、約 −2.6 V。
+[normalization]
+number_density_cm3 = 5.0
+temperature_ev = 10.0
+
+[run]
+dt = 0.02
+steps = 900
+
+[domain]
+box_min_m = [0.0, 0.0, -5.0]
+box_max_m = [5.0, 5.0, 10.0]
+periodic_axes = ["x", "y"]
+
+[mesh]
+surface_size_m = 1.25
+bulk_size_m = 2.5
+
+[[mesh.parts]]
+kind = "ground"
+name = "regolith"
+epsilon_r = 4.0
+conductivity_s_m = 1.0e-6
+
+[[particles.species]]
+name = "electron"
+charge_e = -1.0
+mass_me = 1.0
+[particles.species.distribution]
+number_density_cm3 = 0.25
+temperature_ev = 0.0
+drift_velocity_m_s = [0.0, 0.0, -1.3e7]
+[particles.species.sampling]
+ppc = 0
+weight_particles = 2.0e5
+[particles.species.inflow]
+surfaces = ["top"]
+
+[surfaces]
+charging_factor = 4.0                 # 落ち着くまでの時間を 1/4 にする。落ち着いた電位は変わらない
+
+[output]
+dir = "runs/leaky_ground"

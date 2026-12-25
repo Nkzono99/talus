@@ -78,6 +78,11 @@ void run_metadata(StateFile &file, RunState &state) {
   if (file.writing ? !state.field.material_epsilon.empty()
                    : file.has("/run/material_epsilon"))
     file.metadata("/run/material_epsilon", state.field.material_epsilon);
+  // Of volume tags 2, 3, ...; absent when no dielectric conducts.
+  for (auto [name, list] : {std::pair{"/run/conductivity", &state.field.conductivity},
+                            {"/run/surface_conductivity", &state.field.surface_conductivity}})
+    if (file.writing ? std::any_of(list->begin(), list->end(), [](double x) { return x > 0; }) : file.has(name))
+      file.metadata(name, *list);
   std::vector<std::uint64_t> seed{state.physics.seed};
   file.metadata("/configuration/seed", seed);
   require(seed.size() == 1, "Invalid seed dataset");
@@ -312,6 +317,35 @@ void read_sheath(StateFile &f, ParticleSet &p) {
   f.metadata("/run/sheath_window", saved.sums);
   p.sheath->restore(saved);
 }
+// The charge sums of the ledger and the bodies again, now with the low parts that ChargeSum carries
+// along. Without this dataset, in older states, a restart continues from the rounded sums.
+template <class Particles> auto charge_sums(Particles &p) {
+  std::vector<decltype(&p.electrode_charge)> sums{&p.electrode_charge, &p.external_charge};
+  for (auto &body : p.floating_charge) sums.push_back(&body.second);
+  return sums;
+}
+void write_charge_sums(StateFile &f, const ParticleSet &p) {
+  std::vector<double> parts;
+  for (const auto *sum : charge_sums(p))
+    for (double part : sum->parts()) parts.push_back(part);
+  MPI_Allreduce(MPI_IN_PLACE, parts.data(), mpi_count(parts.size()), MPI_DOUBLE, MPI_SUM, p.mesh.comm);
+  f.metadata("/run/charge_sums", parts);
+}
+// After the ledger and the bodies.
+void read_charge_sums(StateFile &f, ParticleSet &p) {
+  if (!f.has("/run/charge_sums")) return;
+  std::vector<double> parts;
+  f.metadata("/run/charge_sums", parts);
+  const auto sums = charge_sums(p);
+  require(parts.size() == 2 * sums.size(), "Invalid checkpoint charge sums");
+  if (p.mesh.rank != 0) return;
+  for (std::size_t i = 0; i < sums.size(); ++i) {
+    const auto sum = ChargeSum::from({parts[2 * i], parts[2 * i + 1]});
+    require(is_finite(sum) && std::abs(sum - *sums[i]) <= 1e-12 * std::max(1., std::abs(sum)),
+            "Checkpoint charge sums disagree with the ledger");
+    *sums[i] = sum;
+  }
+}
 void write_floating(StateFile &f, const Field &field, const ParticleSet &p) {
   if (p.floating_charge.empty()) return;
   std::vector<int> tags;
@@ -446,14 +480,27 @@ void write_nodes(StateFile &f, const Rows &rows, const Field &field) {
   PS_PETSC(VecGetArrayRead(field.phi, &phi));
   f.write<double>("/nodes/potential", rows, [&](auto i) { return phi[i]; });
   PS_PETSC(VecRestoreArrayRead(field.phi, &phi));
+  if (!field.conducted) return;
+  const double *charge;
+  PS_PETSC(VecGetArrayRead(field.conducted, &charge));
+  f.write<double>("/nodes/conducted_charge", rows, [&](auto i) { return charge[i]; });
+  PS_PETSC(VecRestoreArrayRead(field.conducted, &charge));
 }
-void read_potential(StateFile &f, const Rows &rows, Field &field) {
-  const auto potential = f.read<double>("/nodes/potential", rows);
-  double *phi;
-  PS_PETSC(VecGetArray(field.phi, &phi));
-  std::copy(potential.begin(), potential.end(), phi);
-  PS_PETSC(VecRestoreArray(field.phi, &phi));
+void read_nodes(StateFile &f, const Rows &rows, Field &field, ParticleSet &p) {
+  const auto restore = [&](const char *name, Vec target) {
+    const auto saved = f.read<double>(name, rows);
+    for (double value : saved) require(is_finite(value), std::string("Nonfinite checkpoint values in ") + name);
+    double *values;
+    PS_PETSC(VecGetArray(target, &values));
+    std::copy(saved.begin(), saved.end(), values);
+    PS_PETSC(VecRestoreArray(target, &values));
+  };
+  restore("/nodes/potential", field.phi);
   field.restore_potential();
+  require(f.has("/nodes/conducted_charge") == (field.conducted != nullptr),
+          "The checkpoint and the run must agree on whether the dielectrics conduct");
+  if (field.conducted) restore("/nodes/conducted_charge", field.conducted);
+  p.conducted_charge = field.conducted_charge();
 }
 void write_particles(StateFile &f, const Rows &rows, const ParticleSet &p) {
   const auto &particles = p.particles;
@@ -814,6 +861,7 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
   write_reservoirs(f, p);
   write_sheath(f, p);
   write_floating(f, field, p);
+  write_charge_sums(f, p);
   // Only tiny scalar metadata is copied here; cell/field/particle datasets stay distributed.
   Mesh metadata;
   metadata.size = m.size;
@@ -955,11 +1003,12 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
   const Rows nodes{static_cast<hsize_t>(m.global_nodes), static_cast<hsize_t>(node_first),
                    static_cast<hsize_t>(node_last - node_first)};
   read_averages(f, cells, nodes, p);
-  read_potential(f, nodes, field);
+  read_nodes(f, nodes, field, p);
   read_floating(f, field, p);
   p.particles = exchange_records(read_particles(f, p), m.comm);
   require_particles_in_cells(p);
   read_ledgers(f, p);
+  read_charge_sums(f, p);
   f.close();
   field.gather();
 } catch (const std::exception &e) {

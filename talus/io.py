@@ -217,7 +217,10 @@ class StateReader:
                     "dt": float(params[0]), "epsilon": float(params[1]),
                     "voltage_bottom": float(params[2]), "voltage_top": float(params[3]),
                     "material_epsilon": ([float(x) for x in f["run/material_epsilon"][()]]
-                                         if "run/material_epsilon" in f else [])}
+                                         if "run/material_epsilon" in f else []),
+                    # Of volume tags 2, 3, ...; empty where no dielectric conducts.
+                    **{name: ([float(x) for x in f["run/" + name][()]] if "run/" + name in f else [])
+                       for name in ("conductivity", "surface_conductivity")}}
 
     def physics(self):
         if not self.has("configuration/physics_options"):

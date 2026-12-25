@@ -69,6 +69,7 @@ struct ParticleSet {
   // Rank-local shares; their global sum is the body's total charge. Repartition
   // does not move these scalar shares; restart assigns the total to rank zero.
   std::map<int, ChargeSum> floating_charge;
+  double conducted_charge = 0; // rank-local sum of Field::conducted
   // Replicated scalar controller state; independent of cell/rank ownership.
   std::map<std::pair<int, int>, ReservoirFeedback> reservoir_feedback; // (tag,species)
   std::map<int, ReservoirLayer> reservoir_layers;
@@ -107,6 +108,8 @@ struct ParticleSet {
   // Returns global {plasma charge, final kinetic energy}, computed with the kick.
   std::array<double, 2> finish_step(const Field &);
   void deposit(Field &field, std::vector<double> *moments = nullptr) const;
+  // Leakage through and along the dielectrics during the step that field was just solved for.
+  void conduct(Field &field);
   void sort_by_cell();
   // Velocity Verlet: kick half step, trace drift and migrate, solve, kick half.
   void kick(const Field &field, double dt);

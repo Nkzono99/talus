@@ -68,7 +68,8 @@ CaseUnits::CaseUnits(double n,double t):density_m3(n),temperature_ev(t) {
     {"electric_field",t/length},{"charge",charge},{"surface_charge_density",charge/(length*length)},
     {"current",charge/time},{"current_density",charge/(time*length*length)},
     {"energy",n*std::pow(length,3)*qe*t},{"particle_energy",qe*t},{"density",n},
-    {"number_flux",n*velocity},{"weight",n*std::pow(length,3)},{"magnetic",me/(qe*time)}});
+    {"number_flux",n*velocity},{"weight",n*std::pow(length,3)},{"magnetic",me/(qe*time)},
+    {"conductivity",eps0/time},{"surface_conductivity",eps0*length/time}});
   for(const auto &e:scales)require(is_finite(e.second)&&e.second>0,"Invalid normalization scale "+e.first);
 }
 double CaseUnits::factor(const std::string &u)const {auto it=scales.find(u);require(it!=scales.end(),"Physical values require [normalization] number_density_cm3 (or number_density_m3) and temperature_ev");return it->second;}
@@ -259,6 +260,16 @@ CaseConfig CaseConfig::read(const std::string &filename) {
       require(c.options.at(opt)==value,key+": conflicting laws on shared dielectric interface tag");
     } else set_option(c,opt,value,key);
   }
+  // A part that sets only some of the material keys takes the others from [fields].
+  for(int k=0;k<3;++k) {
+    const auto &materials=c.data->materials;const std::string key=material_keys[k],common=k==0?"-epsilon":"-"+key;
+    const bool own=std::any_of(materials.begin(),materials.end(),[&](const auto &m){return is_finite(m[k]);});
+    if(!own&&(k>0||materials.empty()))continue;
+    const double fallback=c.options.count(common)?std::stod(c.options.at(common)):k==0?4:0;
+    std::ostringstream list;list<<std::setprecision(17);
+    for(const auto &m:materials)list<<(list.tellp()>0?",":"")<<(is_finite(m[k])?m[k]:fallback);
+    set_option(c,k==0?"-material_epsilon":"-material_"+key,list.str(),"mesh.parts.<i>."+key);
+  }
   for(const auto &[opt,value]:std::map<std::string,std::string>(c.options))
     if(value=="outer_sheath"&&opt.rfind("-reservoir_",0)==0) {
       // The outer solutions are in SI units.
@@ -306,8 +317,8 @@ CaseConfig CaseConfig::read(const std::string &filename) {
   }
   automatic_sizes(c);
   auto mesh=*c.data->scene["mesh"].as_table();mesh.erase("sizing");mesh.erase("refine");mesh.erase("cache");mesh.erase("file");mesh.erase("write");mesh.erase("only");
-  // The mesh depends on the volume tags, not on the permittivities behind them.
-  if(auto parts=mesh["parts"].as_array())for(auto &p:*parts)p.as_table()->erase("epsilon_r");
+  // The mesh depends on the volume tags, not on the materials behind them.
+  if(auto parts=mesh["parts"].as_array())for(auto &p:*parts)for(const auto *key:material_keys)p.as_table()->erase(key);
   // Canonical normalized scene includes normalization and OBJ content; changing
   // a referenced surface or the physical length scale invalidates its cache.
   std::string external;

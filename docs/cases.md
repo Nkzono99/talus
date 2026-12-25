@@ -98,14 +98,14 @@ every = 100
 | `[normalization]` | 基準の密度と温度 | この文書の「単位」 |
 | `[run]` | 刻み、step 数、乱数の種、再開 | [outputs.md](outputs.md#再開) |
 | `[domain]`、`[mesh]`、`[[mesh.parts]]` | 箱、格子の細かさ、形 | [geometry.md](geometry.md) |
-| `[fields]` | 誘電率、電極の電位、磁場、浮遊導体、自由空間 | [plasma.md](plasma.md)、[surfaces.md](surfaces.md) |
+| `[fields]` | 誘電率、導電率、電極の電位、磁場、浮遊導体、自由空間 | [plasma.md](plasma.md)、[surfaces.md](surfaces.md) |
 | `[[particles.species]]` | 粒子種ごとの分布、個数、流入 | [plasma.md](plasma.md)、[reservoirs.md](reservoirs.md) |
 | `[materials.<名前>]`、`[surfaces.<名前>]` | 反射と放出 | [surfaces.md](surfaces.md) |
 | `[output]` | 保存の間隔、平均 | [outputs.md](outputs.md)、[averaging.md](averaging.md) |
 | `[solver]`、`[balance]` | Poisson の解法、負荷分散 | [performance.md](performance.md) |
 | `[memo]` | 自由な記述。計算には使わない | |
 
-`cases/` には、縦穴（`cavity_*.toml`）、流入と放出（`driven_charging.toml`）、周期境界、自由空間境界、地形と物体（`geometry/`）の例がある。
+`cases/` には、縦穴（`cavity_*.toml`）、流入と放出（`driven_charging.toml`）、電気を通す地面（`leaky_ground.toml`）、周期境界、自由空間境界、地形と物体（`geometry/`）の例がある。
 
 ## 単位
 
@@ -119,6 +119,7 @@ every = 100
 | 電位 | φ0 = T0/e |
 | 電荷、面電荷密度 | Q0 = e n0 L0³、σ0 = e n0 L0 |
 | 数流束、磁場 | n0 v0、me/(e t0) |
+| 導電率、表面の導電率 | ε0/t0、ε0 L0/t0 |
 
 物理単位で書くときは、キーに接尾辞を付ける。接尾辞の無いキーは規格化した値である。
 
@@ -129,6 +130,7 @@ every = 100
 | `_ev` | 温度、エネルギー | `_a_m2` | 電流密度 |
 | `_cm3`、`_m3` | 密度（体積は `_m3`） | `_c` | 電荷 |
 | `_m_s` | 速度 | `_me`、`_amu` | 質量 |
+| `_s_m` | 導電率 [S/m] | `_siemens` | 表面の導電率 [S] |
 
 - 同じ量を両方の形で書くとエラーになる（`dt` と `dt_s` など）
 - `"10 eV"` のような文字列は使えない。定義に無いキーもエラーになる

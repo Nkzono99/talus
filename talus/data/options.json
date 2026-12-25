@@ -275,6 +275,50 @@
     "description": "体積タグ 3, 4, … の比誘電率（この順）"
   },
   {
+    "option": "-conductivity",
+    "type": "real",
+    "default": "0",
+    "unit": "conductivity",
+    "key": "fields.conductivity",
+    "physical": "fields.conductivity_s_m",
+    "section": "fields",
+    "modes": "new run",
+    "description": "誘電体の導電率（体積タグ 2。部品ごとの値が無い誘電体すべて。0 は完全な絶縁体）"
+  },
+  {
+    "option": "-material_conductivity",
+    "type": "reals",
+    "default": "all as -conductivity",
+    "unit": "conductivity",
+    "key": "fields.material_conductivity",
+    "physical": "fields.material_conductivity_s_m",
+    "section": "fields",
+    "modes": "new run",
+    "description": "体積タグ 3, 4, … の導電率（この順）"
+  },
+  {
+    "option": "-surface_conductivity",
+    "type": "real",
+    "default": "0",
+    "unit": "surface_conductivity",
+    "key": "fields.surface_conductivity",
+    "physical": "fields.surface_conductivity_siemens",
+    "section": "fields",
+    "modes": "new run",
+    "description": "プラズマに面した誘電体の表面の導電率（正方形の面抵抗の逆数。体積タグ 2）"
+  },
+  {
+    "option": "-material_surface_conductivity",
+    "type": "reals",
+    "default": "all as -surface_conductivity",
+    "unit": "surface_conductivity",
+    "key": "fields.material_surface_conductivity",
+    "physical": "fields.material_surface_conductivity_siemens",
+    "section": "fields",
+    "modes": "new run",
+    "description": "体積タグ 3, 4, … の表面の導電率（この順）"
+  },
+  {
     "option": "-voltage_bottom",
     "type": "real",
     "default": "0",
@@ -1606,6 +1650,17 @@
     "description": "verify_defects 検証モード"
   },
   {
+    "option": "-verify_conduction",
+    "type": "bool",
+    "default": "false",
+    "unit": "none",
+    "key": "",
+    "physical": "",
+    "section": "verification",
+    "modes": "verification",
+    "description": "verify_conduction 検証モード"
+  },
+  {
     "option": "-verify_extensions",
     "type": "bool",
     "default": "false",
@@ -2319,6 +2374,28 @@
     "section": "geometry",
     "modes": "case",
     "description": "この誘電体（ground と物体）の比誘電率"
+  },
+  {
+    "option": "",
+    "type": "real",
+    "default": "fields.conductivity",
+    "unit": "conductivity",
+    "key": "mesh.parts.<i>.conductivity",
+    "physical": "mesh.parts.<i>.conductivity_s_m",
+    "section": "geometry",
+    "modes": "case",
+    "description": "この誘電体の導電率"
+  },
+  {
+    "option": "",
+    "type": "real",
+    "default": "fields.surface_conductivity",
+    "unit": "surface_conductivity",
+    "key": "mesh.parts.<i>.surface_conductivity",
+    "physical": "mesh.parts.<i>.surface_conductivity_siemens",
+    "section": "geometry",
+    "modes": "case",
+    "description": "この誘電体の表面の導電率（正方形の面抵抗の逆数）"
   },
   {
     "option": "",

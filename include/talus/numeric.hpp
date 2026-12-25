@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -30,6 +31,13 @@ class ChargeSum {
 
 public:
   ChargeSum(double value = 0) noexcept : total(value) {}
+  // The total and the low part, for a checkpoint: their rounded sum would not continue bit by bit.
+  std::array<double, 2> parts() const noexcept { return {total, lost}; }
+  static ChargeSum from(const std::array<double, 2> &parts) noexcept {
+    ChargeSum sum(parts[0]);
+    sum.lost = parts[1];
+    return sum;
+  }
   operator double() const noexcept { return total + lost; }
   ChargeSum &operator+=(double value) noexcept {
     const double next = total + value;

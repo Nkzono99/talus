@@ -24,9 +24,8 @@ namespace {
 // Reuse the field's communication pattern; never change phi or the pusher E.
 template <class F> std::vector<double> node_sum(const Field &field, F contribution,
                                                const std::vector<std::size_t> *stencil = nullptr) {
-  Vec sum, local;
+  Vec sum;
   PS_PETSC(VecDuplicate(field.phi, &sum));
-  PS_PETSC(VecDuplicate(field.local_phi, &local));
   PS_PETSC(VecSet(sum, 0));
   const auto count = stencil ? stencil->size() : field.mesh.cells.size();
   for (std::size_t i = 0; i < count; ++i) {
@@ -38,13 +37,7 @@ template <class F> std::vector<double> node_sum(const Field &field, F contributi
   }
   PS_PETSC(VecAssemblyBegin(sum));
   PS_PETSC(VecAssemblyEnd(sum));
-  PS_PETSC(VecScatterBegin(field.scatter, sum, local, INSERT_VALUES, SCATTER_FORWARD));
-  PS_PETSC(VecScatterEnd(field.scatter, sum, local, INSERT_VALUES, SCATTER_FORWARD));
-  const double *data;
-  PS_PETSC(VecGetArrayRead(local, &data));
-  std::vector<double> result(data, data + field.mesh.nodes.size());
-  PS_PETSC(VecRestoreArrayRead(local, &data));
-  PS_PETSC(VecDestroy(&local));
+  auto result = field.local_values(sum);
   PS_PETSC(VecDestroy(&sum));
   return result;
 }
@@ -86,6 +79,10 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
       for (int i = 0; i < 4; ++i) a[i] += face[i];
     return a;
   }, geometry ? &geometry->stencil : nullptr);
+  if (field.conducted) {
+    const auto conducted = field.local_values(field.conducted);
+    for (std::size_t i = 0; i < conducted.size(); ++i) result.sigma[i] += conducted[i];
+  }
   for (std::size_t i = 0; i < result.area.size(); ++i) {
     result.flux[i] = result.area[i] > 0 ? result.flux[i] / result.area[i] : 0;
     result.sigma[i] = result.area[i] > 0 ? result.sigma[i] / result.area[i] : 0;

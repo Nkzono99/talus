@@ -17,6 +17,9 @@ struct FieldOptions {
   bool warm_start = false; // Runtime solver policy; appended to preserve aggregate initializers.
   std::vector<double> material_epsilon{}; // Relative permittivity of volume tags 3, 4, ...
   int plane_tag = 0; // Reservoir potential that set_plane_potential may change during the run; 0: none
+  // Of volume tags 2, 3, ...: in the volume, and along the faces towards the plasma (per square).
+  std::vector<double> conductivity{}, surface_conductivity{};
+  double conduction_step = 0; // time that one solve advances the conduction by
 };
 class Exterior;
 class Field {
@@ -46,6 +49,9 @@ public:
   std::vector<PetscInt> fixed;
   double eps_solid;
   std::vector<double> permittivity; // by volume tag
+  // Charge that conduction has brought to each node of the dielectrics; null without conduction.
+  // What reached an electrode or a floating body is not in here but in the ledger of that surface.
+  Vec conducted = nullptr;
   FieldOptions options;
   bool singular = false;
   double neutralizing_charge = 0;
@@ -57,6 +63,8 @@ public:
   Field(const Field &) = delete;
   Field &operator=(const Field &) = delete;
   double epsilon(const Cell &c) const { return permittivity[c.material]; }
+  // Current per unit field: the integral of a . sigma . b over the cell and its faces towards the plasma.
+  double conductance(const Cell &c, const V3 &a, const V3 &b) const;
   void clear_load();
   // Set volume=false for a prescribed surface sheet (not part of plasma RHS).
   void add(const Cell &c, const std::array<double, 4> &q, bool volume = true);
@@ -68,6 +76,11 @@ public:
   // Rebind the local gather after repartition, retaining matrix, KSP and global phi.
   void refresh_mesh();
   void gather();
+  // Moves the charge of one step with the field of the last solve, which already allowed for it
+  // (backward Euler). Returns this rank's share of what reached the electrodes (tag 0) and each body.
+  std::map<int, double> conduct();
+  double conducted_charge() const; // this rank's share
+  std::vector<double> local_values(Vec nodal) const; // at this rank's nodes, including ghosts
   PetscInt dof(PetscInt geometric) const;
   void restore_potential();
   double energy() const;
@@ -81,6 +94,7 @@ private:
   std::vector<PetscInt> plane_nodes; // sorted geometric ids of the whole plane
   std::vector<std::size_t> plane_entries; // 4 * cell + corner of the local cells that touch it
   std::vector<PetscInt> plane_owned;
+  std::vector<std::pair<std::size_t, int>> sinks; // owned nodes on an electrode (tag 0) or a body
   Vec plane_lift = nullptr, fixed_lift = nullptr; // per unit plane potential, and of the other electrodes
   std::vector<std::size_t> node_offsets, node_entries;
 };

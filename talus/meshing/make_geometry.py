@@ -241,7 +241,7 @@ def contact(first, second, tolerance):
     """Whether two solids (item, volumes) come within the tolerance. Finds contacts at a point, where the solids share no CAD entity.
 
     Distances from OCC are used only where they hold. A sphere is measured from its centre, since the distance between two curved faces misses
-    contacts. The distance of an ellipsoid can also be 0 across a wide gap, so ellipsoids are left to the comparison of shared entities
+    contacts. The distance of an ellipsoid can also be 0 across a wide gap, so ellipsoids are, except against a sphere, left to the comparison of shared entities
     after fragmentation. So is an overlap with the centre of the sphere inside the other solid (distance 0)."""
     occ = gmsh.model.occ
     if not hasattr(occ, "getDistance"):
