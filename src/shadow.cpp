@@ -123,8 +123,11 @@ bool ShadowGeometry::visible(V3 x, const V3 &direction, std::uint64_t emitting_f
     crossing.fill(std::numeric_limits<double>::infinity());
     for (int k = 0; k < 3; ++k)
       if (d[k] != 0) crossing[k] = std::max(0., ((d[k] > 0 ? extent_[k] : 0.) - x[k]) / d[k]);
-    const double end = *std::min_element(crossing.begin(), crossing.end());
-    if (!nodes_.empty() && blocked(0, x, d, end, exclude)) return false;
+    const int exit = std::min_element(crossing.begin(), crossing.end()) - crossing.begin();
+    const double end = crossing[exit];
+    // A wall in the exit plane itself blocks. Its distance and end differ by round-off, which grows
+    // for a grazing ray; nothing but such a wall lies beyond end.
+    if (!nodes_.empty() && blocked(0, x, d, end + tolerance_ / std::abs(d[exit]), exclude)) return false;
     // At a domain corner an open/top exit takes precedence over lateral wrapping.
     for (int k = 0; k < 3; ++k)
       if (!periodic_[k] && crossing[k] <= end) return true;
