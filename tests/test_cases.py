@@ -88,7 +88,7 @@ reference_volume_m3=1.0
             for path in (ROOT/directory).rglob('*'):
                 if path.suffix not in ('.cpp','.hpp') or path.name=='options.cpp':continue
                 self.assertNotRegex(path.read_text(),r'PetscOptions(?:Get(?:Int|Real|Bool|String)(?:Array)?|HasName)\(',str(path))
-        for filename in ('main.cpp','models.cpp','field.cpp','verification.cpp'):
+        for filename in ('main.cpp','run_options.cpp','simulation.cpp','verification_modes.cpp','models.cpp','field.cpp','verification.cpp'):
             source=(ROOT/'src'/filename).read_text()
             self.assertNotRegex(source,r'PetscOptions(?:Get(?:Int|Real|Bool|String)(?:Array)?|HasName)\(')
             # All complete option literals in readers must be registered. Prefix

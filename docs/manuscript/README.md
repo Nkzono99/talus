@@ -25,11 +25,11 @@ package が別の場所にあるときは `TEXINPUTS=/path/to/texmf//: make` の
 | [2 支配方程式と規格化](sections/02_equations.tex) | `src/models.cpp`、`src/particles.cpp` |
 | [3 有限要素と誘電体帯電](sections/03_fem.tex) | `src/field.cpp`、`src/particles.cpp`、`src/sources.cpp` |
 | [4 導体と電位境界](sections/04_boundaries.tex) | `src/field.cpp`、`src/mesh.cpp`、`src/exterior.cpp`、`src/free_space.cpp` |
-| [5 粒子の時間積分](sections/05_particles.tex) | `src/particles.cpp`、`src/models.cpp`、`src/main.cpp` |
+| [5 粒子の時間積分](sections/05_particles.tex) | `src/particles.cpp`、`src/models.cpp`、`src/simulation.cpp` |
 | [6 流入と reservoir](sections/06_reservoirs.tex) | `src/sources.cpp`、`src/reservoir.cpp`、`src/outer_sheath.cpp`、`src/sheath_bridge.f90`、`scripts/prepare_sheath_reservoir.py` |
 | [7 表面モデル](sections/07_surfaces.tex) | `src/models.cpp`、`src/sources.cpp`、`src/shadow.cpp` |
 | [8 統計表現と並列計算](sections/08_sampling_parallel.tex) | `src/weights.cpp`、`src/balance.cpp`、`src/distributed_mesh.cpp`、`include/talus/random.hpp`、`src/state_io.cpp` |
-| [9 診断量、保存則、検証](sections/09_diagnostics_validation.tex) | `src/surface.cpp`、`src/field.cpp`、`src/main.cpp`、`src/*verification.cpp` |
+| [9 診断量、保存則、検証](sections/09_diagnostics_validation.tex) | `src/surface.cpp`、`src/field.cpp`、`src/simulation.cpp`、`src/run_report.cpp`、`src/*verification.cpp` |
 | [10 適用範囲と記載事項](sections/10_limits.tex) | |
 
 第 9 章の表の値は、`talus -verify`、`-verify_extensions`、`-verify_floating` が標準出力に書く値である（[validation.md](../validation.md)）。
