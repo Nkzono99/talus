@@ -34,8 +34,9 @@ struct RunOptions {
   bool writes(const char *kind) const { return format == kind || format == "both"; }
 };
 RunOptions read_run_options(const CaseArguments &);
-// The options that -mesh_only leaves without effect.
-std::vector<std::string> mesh_only_ignored_options();
+// The options that -mesh_only leaves without effect. A case describes the whole run, so its own
+// options are not among them, and count as read.
+std::vector<std::string> mesh_only_ignored_options(const CaseArguments &);
 // The options of surfaces and electrodes that the mesh does not have. Collective.
 std::vector<std::string> absent_surface_options(const Mesh &, const Physics &);
 } // namespace ps

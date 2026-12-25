@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""The options of the program itself: what wins over a case file, and what stops a run before it starts."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+
+CASE = """[run]
+dt = 0.02
+steps = 2
+seed = 7
+[domain]
+periodic_axes = ["x", "y"]
+[fields]
+voltage_top = 0.5
+[output]
+every = 1
+ema.tau = 0.1
+[solver]
+ksp_rtol = 1e-9
+[[particles.species]]
+name = "electron"
+"""
+
+
+class CommandLineTests(unittest.TestCase):
+    command = []
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        self.case = self.directory / "case.toml"
+        self.case.write_text(CASE)
+
+    def run_program(self, *arguments):
+        return subprocess.run([*self.command, *map(str, arguments)], cwd=self.directory, text=True,
+                              env=dict(os.environ, OMP_NUM_THREADS="1"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def accept(self, *arguments):
+        done = self.run_program(*arguments)
+        self.assertEqual(done.returncode, 0, done.stdout)
+
+    def refuse(self, message, *arguments):
+        done = self.run_program(*arguments)
+        self.assertNotEqual(done.returncode, 0, arguments)
+        self.assertRegex(done.stdout, message)
+
+    def last_time(self, output):
+        with open(self.directory / output / "diagnostics.csv", newline="") as handle:
+            return float(list(csv.DictReader(handle))[-1]["time"])
+
+    def test_precedence_and_restart(self):
+        self.accept("-case", self.case, "-output", "whole")
+        self.assertAlmostEqual(self.last_time("whole"), .04)
+        for name in ("-dt", "-DT"):  # PETSc does not distinguish them
+            self.accept("-case", self.case, name, "0.01", "-output", "run" + name)
+            self.assertAlmostEqual(self.last_time("run" + name), .02)
+            self.refuse("remove override -dt", "-restart", "whole/state_00000002.h5", "-steps", "3", name, "0.5", "-output", "no")
+        self.accept("-restart", "whole/state_00000002.h5", "-Steps", "3", "-output", "rest")
+        self.assertAlmostEqual(self.last_time("rest"), .06)
+
+    def test_mesh_only(self):
+        self.accept("-case", self.case, "-mesh_only", "-write_mesh", "mesh.msh")
+        self.assertIn("$Elements", (self.directory / "mesh.msh").read_text())
+        for name in ("-steps", "-ema_tau", "-seed"):
+            self.refuse(name + " .ignored", "-mesh_only", "-write_mesh", "other.msh", name, "3")
+            self.refuse(name + " .ignored", "-case", self.case, "-mesh_only", "-write_mesh", "other.msh", name, "3")
+        self.refuse("Unused options.*-stepz", "-case", self.case, "-mesh_only", "-write_mesh", "other.msh", "-stepz", "3")
+
+    def test_misspelled_options(self):
+        self.refuse("Unused options.*-stepz", "-case", self.case, "-stepz", "3")
+        self.refuse("Unused options.*-stepz", "-verify_case", "-stepz", "3")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--talus", type=Path, default=Path("build/talus"))
+    parser.add_argument("--mpiexec", default="", help="launcher that takes -n RANKS; empty: start the program directly")
+    args, rest = parser.parse_known_args()
+    launcher = [*shlex.split(args.mpiexec), "-n", "1"] if args.mpiexec else []
+    CommandLineTests.command = [*launcher, str(args.talus.resolve())]
+    unittest.main(argv=[sys.argv[0], *rest])

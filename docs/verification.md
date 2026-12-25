@@ -20,7 +20,8 @@ ctest --output-on-failure             # 全部（slow を含む）
 | `hybrid_mpi2_omp4` | thread の数によらない結果、分散した格子の生成 |
 | `io_mpi4`、`weights_mpi2_omp4`、`averages_*` | HDF5 と再開、粒子の分割と併合、時間平均 |
 | `sheath_serial`、`_mpi4` | 外側のシースとの接合。流入の分布、面で戻る条件、面の電場、更新、再開（`TALUS_SHEATH_MODEL` を付けた build だけ） |
-| `feature_matrix`、`feature_matrix_mpi` | 本体を、機能の組み合わせ 32 通り（どの 2 つの機能の組も 1 度は入る）で流し、再開・通常の処理・2 thread・2 と 4 rank の結果が、止めない 1 rank の計算と一致すること |
+| `command_line` | 本体の option がケースより優先されること、再開で変えられない値・つづりの誤り・効かない option で止まること |
+| `feature_matrix`、`feature_matrix_mpi` | 本体を、機能の組み合わせ 32 通り（どの 2 つの機能の組も 1 度は入る）で流し、再開・通常の処理・2 thread・2 か 4 rank の結果が、止めない 1 rank の計算と一致すること |
 | `case_*` | ケースの読み取り、単位、エラー |
 | `builtin_*`、`python_geometry`、`python_terrain` | 格子の生成 |
 | `python_package`、`python_sheath_reservoir` | Python の解析、流入の準備 |

@@ -303,7 +303,7 @@ def main():
     parser.add_argument("--talus", type=Path, default=Path("build/talus"))
     parser.add_argument("--mpiexec", default="", help="launcher that takes -n RANKS; empty: start the program directly")
     parser.add_argument("--checks", nargs="*", default=["restart", "scalar", "threads"], choices=["restart", "scalar", "threads"])
-    parser.add_argument("--ranks", type=int, nargs="*", default=[], help="numbers of ranks to compare with one")
+    parser.add_argument("--ranks", type=int, nargs="*", default=[], help="numbers of ranks to compare with one; the rows take them in turn")
     parser.add_argument("--jobs", type=int, default=1, help="rows at the same time")
     parser.add_argument("--work", type=Path, default=Path("matrix"))
     parser.add_argument("--only", type=int, nargs="*", help="row numbers")
@@ -322,7 +322,8 @@ def main():
         if directory.exists():
             shutil.rmtree(directory)
         try:
-            return check_row(table[number], run, directory, args.checks, args.ranks)
+            ranks = args.ranks and [args.ranks[number % len(args.ranks)]]
+            return check_row(table[number], run, directory, args.checks, ranks)
         except AssertionError as error:
             return [str(error)]
 

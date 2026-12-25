@@ -207,7 +207,7 @@ void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_
   double start = MPI_Wtime();
   auto raw = root_mesh(options, case_args.config);
   if (flag_option("-mesh_only")) {
-    ignore(mesh_only_ignored_options());
+    ignore(mesh_only_ignored_options(case_args));
     validate_unused_options(allow_unused, ignored);
     MPI_Barrier(PETSC_COMM_WORLD);
     return;

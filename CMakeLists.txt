@@ -241,6 +241,8 @@ foreach(kind geometry terrain shapes sheath_reservoir)
   ps_check(python_${kind} 1 1 FALSE "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_SOURCE_DIR}/tests" -p "test_${kind}.py" -v)
 endforeach()
+ps_check(command_line 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/command_line.py"
+  --talus $<TARGET_FILE:talus> --mpiexec "${MPIEXEC_EXECUTABLE}")
 # The program itself, over combinations of features: a restart, the scalar code, threads and ranks must agree.
 ps_check(feature_matrix 4 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/feature_matrix.py"
   --talus $<TARGET_FILE:talus> --mpiexec "${MPIEXEC_EXECUTABLE}" --jobs 3)

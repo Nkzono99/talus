@@ -289,6 +289,23 @@ void corner_test(MPI_Comm comm) {
     check(p.count() == count && std::abs(energy() - before) < 3 * dt * dt,
           "particles pressed into a corner stay and keep their energy", comm);
   }
+  // On the edge itself no time passes between the walls, and backscatter alone would go to and fro
+  // between them for ever.
+  for (auto &e : field.electric) e = {};
+  SurfaceLaw law;
+  law.specular = 0;
+  law.backscatter = 1;
+  ParticleSet p(mesh);
+  p.configure(model(law));
+  const V3 x{0, 0, .37}, v{-.3, .3, 0};
+  const int ci = owner(mesh, x);
+  if (ci >= 0) p.particles.push_back(p.create_particle(ci, 0, x, v, 1));
+  p.advance(field, dt, 1);
+  p.finish_step(field);
+  int inside = 0;
+  for (const auto &a : p.particles)
+    inside += a.x[0] > 0 && a.x[1] > 0 && a.v[0] > 0 && a.v[1] > 0 && std::abs(norm(a.v) - norm(v)) < 1e-14;
+  check(global_sum(inside, comm) == 1, "a particle on an edge leaves both walls", comm);
   if (rank == 0) std::cout << "PASS trapped_corner\n";
 }
 double bounce_energy(const Mesh &mesh, double dt) {

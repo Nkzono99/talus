@@ -30,6 +30,7 @@ bool run_verification_mode(bool allow_unused) {
   const auto directory = [](const char *value) { return string_option("-verify_directory", value); };
   const auto audit = [&](bool regular, bool exterior) { audit_solver_options(allow_unused, regular, exterior); };
   if (flag_option("-verify_case")) {
+    validate_unused_options(allow_unused);
     verify_case(comm);
   } else if (flag_option("-verify_physics")) {
     audit(true, false);

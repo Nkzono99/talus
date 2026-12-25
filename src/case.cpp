@@ -152,7 +152,7 @@ std::map<std::string,std::string> database(PetscOptions db=nullptr) {
   std::map<std::string,std::string> result;
   for(std::size_t i=0;i<words.size();++i) {
     require(option_token(words[i]),"Invalid PETSc option serialization");
-    const auto k=words[i];result[k]=(i+1<words.size()&&!option_token(words[i+1]))?words[++i]:"";
+    const auto k=lower_case(words[i]);result[k]=(i+1<words.size()&&!option_token(words[i+1]))?words[++i]:"";
   }
   return result;
 }

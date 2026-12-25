@@ -1,5 +1,6 @@
 #include "talus/options.hpp"
 #include <algorithm>
+#include <cctype>
 #include <sstream>
 #include <regex>
 
@@ -36,6 +37,10 @@ const OptionSpec *find_option(const std::string &name) {
 }
 void registered_option(const char *name) {
   require(find_option(name)!=nullptr, std::string("Unregistered option getter: ")+name);
+}
+std::string lower_case(std::string text) {
+  for (char &c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return text;
 }
 std::string option_help(const std::string &filter) {
   std::ostringstream out;
