@@ -219,6 +219,78 @@ void reflection_scan(const Mesh &mesh) {
   if (mesh.rank == 0)
     std::cout << "PASS trapped_thermal_scan (7 laws x 2 dt x E/B/EB)\n";
 }
+// A particle that starts at the wall with the speed u away from it returns after 2 u within the step,
+// and again after each reflection. Its first contact is the return, not the start.
+void early_return_tests(const Mesh &mesh) {
+  Field field(mesh);
+  for (auto &e : field.electric) e = {1, 0, 0};
+  constexpr double dt = .1, vt = .3, height = 1e-6;
+  double worst = 0;
+  for (int backscatter = 0; backscatter < 2; ++backscatter)
+    for (const auto &[u, returns] : std::vector<std::pair<double, int>>{{.03, 1}, {.021, 2}, {.011, 4}, {.004, 12}}) {
+      SurfaceLaw law;
+      (backscatter ? law.backscatter : law.specular) = 1;
+      ParticleSet p(mesh);
+      p.configure(model(law));
+      const V3 x{height, .321, .654}, v{u, vt, 0};
+      const int ci = owner(mesh, x);
+      if (ci >= 0) p.particles.push_back(p.create_particle(ci, 0, x, v, 1));
+      p.advance(field, dt, 1);
+      p.finish_step(field);
+      double error = 0;
+      for (const auto &a : p.particles)
+        error = finite_max(error, std::abs(.5 * a.v[0] * a.v[0] + a.x[0] - .5 * u * u - height));
+      error = global_max(error, mesh.comm);
+      worst = std::max(worst, error);
+      check(p.count() == 1 && global_sum(p.reflected, mesh.comm) == static_cast<std::uint64_t>(returns) &&
+                global_sum(p.surface_slides, mesh.comm) == 0,
+            "a particle pulled back to its wall is reflected once per return", mesh.comm);
+      check(error < 4e-6, "a particle pulled back to its wall keeps its normal energy", mesh.comm);
+    }
+  if (mesh.rank == 0) std::cout << "PASS trapped_early_return max_error=" << worst << '\n';
+}
+// The field presses thermal particles into a corner of a closed box, where up to three walls meet.
+void corner_test(MPI_Comm comm) {
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  RawMesh raw;
+  if (rank == 0) {
+    raw = make_slab(4, 0, 1, false);
+    for (auto &face : raw.faces) face.second = 20;
+  }
+  auto mesh = distribute(std::move(raw), comm);
+  FieldOptions options;
+  options.neutralizing_background = true;
+  Field field(mesh, 1, {}, options);
+  constexpr double dt = .1;
+  for (int channel = 0; channel < 4; ++channel) {
+    for (auto &e : field.electric) e = {1, 1, 1};
+    SurfaceLaw law;
+    law.specular = channel == 0 ? 1 : channel == 3 ? .4 : 0;
+    law.diffuse = channel == 1 ? 1 : channel == 3 ? .3 : 0;
+    law.backscatter = channel == 2 ? 1 : channel == 3 ? .3 : 0;
+    auto physics = model(law);
+    physics.species[0].ppc = 10;
+    physics.species[0].density = 1;
+    physics.species[0].temperature = {.02, .02, .02};
+    ParticleSet p(mesh);
+    p.initialize(physics);
+    const auto energy = [&] {
+      double sum = 0;
+      for (const auto &a : p.particles) sum += .5 * dot(a.v, a.v) + a.x[0] + a.x[1] + a.x[2];
+      return global_sum(sum, comm) / p.count();
+    };
+    const auto count = p.count();
+    const double before = energy();
+    for (int step = 1; step <= 40; ++step) {
+      p.advance(field, dt, step);
+      p.finish_step(field);
+    }
+    check(p.count() == count && std::abs(energy() - before) < 3 * dt * dt,
+          "particles pressed into a corner stay and keep their energy", comm);
+  }
+  if (rank == 0) std::cout << "PASS trapped_corner\n";
+}
 double bounce_energy(const Mesh &mesh, double dt) {
   Field field(mesh);
   for (auto &e : field.electric) e = {1, 0, 0};
@@ -389,6 +461,8 @@ void verify_defects(MPI_Comm comm) {
   auto mesh = distribute(rank == 0 ? make_slab(4, 0, 1, false) : RawMesh{}, comm, options);
   reflection_tests(mesh);
   reflection_scan(mesh);
+  early_return_tests(mesh);
+  corner_test(comm);
   for (double dt : {.02, .01, .005}) {
     const double error = bounce_energy(mesh, dt);
     check(error < .6 * dt * dt, "bouncing particle total energy is O(dt^2)", comm);

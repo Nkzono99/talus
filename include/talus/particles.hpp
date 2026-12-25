@@ -27,7 +27,7 @@ struct Flight : Particle {
 };
 struct ParticleWallState {
   // Only reflecting particles need this state; it travels separately on migration.
-  V3 wall_normal{}, hop_velocity{};
+  V3 wall_normal{}, hop_velocity{}, last_normal{};
   double hop_tail = 0, last_hit_remaining = -1;
   int wall_mode = 0, hops = 0, zero_elapsed_hits = 0; // 0 flight, 1 hop, 2 slide
 };
