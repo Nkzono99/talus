@@ -79,6 +79,11 @@ void run_metadata(StateFile &file, RunState &state) {
   if (file.writing ? !state.field.material_epsilon.empty()
                    : file.has("/run/material_epsilon"))
     file.metadata("/run/material_epsilon", state.field.material_epsilon);
+  // Of volume tags 2, 3, ...; absent when no dielectric conducts.
+  for (auto [name, list] : {std::pair{"/run/conductivity", &state.field.conductivity},
+                            {"/run/surface_conductivity", &state.field.surface_conductivity}})
+    if (file.writing ? std::any_of(list->begin(), list->end(), [](double x) { return x > 0; }) : file.has(name))
+      file.metadata(name, *list);
   std::vector<std::uint64_t> seed{state.physics.seed};
   file.metadata("/configuration/seed", seed);
   require(seed.size() == 1, "Invalid seed dataset");
@@ -506,14 +511,27 @@ void write_nodes(StateFile &f, const Rows &rows, const Field &field) {
   PS_PETSC(VecGetArrayRead(field.phi, &phi));
   f.write<double>("/nodes/potential", rows, [&](auto i) { return phi[i]; });
   PS_PETSC(VecRestoreArrayRead(field.phi, &phi));
+  if (!field.conducted) return;
+  const double *charge;
+  PS_PETSC(VecGetArrayRead(field.conducted, &charge));
+  f.write<double>("/nodes/conducted_charge", rows, [&](auto i) { return charge[i]; });
+  PS_PETSC(VecRestoreArrayRead(field.conducted, &charge));
 }
-void read_potential(StateFile &f, const Rows &rows, Field &field) {
-  const auto potential = f.read<double>("/nodes/potential", rows);
-  double *phi;
-  PS_PETSC(VecGetArray(field.phi, &phi));
-  std::copy(potential.begin(), potential.end(), phi);
-  PS_PETSC(VecRestoreArray(field.phi, &phi));
+void read_nodes(StateFile &f, const Rows &rows, Field &field, ParticleSet &p) {
+  const auto restore = [&](const char *name, Vec target) {
+    const auto saved = f.read<double>(name, rows);
+    for (double value : saved) require(is_finite(value), std::string("Nonfinite checkpoint values in ") + name);
+    double *values;
+    PS_PETSC(VecGetArray(target, &values));
+    std::copy(saved.begin(), saved.end(), values);
+    PS_PETSC(VecRestoreArray(target, &values));
+  };
+  restore("/nodes/potential", field.phi);
   field.restore_potential();
+  require(f.has("/nodes/conducted_charge") == (field.conducted != nullptr),
+          "The checkpoint and the run must agree on whether the dielectrics conduct");
+  if (field.conducted) restore("/nodes/conducted_charge", field.conducted);
+  p.conducted_charge = field.conducted_charge();
 }
 void write_particles(StateFile &f, const Rows &rows, const ParticleSet &p) {
   const auto &particles = p.particles;
@@ -1017,7 +1035,7 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
   const Rows nodes{static_cast<hsize_t>(m.global_nodes), static_cast<hsize_t>(node_first),
                    static_cast<hsize_t>(node_last - node_first)};
   read_averages(f, cells, nodes, p);
-  read_potential(f, nodes, field);
+  read_nodes(f, nodes, field, p);
   read_exterior(f, field);
   read_floating(f, field, p);
   p.particles = exchange_records(read_particles(f, p), m.comm);

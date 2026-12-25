@@ -48,7 +48,7 @@ def compare(reference, candidate, atol, rtol):
         keys += ["particles/" + name for name in a["particles"]]
         if int(a["run/schema_step_flags"][0]) == 2:
             keys.append("configuration/random_algorithm")
-        for key in ("run/floating_tags", "run/floating_charge", "run/floating_potential",
+        for key in ("run/conductivity", "run/surface_conductivity", "nodes/conducted_charge", "run/floating_tags", "run/floating_charge", "run/floating_potential",
                     "run/reservoir_schema", "run/reservoir_keys", "run/reservoir_values", "run/reservoir_updates",
                     "run/weight_schema", "run/weight_counts", "run/weight_energy_change"):
             assert (key in a) == (key in b), f"{key}: optional state presence differs"
@@ -62,6 +62,8 @@ def compare(reference, candidate, atol, rtol):
                 y = np.append(y, 0) if len(y) == 5 else y
             if key.startswith("particles/"):
                 x, y = x[ai], y[bi]
+            if key.startswith("nodes/"):  # numbered rank by rank
+                x, y = x[a["cells/field_dof"][()]], y[b["cells/field_dof"][()]]
             assert x.shape == y.shape, f"{key}: shape {x.shape} != {y.shape}"
             if x.dtype.kind in "iu":
                 assert np.array_equal(x, y), f"{key}: discrete state differs"
@@ -91,7 +93,7 @@ def compare(reference, candidate, atol, rtol):
             ledger = f["run/ledger"][()]
             defect = float(np.dot(f["particles/charge"][()], f["particles/weight"][()])
                            + np.sum(f["cells/surface_load"][()]) + ledger[0] - ledger[2]
-                           + (np.sum(f["run/floating_charge"][()]) if "run/floating_charge" in f else 0.)
+                           + sum(np.sum(f[key][()]) for key in ("run/floating_charge", "nodes/conducted_charge") if key in f)
                            - f["run/parameters"][4])
             assert abs(defect) < 1e-10, f"charge defect {defect}"
             report["charge_defect"].append(defect)

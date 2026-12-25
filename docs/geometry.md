@@ -57,7 +57,7 @@ profile_z_m = [0.0, 0.0, 5.0, -5.0, -5.0]
 ### 部品をつないで 1 つにする
 
 物体（球、楕円体、円柱、管、箱、板）の `body` に同じ名前を書くと、1 つの立体になる。導体なら 1 つの浮遊導体で、`fields.floating_surfaces` には `body` の名前を書く。
-`surface_model` と `epsilon_r` は、つなぐ部品でそろえる。
+`surface_model`、`epsilon_r`、導電率は、つなぐ部品でそろえる。
 
 名前を分けた物体どうしは、点だけの接触も含めて、すき間を空ける。別々の浮遊導体も同じで、導体の石と地面も含む。破っていれば `talusx lint` が止まる。
 ただし、球でない楕円体では、点だけの接触と、ごく薄いものの重なりが見つからないことがある。
@@ -126,7 +126,35 @@ burial_fraction = 0.25
 epsilon_r = 7.5       # 地面に埋まった部分も含めて、この石の値
 ```
 
-穴やクレーターは地面の一部なので、値は `ground` に付ける。違う誘電体が接する面は表面にならず、電荷はたまらない。
+穴やクレーターは地面の一部なので、値は `ground` に付ける。違う誘電体が接する面は表面にならず、粒子の電荷はたまらない。
+
+### 導電率
+
+誘電体は、何も書かなければ完全な絶縁体で、電荷は当たった場所から動かない。導電率を書くと、電荷が電場に沿って漏れる。
+値は `[fields]` に書けば誘電体すべてに、部品に書けばその部品だけに効く。
+
+| キー | 意味 |
+|---|---|
+| `conductivity_s_m` | 内部を流れる電流 J = σE の導電率 [S/m]。下の電極、浮遊導体、別の誘電体へも流れる |
+| `surface_conductivity_siemens` | プラズマに面した表面に沿って流れる電流の導電率 [S]。正方形の面の抵抗の逆数 |
+
+```toml
+[[mesh.parts]]
+kind = "ground"
+epsilon_r = 4.0
+conductivity_s_m = 1.0e-9
+surface_conductivity_siemens = 1.0e-11
+```
+
+- 目安は、電荷が抜ける時間 ε/σ と、計算する時間との比である。計算の開始時に `dielectric_<タグ>_charge_relaxation_time` として表示し、
+  `run_config.txt` にも残す。`charging_factor = k` では、計算の中の時間で 1/k になる
+- 月の暗いレゴリスは 1e-14 S/m 程度で、ε/σ は 1 時間ほどになる。日光の下では 10⁶ 倍以上に上がる
+  （Carrier et al. 1991, Lunar Sourcebook 9 章）
+- ε/σ が `dt` より短くても安定に解ける。その場合、落ち着いた電位は正しいが、落ち着くまでの変化は追えない。
+  `free_space = true` では、導電率が大きいと Poisson の反復が収束しないことがある（[design.md](design.md#電気を通す誘電体)）
+- 値は部品の中で一様で、時間によっても変わらない。光が当たった所だけ、電場が強い所だけ上げることはできない
+
+`cases/leaky_ground.toml` は、電子ビームが当たり続ける地面の例である。
 
 ## 格子の作り方
 
@@ -271,7 +299,7 @@ srun --mpi=pmi2 talus -case /shared/case.toml -o /shared/runs/example
 |---|---|---|
 | 1 | 3 | プラズマ |
 | 2 | 3 | 誘電体（`fields.epsilon_r`） |
-| 3〜999 | 3 | 別の誘電率の誘電体。`fields.material_epsilon_r = [7.5, 11.0]` を 3、4、… の順に当てる |
+| 3〜999 | 3 | 別の材料の誘電体。`fields.material_epsilon_r = [7.5, 11.0]` を 3、4、… の順に当てる。導電率は `fields.material_conductivity_s_m`、`fields.material_surface_conductivity_siemens`（省けば番号 2 と同じ） |
 | 10、11 | 2 | 下と上の固定電位の面 |
 | 20 | 2 | 絶縁した壁 |
 | 30 | 2 | プラズマと誘電体の境。書かなくても、体積の接続から分かる |

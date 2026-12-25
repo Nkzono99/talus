@@ -58,6 +58,10 @@ bool run_verification_mode(bool allow_unused) {
     const auto output = directory("runs/extensions");
     audit(true, true);
     verify_extensions(comm, output);
+  } else if (flag_option("-verify_conduction")) {
+    const auto output = directory("runs/conduction");
+    audit(true, true);
+    verify_conduction(comm, output);
   } else if (flag_option("-verify_hybrid")) {
     audit(false, true);
     verify_hybrid(comm);

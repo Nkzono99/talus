@@ -65,6 +65,37 @@ class CommandLineTests(unittest.TestCase):
         self.accept("-restart", "whole/state_00000002.h5", "-Steps", "3", "-output", "rest")
         self.assertAlmostEqual(self.last_time("rest"), .06)
 
+    def test_materials_follow_the_common_value(self):
+        """A part with a conductivity of its own still takes the permittivity that replaces the one of [fields]."""
+        self.case.write_text(CASE.replace("[fields]", """[mesh]
+surface_size = 0.25
+bulk_size = 0.25
+[[mesh.parts]]
+kind = "ground"
+conductivity = 0.5
+[fields]
+epsilon_r = 3.0
+""").replace("[domain]", "[domain]\nbox_min = [0.0, 0.0, -0.5]\nbox_max = [1.0, 1.0, 0.5]"))
+        for name, arguments, epsilon, sheet in (("file", (), "3", "0"), ("line", ("-Epsilon", "12", "-surface_conductivity", "2"), "12", "2"),
+                                                ("list", ("-material_epsilon", "5"), "5", "0")):
+            self.accept("-case", self.case, *arguments, "-output", name)
+            config = dict(line.split("=", 1) for line in (self.directory / name / "run_config.txt").read_text().splitlines() if "=" in line)
+            self.assertEqual((config["material_epsilon"], config["dielectric_3_conductivity"], config["dielectric_3_surface_conductivity"]),
+                             (epsilon, "0.5", sheet))
+            self.assertAlmostEqual(float(config["dielectric_3_charge_relaxation_time"]), float(epsilon) / .5)
+        self.refuse("-epsilon needs a number, not abc", "-case", self.case, "-epsilon", "abc")
+        self.case.write_text(self.case.read_text().replace("epsilon_r = 3.0", "material_conductivity = [1.0]"))
+        self.refuse(r"mesh.parts.<i>.conductivity: conflicts with fields.material_conductivity", "-case", self.case)
+
+    def test_unused_conductivity(self):
+        self.case.write_text(CASE.replace("[fields]", "[fields]\nconductivity = 1.0"))
+        self.assertNotIn("no dielectric of the mesh", self.run_program("-case", self.case, "-output", "slab").stdout)
+        self.assertIn("no dielectric of the mesh", self.run_program("-case", self.case, "-dielectric", "false", "-surface_amplitude", "0",
+                                                                    "-output", "vacuum").stdout)
+        self.case.write_text(CASE.replace("[fields]", "[normalization]\nnumber_density_cm3 = 5.0\ntemperature_ev = 10.0\n[fields]\n"
+                                          "surface_conductivity = 1.0\nsurface_conductivity_siemens = 1.0"))
+        self.refuse("surface_conductivity.*conflicts with", "-case", self.case)
+
     def test_mesh_only(self):
         self.accept("-case", self.case, "-mesh_only", "-write_mesh", "mesh.msh")
         self.assertIn("$Elements", (self.directory / "mesh.msh").read_text())

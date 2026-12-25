@@ -131,6 +131,7 @@ void advance(Run &run, RunLogs &logs, int step, StepDiagnostics &now) {
   const bool ema_update = particles.averages.due(step, time);
   particles.deposit(field, ema_update ? &particles.averages.deposition : nullptr);
   field.solve();
+  particles.conduct(field);
   now.solve_seconds = seconds_since(solve_start);
   const auto finished = particles.finish_step(field);
   now.plasma_charge = finished[0];
@@ -219,6 +220,7 @@ void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_
   start = MPI_Wtime();
   auto field_options = state.field;
   field_options.warm_start = true;
+  field_options.conduction_step = state.dt * options.physics.surface_charging_factor;
   Field field(
       mesh, state.epsilon,
       [bottom = state.bottom, top = state.top](const Node &node) { return node.boundary == 10 ? bottom : top; },
@@ -236,7 +238,8 @@ void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_
   Run run{options, mesh, field, particles, mpi_thread_level, totals};
   prepare_first_step(run);
   const auto resolution =
-      numerical_report(mesh, particles.physics, state.dt, (options.steps - options.initial_step) * state.dt);
+      numerical_report(mesh, particles.physics, state.dt, (options.steps - options.initial_step) * state.dt) +
+      conduction_report(field);
   run.totals.setup_seconds = global_max(MPI_Wtime() - start, mesh.comm);
   if (mesh.rank == 0) {
     std::filesystem::create_directories(options.output);

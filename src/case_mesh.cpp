@@ -53,7 +53,7 @@ void validate_case_geometry(CaseConfig &c) {
   auto parts=m["parts"].as_array();require(!m.contains("parts")||parts,"mesh.parts must be an array of tables");
   std::set<std::string> names;
   int conductor=100;
-  std::map<std::string,std::pair<int,std::string>> joined; // body -> tag, "model epsilon_r" shared by its parts
+  std::map<std::string,std::pair<int,std::string>> joined; // body -> tag, surface_model and material shared by its parts
   if(parts)for(std::size_t i=0;i<parts->size();++i) {
     auto p=(*parts)[i].as_table();require(p,"mesh.parts must contain tables");
     auto name=(*p)["name"].value_or("part"+std::to_string(i));require(!name.empty()&&name.find('.')==std::string::npos&&names.insert(name).second&&!c.surfaces.count(name),"Part names must be unique and contain no dots");
@@ -79,10 +79,10 @@ void validate_case_geometry(CaseConfig &c) {
     if(auto body=(*p)["body"].value<std::string>()) {
       require(solid,name+": body joins sphere, ellipsoid, cylinder, tube, box and plate parts");
       require(!body->empty()&&body->find('.')==std::string::npos,name+": body must be a name without dots");
-      std::ostringstream law;law<<model<<' '<<std::setprecision(17)<<get(*p,"epsilon_r",0);
+      std::ostringstream law;law<<model<<std::setprecision(17);for(const auto *key:material_keys)law<<' '<<get(*p,key,-1);
       auto found=joined.find(*body);
       if(found==joined.end())found=joined.emplace(*body,std::make_pair(model=="conductor"?conductor++:model=="wall"?20:30,law.str())).first;
-      require(found->second.second==law.str(),name+": parts of body "+*body+" need the same surface_model and epsilon_r");
+      require(found->second.second==law.str(),name+": parts of body "+*body+" need the same surface_model, epsilon_r and conductivities");
       c.surfaces[name]=found->second.first;gmsh=true;require(generator!="builtin",name+": body requires gmsh");
     } else if(kind=="rectangular_pit"||kind=="trench"||kind=="step"||kind=="crater"||kind=="cylindrical_pit")c.surfaces[name]=20; // set below
     else c.surfaces[name]=model=="conductor"?conductor++:model=="wall"?20:30;
@@ -121,25 +121,27 @@ void validate_case_geometry(CaseConfig &c) {
     const auto center=vec(p["center"],{}),size=vec(p["size"],{});const double wide=std::max(1.,get(p,"waist",1)),round=get(p,"radius",0)*wide+get(p,"rim_width",0)+get(p,"rim_radius",0);
     for(int a=0;a<2;++a){const double half=size.empty()?round:size[a]/2*wide+get(p,"rim_radius",0);require(center[a]-half>lo[a]&&center[a]+half<hi[a],p["name"].value_or(std::string{})+": "+kind+" must lie strictly inside the box; for a shape that crosses it use profile_x/profile_z of the ground part");}
   }
-  // Dielectrics with their own permittivity get volume tags 3, 4, ... in the
-  // order the distinct values appear; the others stay at tag 2 (fields.epsilon_r).
-  std::vector<double> epsilon;
+  // Dielectrics with a permittivity or conductivity of their own get volume tags 3, 4, ... in the
+  // order the distinct materials appear; the others stay at tag 2 (the values of [fields]).
+  auto &materials=c.data->materials;
   if(parts)for(auto &node:*parts) {
-    auto &p=*node.as_table();if(!p.contains("epsilon_r"))continue;
+    auto &p=*node.as_table();
     const auto name=p["name"].value_or(std::string{}),kind=p["kind"].value_or(std::string{});
-    const double value=get(p,"epsilon_r",0);
-    require(is_finite(value)&&value>0,name+": epsilon_r must be positive");
-    require(p["surface_model"].value_or(std::string("insulator"))=="insulator",name+": epsilon_r requires surface_model insulator");
-    require(kind=="ground"||kind=="boulder"||kind=="obj"||kind=="sphere"||kind=="ellipsoid"||kind=="cylinder"||kind=="tube"||kind=="box"||kind=="plate",
-            name+": "+kind+" shapes the ground; set epsilon_r on the ground part"+(kind=="slab"?" or fields.epsilon_r":""));
-    auto found=std::find(epsilon.begin(),epsilon.end(),value);
-    if(found==epsilon.end())found=epsilon.insert(epsilon.end(),value);
-    p.insert_or_assign("volume_tag",3+static_cast<int>(found-epsilon.begin()));
-  }
-  if(!epsilon.empty()) {
-    std::ostringstream list;list<<std::setprecision(17);
-    for(double value:epsilon)list<<(list.tellp()>0?",":"")<<value;
-    c.options["-material_epsilon"]=list.str();c.data->applied_keys["-material_epsilon"]="mesh.parts.<i>.epsilon_r";
+    std::array<double,3> material;material.fill(std::numeric_limits<double>::quiet_NaN());
+    for(int k=0;k<3;++k) {
+      const std::string key=material_keys[k];if(!p.contains(key))continue;
+      const double value=material[k]=get(p,key,-1);
+      require(is_finite(value)&&(k==0?value>0:value>=0),name+": "+key+(k==0?" must be positive":" must be nonnegative"));
+      require(p["surface_model"].value_or(std::string("insulator"))=="insulator",name+": "+key+" requires surface_model insulator");
+      require(kind=="ground"||kind=="boulder"||kind=="obj"||kind=="sphere"||kind=="ellipsoid"||kind=="cylinder"||kind=="tube"||kind=="box"||kind=="plate",
+              name+": "+kind+" shapes the ground; set "+key+" on the ground part"+(kind=="slab"?" or fields."+key:""));
+    }
+    const auto unset=[](double x){return !is_finite(x);};
+    if(std::all_of(material.begin(),material.end(),unset))continue;
+    auto found=std::find_if(materials.begin(),materials.end(),[&](const auto &m) {
+      for(int k=0;k<3;++k)if(unset(m[k])!=unset(material[k])||(!unset(m[k])&&m[k]!=material[k]))return false;return true;});
+    if(found==materials.end())found=materials.insert(materials.end(),material);
+    p.insert_or_assign("volume_tag",3+static_cast<int>(found-materials.begin()));
   }
   if(ground&&parts) {
     std::string ground_name;

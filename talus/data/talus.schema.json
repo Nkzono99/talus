@@ -846,6 +846,22 @@
                 "type": "number",
                 "description": "この誘電体（ground と物体）の比誘電率; default=fields.epsilon_r; normalized unit=none"
               },
+              "conductivity": {
+                "type": "number",
+                "description": "この誘電体の導電率; default=fields.conductivity; normalized unit=conductivity"
+              },
+              "conductivity_s_m": {
+                "type": "number",
+                "description": "この誘電体の導電率; default=fields.conductivity; normalized unit=conductivity"
+              },
+              "surface_conductivity": {
+                "type": "number",
+                "description": "この誘電体の表面の導電率（正方形の面抵抗の逆数）; default=fields.surface_conductivity; normalized unit=surface_conductivity"
+              },
+              "surface_conductivity_siemens": {
+                "type": "number",
+                "description": "この誘電体の表面の導電率（正方形の面抵抗の逆数）; default=fields.surface_conductivity; normalized unit=surface_conductivity"
+              },
               "center": {
                 "type": "array",
                 "items": {
@@ -1116,6 +1132,50 @@
             "type": "number"
           },
           "description": "体積タグ 3, 4, … の比誘電率（この順）; default=none; normalized unit=none"
+        },
+        "conductivity": {
+          "type": "number",
+          "description": "誘電体の導電率（体積タグ 2。部品ごとの値が無い誘電体すべて。0 は完全な絶縁体）; default=0; normalized unit=conductivity"
+        },
+        "conductivity_s_m": {
+          "type": "number",
+          "description": "誘電体の導電率（体積タグ 2。部品ごとの値が無い誘電体すべて。0 は完全な絶縁体）; default=0; normalized unit=conductivity"
+        },
+        "material_conductivity": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "体積タグ 3, 4, … の導電率（この順）; default=all as -conductivity; normalized unit=conductivity"
+        },
+        "material_conductivity_s_m": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "体積タグ 3, 4, … の導電率（この順）; default=all as -conductivity; normalized unit=conductivity"
+        },
+        "surface_conductivity": {
+          "type": "number",
+          "description": "プラズマに面した誘電体の表面の導電率（正方形の面抵抗の逆数。体積タグ 2）; default=0; normalized unit=surface_conductivity"
+        },
+        "surface_conductivity_siemens": {
+          "type": "number",
+          "description": "プラズマに面した誘電体の表面の導電率（正方形の面抵抗の逆数。体積タグ 2）; default=0; normalized unit=surface_conductivity"
+        },
+        "material_surface_conductivity": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "体積タグ 3, 4, … の表面の導電率（この順）; default=all as -surface_conductivity; normalized unit=surface_conductivity"
+        },
+        "material_surface_conductivity_siemens": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "体積タグ 3, 4, … の表面の導電率（この順）; default=all as -surface_conductivity; normalized unit=surface_conductivity"
         },
         "voltage_bottom": {
           "type": "number",

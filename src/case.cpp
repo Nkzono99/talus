@@ -68,7 +68,8 @@ CaseUnits::CaseUnits(double n,double t):density_m3(n),temperature_ev(t) {
     {"electric_field",t/length},{"charge",charge},{"surface_charge_density",charge/(length*length)},
     {"current",charge/time},{"current_density",charge/(time*length*length)},
     {"energy",n*std::pow(length,3)*qe*t},{"particle_energy",qe*t},{"density",n},
-    {"number_flux",n*velocity},{"weight",n*std::pow(length,3)},{"magnetic",me/(qe*time)}});
+    {"number_flux",n*velocity},{"weight",n*std::pow(length,3)},{"magnetic",me/(qe*time)},
+    {"conductivity",eps0/time},{"surface_conductivity",eps0*length/time}});
   for(const auto &e:scales)require(is_finite(e.second)&&e.second>0,"Invalid normalization scale "+e.first);
 }
 double CaseUnits::factor(const std::string &u)const {auto it=scales.find(u);require(it!=scales.end(),"Physical values require [normalization] number_density_cm3 (or number_density_m3) and temperature_ev");return it->second;}
@@ -146,6 +147,23 @@ std::vector<std::string> tokens(const std::string &s) {
   require(!quote,"Unterminated option quote");if(active)out.push_back(word);return out;
 }
 bool option_token(const std::string &s) {return s.size()>1&&s[0]=='-'&&(std::isalpha(static_cast<unsigned char>(s[1]))||s[1]=='_');}
+// The options of volume tags 3, 4, ... A part that sets only some of the material keys takes the others
+// from the common value: that of [fields], or of the command line where it replaces [fields].
+std::map<std::string,std::string> material_lists(const std::vector<std::array<double,3>> &materials,const std::map<std::string,std::string> &options) {
+  std::map<std::string,std::string> lists;
+  for(int k=0;k<3;++k) {
+    const std::string key=material_keys[k],common=k==0?"-epsilon":"-"+key;
+    if(materials.empty()||(k>0&&std::none_of(materials.begin(),materials.end(),[&](const auto &m){return is_finite(m[k]);})))continue;
+    double fallback=k==0?4:0;
+    if(const auto given=options.find(common);given!=options.end()&&!given->second.empty()) {
+      std::istringstream text(given->second);require(bool(text>>fallback)&&(text>>std::ws).eof(),common+" needs a number, not "+given->second);
+    }
+    std::ostringstream list;list<<std::setprecision(17);
+    for(const auto &m:materials)list<<(list.tellp()>0?",":"")<<(is_finite(m[k])?m[k]:fallback);
+    lists[k==0?"-material_epsilon":"-material_"+key]=list.str();
+  }
+  return lists;
+}
 std::map<std::string,std::string> database(PetscOptions db=nullptr) {
   char *all=nullptr;PS_PETSC(PetscOptionsGetAll(db,&all));
   auto words=tokens(all?all:"");PS_PETSC(PetscFree(all));
@@ -256,10 +274,11 @@ CaseConfig CaseConfig::read(const std::string &filename) {
     if(opt=="-mesh"||opt=="-mesh_state"||opt=="-restart")value=resolve_path(c.path,value);
     // Several insulators share the existing material interface tag 30. Equal
     // laws can be repeated by name; contradictory laws are rejected explicitly.
-    if(c.options.count(opt)&&opt.rfind("-surface_",0)==0&&split(c.data->applied_keys[opt])[1]!=index) {
+    if(c.options.count(opt)&&!index.empty()&&opt.rfind("-surface_",0)==0&&split(c.data->applied_keys[opt])[1]!=index) {
       require(c.options.at(opt)==value,key+": conflicting laws on shared dielectric interface tag");
     } else set_option(c,opt,value,key);
   }
+  for(const auto &[opt,value]:material_lists(c.data->materials,c.options))set_option(c,opt,value,"mesh.parts.<i>."+(opt=="-material_epsilon"?"epsilon_r":opt.substr(std::string("-material_").size())));
   for(const auto &[opt,value]:std::map<std::string,std::string>(c.options))
     if(value=="outer_sheath"&&opt.rfind("-reservoir_",0)==0) {
       // The outer solutions are in SI units.
@@ -308,8 +327,8 @@ CaseConfig CaseConfig::read(const std::string &filename) {
   }
   automatic_sizes(c);
   auto mesh=*c.data->scene["mesh"].as_table();mesh.erase("sizing");mesh.erase("refine");mesh.erase("cache");mesh.erase("file");mesh.erase("write");mesh.erase("only");
-  // The mesh depends on the volume tags, not on the permittivities behind them.
-  if(auto parts=mesh["parts"].as_array())for(auto &p:*parts)p.as_table()->erase("epsilon_r");
+  // The mesh depends on the volume tags, not on the materials behind them.
+  if(auto parts=mesh["parts"].as_array())for(auto &p:*parts)for(const auto *key:material_keys)p.as_table()->erase(key);
   // Canonical normalized scene includes normalization and OBJ content; changing
   // a referenced surface or the physical length scale invalidates its cache.
   std::string external;
@@ -429,6 +448,8 @@ void CaseArguments::apply() {
     for(auto &[k,v]:base)if(!final.count(k)||final[k]!=v)origins[k]="PETSc initialization";
     return; // Keep legacy database values and used flags exactly as PETSc initialized them.
   }
+  if(config.data)for(auto &[opt,value]:material_lists(config.data->materials,final))
+    if(origins[opt].rfind("case:",0)==0)final[opt]=value;
   if(!final.count("-restart")) {
     // A conductor part is a floating body; without the declaration the mesh
     // loader only reports an undeclared exterior tag number.

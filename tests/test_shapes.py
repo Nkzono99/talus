@@ -211,6 +211,8 @@ class ShapeTests(unittest.TestCase):
             for axes, module in (('[]', make_geometry), ('["x", "y"]', make_terrain)):
                 self.path.write_text(f'[domain]\nbox_min = [-4.0, -4.0, -6.0]\nbox_max = [14.0, 14.0, 12.0]\nperiodic_axes = {axes}\n[mesh]\nmode = "gmsh"\nsurface_size = 0.2\nbulk_size = 3.0\n' + pair)
                 module.check_scene(self.path)
+        with self.assertRaisesRegex(ValueError, 'need the same surface_model, epsilon_r and conductivities'):
+            self.lint(ground, ball('a', 6.0, 5.0, body='s', conductivity=0.1), ball('b', 7.0, 5.0, body='s'))
         # Parts of one body may meet at a point.
         for first in ((), (ground,)):
             self.assertEqual(self.lint(*first, ball('a', 6.0, 5.0, body='s'), ball('b', 8.0, 5.0, body='s'), **({} if first else dict(axes=''))), '')
@@ -218,7 +220,7 @@ class ShapeTests(unittest.TestCase):
         self.lint(ground, ball('a', 8.0, 5.0))
         own = mesh(self.path)
         self.assertEqual(self.lint(ground, ball('a', 8.0, 5.0), ball('b', 8.8, 5.0), sizes=f'file = {json.dumps(str(own))}'), '')
-        volumes, _ = self.volumes(ground, stone(), ball('a', 8.0, 1.5, epsilon_r=9.0), sizes='surface_size_m = 0.3\nbulk_size_m = 3.0')
+        volumes, _ = self.volumes(ground, stone(), ball('a', 8.0, 1.5, epsilon_r=9.0, conductivity=0.1, surface_conductivity=0.2), sizes='surface_size_m = 0.3\nbulk_size_m = 3.0')
         self.assertAlmostEqual(volumes[3], 4 * math.pi / 3, delta=.1 * 4 * math.pi / 3)
 
     def test_contact_of_convex_solids(self):

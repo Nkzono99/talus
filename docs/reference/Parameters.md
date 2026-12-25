@@ -45,6 +45,10 @@
 |---|---|---|---|---|---|---|
 | -epsilon | fields.epsilon_r | real | 4 | none | new run | 比誘電率（体積タグ 2。部品ごとの epsilon_r が無い誘電体すべて） |
 | -material_epsilon | fields.material_epsilon_r | reals | none | none | new run | 体積タグ 3, 4, … の比誘電率（この順） |
+| -conductivity | fields.conductivity / fields.conductivity_s_m | real | 0 | conductivity | new run | 誘電体の導電率（体積タグ 2。部品ごとの値が無い誘電体すべて。0 は完全な絶縁体） |
+| -material_conductivity | fields.material_conductivity / fields.material_conductivity_s_m | reals | all as -conductivity | conductivity | new run | 体積タグ 3, 4, … の導電率（この順） |
+| -surface_conductivity | fields.surface_conductivity / fields.surface_conductivity_siemens | real | 0 | surface_conductivity | new run | プラズマに面した誘電体の表面の導電率（正方形の面抵抗の逆数。体積タグ 2） |
+| -material_surface_conductivity | fields.material_surface_conductivity / fields.material_surface_conductivity_siemens | reals | all as -surface_conductivity | surface_conductivity | new run | 体積タグ 3, 4, … の表面の導電率（この順） |
 | -voltage_bottom | fields.voltage_bottom / fields.voltage_bottom_v | real | 0 | potential | new run | 下面電極の固定電位 |
 | -voltage_top | fields.voltage_top / fields.voltage_top_v | real | 0 | potential | new run | 上面電極の固定電位 |
 | -periodic | particles.boundary.periodic | ints | 0,0,0 | none | new run | x/y/z の周期フラグ |
@@ -221,6 +225,7 @@
 | -verify_floating |  | bool | false | none | verification | verify_floating 検証モード |
 | -verify_shadowing |  | bool | false | none | verification | verify_shadowing 検証モード |
 | -verify_defects |  | bool | false | none | verification | verify_defects 検証モード |
+| -verify_conduction |  | bool | false | none | verification | verify_conduction 検証モード |
 | -verify_extensions |  | bool | false | none | verification | verify_extensions 検証モード |
 | -verify_hybrid |  | bool | false | none | verification | verify_hybrid 検証モード |
 | -verify_exterior_dielectric |  | bool | false | none | verification | verify_exterior_dielectric 検証モード |
@@ -297,6 +302,8 @@
 | — | mesh.parts.<i>.surface_model | string | insulator | none | case | insulator / conductor / wall |
 | — | mesh.parts.<i>.material | string | unset | none | case | materials の名前 |
 | — | mesh.parts.<i>.epsilon_r | real | fields.epsilon_r | none | case | この誘電体（ground と物体）の比誘電率 |
+| — | mesh.parts.<i>.conductivity / mesh.parts.<i>.conductivity_s_m | real | fields.conductivity | conductivity | case | この誘電体の導電率 |
+| — | mesh.parts.<i>.surface_conductivity / mesh.parts.<i>.surface_conductivity_siemens | real | fields.surface_conductivity | surface_conductivity | case | この誘電体の表面の導電率（正方形の面抵抗の逆数） |
 | — | mesh.parts.<i>.center / mesh.parts.<i>.center_m | reals | 0,0,0 | length | case | 中心座標（地形は x,y; 単純物体は x,y,z） |
 | — | mesh.parts.<i>.size / mesh.parts.<i>.size_m | reals | required for box/pit | length | case | 各方向の辺長 |
 | — | mesh.parts.<i>.radii / mesh.parts.<i>.radii_m | vector | required for ellipsoid | length | case | 楕円体の半径 |

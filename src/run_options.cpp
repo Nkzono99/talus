@@ -86,7 +86,7 @@ std::string validate_restart_options() {
       "-n", "-mesh", "-mesh_state", "-mesh_only", "-write_mesh", "-surface_amplitude", "-grading",
       "-ppc", "-init_weight", "-photo_shadowing", "-photo_shadow_samples", "-density", "-seed",
       "-nspecies", "-ion_mass", "-ion_temperature", "-magnetic_field", "-epsilon", "-material_epsilon",
-      "-dt", "-voltage_bottom", "-voltage_top", "-periodic", "-dielectric", "-free_space",
+      "-conductivity", "-material_conductivity", "-material_surface_conductivity", "-dt", "-voltage_bottom", "-voltage_top", "-periodic", "-dielectric", "-free_space",
       "-neutralizing_background"};
   static const std::vector<std::string> frozen_groups{"-species_", "-surface_", "-floating_",
                                                       "-reservoir_", "-sheath_", "-weight_"};
@@ -138,12 +138,28 @@ void read_periodic(RunOptions &o) {
     o.mesh.periodic[d] = static_cast<int>(periodic[d]);
   }
 }
-void read_field(FieldOptions &field) {
+std::vector<double> material_values(const char *option) {
   std::array<PetscReal, max_material> values{};
   PetscInt count = values.size();
   PetscBool set = PETSC_FALSE;
-  PS_PETSC(OptionsGetRealArray(nullptr, nullptr, "-material_epsilon", values.data(), &count, &set));
-  if (set) field.material_epsilon.assign(values.begin(), values.begin() + count);
+  PS_PETSC(OptionsGetRealArray(nullptr, nullptr, option, values.data(), &count, &set));
+  return {values.begin(), values.begin() + (set ? count : 0)};
+}
+// The values of volume tags 2, 3, ...; stays empty for perfect insulators and on a restart.
+void read_conductivity(std::vector<double> &list, const std::string &name, std::size_t materials) {
+  const double common = real_option(("-" + name).c_str(), 0);
+  auto own = material_values(("-material_" + name).c_str());
+  require(own.empty() || own.size() == materials,
+          "-material_" + name + " needs one value for each value of -material_epsilon");
+  if (common == 0 && own.empty()) return;
+  if (own.empty()) own.assign(materials, common);
+  list = {common};
+  list.insert(list.end(), own.begin(), own.end());
+}
+void read_field(FieldOptions &field) {
+  if (auto values = material_values("-material_epsilon"); !values.empty()) field.material_epsilon = std::move(values);
+  read_conductivity(field.conductivity, "conductivity", field.material_epsilon.size());
+  read_conductivity(field.surface_conductivity, "surface_conductivity", field.material_epsilon.size());
   field.neutralizing_background = flag_option("-neutralizing_background", field.neutralizing_background);
   field.free_space = flag_option("-free_space", field.free_space);
   field.bem_max_faces = int_option("-bem_max_faces", field.bem_max_faces);
@@ -264,6 +280,7 @@ RunOptions read_run_options(const CaseArguments &case_args) {
 std::vector<std::string> mesh_only_ignored_options(const CaseArguments &case_args) {
   std::vector<std::string> ignored{
       "-steps", "-ppc", "-output_every", "-seed", "-checkpoint_every", "-dt", "-epsilon", "-material_epsilon",
+      "-conductivity", "-material_conductivity", "-material_surface_conductivity",
       "-density", "-ion_mass", "-ion_temperature", "-voltage_bottom", "-voltage_top", "-output",
       "-output_format", "-neutralizing_background", "-bem_max_faces", "-bem_matrix_free", "-periodic",
       "-distributed_mesh", "-nspecies", "-magnetic_field", "-surface_tags", "-init_weight",

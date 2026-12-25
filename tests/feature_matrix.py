@@ -93,6 +93,7 @@ WEIGHTS = {
                      "-weight_surface_distance", "0.2"],
 }
 CHARGING = {"1": [], "5": ["-surface_charging_factor", "5"]}
+LEAKAGE = {"none": [], "leaky": ["-conductivity", "0.5", "-surface_conductivity", "0.2"]}
 AVERAGES = {
     "none": [],
     "window": ["-surface_average_start", "0.05", "-surface_flux_filter", "true"],
@@ -101,7 +102,7 @@ AVERAGES = {
 }
 SORT = {"0": [], "3": ["-particle_sort_every", "3"]}
 FACTORS = {"domain": DOMAIN, "species": SPECIES, "magnetic": MAGNETIC, "surface": SURFACE, "inflow": INFLOW,
-           "weights": WEIGHTS, "charging": CHARGING, "averages": AVERAGES, "sort": SORT}
+           "weights": WEIGHTS, "charging": CHARGING, "leakage": LEAKAGE, "averages": AVERAGES, "sort": SORT}
 # Options that a restart takes again; it reads everything else from the state.
 RESTARTED = ("-particle_sort_every",)
 
@@ -110,6 +111,8 @@ def compatible(row):
     """row: factor -> level, possibly partial."""
     domain, inflow = row.get("domain"), row.get("inflow", "none")
     surface, weights = row.get("surface", "absorb"), row.get("weights", "none")
+    if row.get("leakage", "none") != "none" and domain not in (None, "slab", "slab_periodic", "free_space"):
+        return False  # no dielectric
     if domain == "triply_periodic":  # no surface to charge, to emit from or to enter by
         return inflow == "none" and surface == "absorb" and weights != "near_surface" and row.get("charging", "1") == "1" \
             and row.get("averages", "none") in ("none", "ema")
@@ -260,8 +263,9 @@ def same_logs(whole, rest, exact):
 def charge_ledger(s):
     ledger = s["run/ledger"]
     charge = np.dot(s["particles/charge"], s["particles/weight"]) + s["cells/surface_load"].sum() + ledger[0] - ledger[2]
-    if "run/floating_charge" in s:
-        charge += s["run/floating_charge"].sum()
+    for name in ("run/floating_charge", "nodes/conducted_charge"):
+        if name in s:
+            charge += s[name].sum()
     scale = np.dot(np.abs(s["particles/charge"]), s["particles/weight"])
     assert abs(charge - s["run/parameters"][4]) < 1e-10 * (1 + scale), "charge is not conserved"
 

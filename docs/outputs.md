@@ -60,7 +60,7 @@ CSV は rank 0 の裏のスレッドが書き、計算はディスクを待た�
 | `particles` | マクロ粒子の数 |
 | `q_plasma` | プラズマの電荷 |
 | `q_surface` | 誘電体、壁、浮遊導体の電荷の合計 |
-| `q_electrode` | 固定電位の面が吸収した電荷の累積。電極に誘導される電荷ではない |
+| `q_electrode` | 固定電位の面が吸収した電荷と、誘電体の中を通って抜けた電荷の累積。電極に誘導される電荷ではない |
 | `q_external` | 外から入った電荷 − 出た電荷の累積。帯電の倍率で余分に蓄えた分も入る |
 | `charge_defect` | `q_plasma + q_surface + q_electrode − q_external − 最初の電荷`。丸めの範囲を超えたら計算は止まる |
 | `kinetic_energy`、`field_energy` | 粒子の運動エネルギー、場のエネルギー |
@@ -92,7 +92,7 @@ step、表面のタグ、粒子種の組ごとに 1 行。次の 7 つの出来�
 |---|---|
 | `/configuration`、`/run` | 設定、step、時刻、累積の収支、完了の印 |
 | `/cells` | 四面体の形、接続、材料、電場 |
-| `/nodes` | 節点の座標と電位 |
+| `/nodes` | 節点の座標と電位。導電率があるときは、電流で誘電体の各節点に移った電荷 `conducted_charge`（面では `sigma`、`charge` にも入る） |
 | `/particles` | ID、種、セル、位置、速度、重み、乱数の状態 |
 | `/surface` | プラズマに接する面 |
 | `/averages` | 指数平均（[averaging.md](averaging.md)） |

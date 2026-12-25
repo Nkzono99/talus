@@ -100,11 +100,11 @@ one("P201", "P2 reverse scatter drops ghost contributions", "src/field.cpp",
     "  VecRestoreArray(local_load, &a);\n"
     "  // The gather graph includes ghost nodes and maps geometric (not reduced", "hybrid")
 one("P202", "P2 reverse scatter overwrites shared contributions", "src/field.cpp",
-    "VecScatterBegin(scatter, local_load, load, ADD_VALUES, SCATTER_REVERSE)",
-    "VecScatterBegin(scatter, local_load, load, INSERT_VALUES, SCATTER_REVERSE)", "hybrid")
+    "VecScatterBegin(scatter, local_load, nodal, ADD_VALUES, SCATTER_REVERSE)",
+    "VecScatterBegin(scatter, local_load, nodal, INSERT_VALUES, SCATTER_REVERSE)", "hybrid")
 MUTANTS["P202"]["edits"].append(("src/field.cpp",
-    "VecScatterEnd(scatter, local_load, load, ADD_VALUES, SCATTER_REVERSE)",
-    "VecScatterEnd(scatter, local_load, load, INSERT_VALUES, SCATTER_REVERSE)"))
+    "VecScatterEnd(scatter, local_load, nodal, ADD_VALUES, SCATTER_REVERSE)",
+    "VecScatterEnd(scatter, local_load, nodal, INSERT_VALUES, SCATTER_REVERSE)"))
 one("P203", "P2 stable index duplicates the block's first particle", "src/particles.cpp",
     "indices[next[particles[i].cell]++] = i;", "indices[next[particles[i].cell]++] = begin;", "hybrid")
 one("P204", "P2 fused kinetic diagnostic loses the final velocity", "src/sources.cpp",
@@ -172,6 +172,14 @@ one("V02", "vector deposition without shape weights", "src/particle_kernels.cpp"
 one("V03", "vector finish kick omits the field", "src/particle_kernels.cpp", "v[d] = _mm512_add_pd(v[d], _mm512_mul_pd(scale, e[d]));", ";", "verify")
 one("V04", "vector deposition accepts an unknown species", "src/particle_kernels.cpp", 'require(within(integers.species, charge.size()), "Invalid particle species");', "", "verify")
 one("V05", "vector walk links periodic faces without the shift", "src/mesh.cpp", "c.neighbor_shift[f] == V3{} && ", "", "verify")
+one("L01", "conduction left out of the solve", "src/field.cpp", "options.conduction_step * conductance(c, c.grad[i], c.grad[j]);", "0 * conductance(c, c.grad[i], c.grad[j]);", "conduction")
+one("L02", "sheet current follows the normal field too", "src/field.cpp", "(dot(a, b) - dot(a, n) * dot(b, n))", "dot(a, b)", "conduction")
+one("L03", "sheet conductivity on every face of a dielectric cell", "src/field.cpp", "if (c.boundary[f] == 30) {", "if (true) {", "conduction")
+one("L04", "charge that reached an electrode or a body stays in the dielectric", "src/field.cpp", "    values[node] = 0;\n  }\n  PS_PETSC(VecRestoreArray(moved", "  }\n  PS_PETSC(VecRestoreArray(moved", "conduction")
+one("L05", "leakage into a body booked on the electrodes", "src/particles.cpp", "(tag ? floating_charge.at(tag) : electrode_charge) += charge;", "electrode_charge += charge;", "conduction")
+one("L06", "surface density of the output without the conducted charge", "src/surface.cpp", "result.sigma[i] += conducted[i];", ";", "conduction")
+one("L07", "conducted charge not restored", "src/state_io.cpp", 'if (field.conducted) restore("/nodes/conducted_charge", field.conducted);', "", "conduction")
+one("L08", "particle charge stays on the line between a dielectric and metal", "src/field.cpp", "      left -= charge;\n      reached[at.tag] += charge;\n      values[mesh.cells[at.cell].node[at.corner]] -= charge;\n", "", "conduction")
 one("S01", "barrier of the outer sheath halved", "src/outer_sheath.cpp", "options_.barrier_reflection && energy < barrier", "options_.barrier_reflection && energy < .5 * barrier", "sheath")
 one("S02", "barrier compared with the total energy", "src/particles.cpp", "const double speed = dot(hit_velocity, normal);", "const double speed = norm(hit_velocity);", "sheath")
 one("S03", "outer sheath inflow doubled", "src/sources.cpp", "stochastic_count(sheath->inflow_flux(static_cast<int>(si))", "stochastic_count(2 * sheath->inflow_flux(static_cast<int>(si))", "sheath")

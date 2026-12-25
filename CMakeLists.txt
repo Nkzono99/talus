@@ -117,6 +117,7 @@ add_executable(talus
   src/averages_verification.cpp
   src/boundary_verification.cpp
   src/case_verification.cpp
+  src/conduction_verification.cpp
   src/defect_verification.cpp
   src/extension_verification.cpp
   src/floating_verification.cpp
@@ -222,6 +223,8 @@ ps_check(physics_analytic 1 1 TRUE $<TARGET_FILE:talus> -verify_physics)
 ps_check(extensions_serial 1 1 TRUE $<TARGET_FILE:talus> -verify_extensions)
 ps_check(extensions_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_extensions)
 ps_check(floating_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_floating)
+ps_check(conduction_serial 1 1 TRUE $<TARGET_FILE:talus> -verify_conduction)
+ps_check(conduction_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_conduction)
 ps_check(hybrid_mpi2_omp4 2 4 TRUE $<TARGET_FILE:talus> -verify_hybrid)
 ps_check(defects_mpi2_omp4 2 4 TRUE $<TARGET_FILE:talus> -verify_defects)
 ps_check(io_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_io)
@@ -236,6 +239,12 @@ ps_check(averages_python 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/
   --fixture "${CMAKE_BINARY_DIR}/checks/averages_serial/runs/averages/fixture.h5"
   --parallel "${CMAKE_BINARY_DIR}/checks/averages_mpi4/runs/averages/fixture.h5")
 set_tests_properties(averages_python PROPERTIES DEPENDS "averages_serial;averages_mpi4")
+# A whole run from its case file: units, the values of a part, the step, the charging factor and repartitions.
+ps_check(leaky_ground 2 1 TRUE $<TARGET_FILE:talus> -case "${CMAKE_SOURCE_DIR}/cases/leaky_ground.toml"
+  -balance_every 20 -balance_threshold 1 -balance_min_improvement 0 -output run)
+ps_check(leaky_ground_python 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/python/check_leaky_ground.py"
+  "${CMAKE_SOURCE_DIR}/cases/leaky_ground.toml" "${CMAKE_BINARY_DIR}/checks/leaky_ground/run")
+set_tests_properties(leaky_ground_python PROPERTIES DEPENDS leaky_ground)
 ps_check(python_package 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/run_python_checks.py")
 foreach(kind geometry terrain shapes sheath_reservoir)
   ps_check(python_${kind} 1 1 FALSE "${Python3_EXECUTABLE}" -m unittest discover

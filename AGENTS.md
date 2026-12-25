@@ -13,7 +13,7 @@ Poisson 方程式を解き、誘電体と浮遊導体の表面にたまる電荷
 | `src/particles.cpp` | 粒子の飛翔、面の出来事、rank 間の移送、電荷の割り付け |
 | `src/sources.cpp`、`reservoir.cpp`、`weights.cpp` | 流入・放出、密度制御、重みの分割と併合 |
 | `src/outer_sheath.cpp`、`sheath_bridge.f90` | 箱の上端と外側の 1 次元シースの接合。外側は sheath-model（`TALUS_SHEATH_MODEL`）が解く |
-| `src/field.cpp`、`exterior.cpp` | 剛性行列、CG + GAMG、浮遊導体、自由空間境界 |
+| `src/field.cpp`、`exterior.cpp` | 剛性行列、CG + GAMG、浮遊導体、誘電体の漏れ電流、自由空間境界 |
 | `src/mesh.cpp`、`distributed_mesh.cpp`、`balance.cpp` | 格子、Morton 順の分割、負荷分散 |
 | `src/main.cpp`、`run_options.cpp` | 入口、オプションの読み取りと使われないオプションの検査 |
 | `src/simulation.cpp`、`run_report.cpp` | 準備と時間ループ、設定・診断の CSV・まとめの出力 |
@@ -41,7 +41,7 @@ Poisson 方程式を解き、誘電体と浮遊導体の表面にたまる電荷
 
 ## 検証
 
-全テスト（36 本。`TALUS_SHEATH_MODEL` を渡すと 38 本）は 1 つの割り当ての中で並列に流す。32 core で約 4 分。
+全テスト（40 本。`TALUS_SHEATH_MODEL` を渡すと 42 本）は 1 つの割り当ての中で並列に流す。32 core で約 4 分。
 
 ```bash
 sbatch -p gr10451a -t 0:40:00 --rsc p=32:t=1:c=1 -o LOG scripts/check_all_kudpc.sh "$PWD" /shared/task/check HEAD

@@ -220,6 +220,13 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
   field.assemble_load();
   clock.enter(caller);
 }
+void ParticleSet::conduct(Field &field) {
+  if (!field.conducted) return;
+  for (const auto &[tag, charge] : field.conduct(surface))
+    (tag ? floating_charge.at(tag) : electrode_charge) += charge;
+  field.floating_charge = body_charges();
+  conducted_charge = field.conducted_charge();
+}
 void ParticleSet::kick(const Field &field, double dt) {
   parallel_for(particles.size(), [&](std::size_t i) {
     auto &p = particles[i];
@@ -638,7 +645,7 @@ double ParticleSet::surface_charge() const {
       for (double v : f)
         q += v;
   for (const auto &body : floating_charge) q += body.second;
-  return global_sum(q, mesh.comm);
+  return global_sum(q + conducted_charge, mesh.comm);
 }
 std::map<int, double> ParticleSet::body_charges() const {
   std::map<int, double> charges;

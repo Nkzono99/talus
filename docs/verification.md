@@ -17,6 +17,8 @@ ctest --output-on-failure             # 全部（slow を含む）
 | `extensions_serial`、`_mpi4` | 流入、影、表面の平均、重み、磁場、周期、自由空間、再開 |
 | `defects_mpi2_omp4` | 壁に引き戻される粒子、箱の隅に押し付けられる粒子、原点から離れた形、穴のある自由空間 |
 | `floating_mpi4` | 浮遊導体の容量、周期、電荷の収支、再開 |
+| `conduction_serial`、`_mpi4` | 誘電体の漏れ電流の解析解、電荷の収支、再開 |
+| `leaky_ground`、`leaky_ground_python` | ケースの file から通した計算の、漏れ電流と釣り合う電位 |
 | `hybrid_mpi2_omp4` | thread の数によらない結果、分散した格子の生成 |
 | `io_mpi4`、`weights_mpi2_omp4`、`averages_*` | HDF5 と再開、粒子の分割と併合、時間平均 |
 | `sheath_serial`、`_mpi4` | 外側のシースとの接合。流入の分布、面で戻る条件、面の電場、更新、再開（`TALUS_SHEATH_MODEL` を付けた build だけ） |
@@ -43,7 +45,7 @@ CMake に `-DPython3_EXECUTABLE=... -DTALUS_PYTHON_FIXTURES=...` で渡す。見
 
 ## 変異テスト
 
-試験が誤りを見つけられるかを、わざと壊したコードで確かめる。`tests/physics_mutants.py` に、符号の取り違えや項の抜けなど 141 か所を定義してある。
+試験が誤りを見つけられるかを、わざと壊したコードで確かめる。`tests/physics_mutants.py` に、符号の取り違えや項の抜けなど 149 か所を定義してある。
 
 ```bash
 python3 -B tests/mutation_campaign.py --check              # 置き換える場所が今のコードに 1 つずつあるか（数秒）
