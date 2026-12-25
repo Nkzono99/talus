@@ -44,21 +44,43 @@ endif()
 pkg_check_modules(PETSC REQUIRED IMPORTED_TARGET PETSc>=3.22)
 message(STATUS "PETSc ${PETSC_VERSION}: include=${PETSC_INCLUDE_DIRS}; lib=${PETSC_LIBRARY_DIRS}")
 option(TALUS_XHOST "Intel -xHost optimization for the build host CPU (nonportable)" OFF)
-add_library(talus_core src/mesh.cpp src/slab_geometry.cpp src/distributed_mesh.cpp src/free_space.cpp src/field.cpp src/particles.cpp src/particle_kernels.cpp src/output.cpp src/balance.cpp src/models.cpp src/sources.cpp src/reservoir.cpp src/exterior.cpp src/state_io.cpp src/surface.cpp src/shadow.cpp src/log_files.cpp)
+add_library(talus_core
+  src/averages.cpp
+  src/balance.cpp
+  src/case.cpp
+  src/case_builtin.cpp
+  src/case_mesh.cpp
+  src/distributed_mesh.cpp
+  src/exterior.cpp
+  src/field.cpp
+  src/free_space.cpp
+  src/log_files.cpp
+  src/mesh.cpp
+  src/models.cpp
+  src/options.cpp
+  src/outer_sheath.cpp
+  src/output.cpp
+  src/particle_kernels.cpp
+  src/particles.cpp
+  src/reservoir.cpp
+  src/shadow.cpp
+  src/slab_geometry.cpp
+  src/sources.cpp
+  src/state_file.cpp
+  src/state_io.cpp
+  src/surface.cpp
+  src/weights.cpp
+  src/xdmf.cpp)
 target_include_directories(talus_core PUBLIC include ${HDF5_INCLUDE_DIRS})
-target_sources(talus_core PRIVATE src/weights.cpp src/options.cpp src/case.cpp src/case_mesh.cpp)
-target_sources(talus_core PRIVATE src/case_builtin.cpp)
 target_include_directories(talus_core SYSTEM PRIVATE third_party/tomlplusplus)
-target_link_libraries(talus_core PUBLIC OpenSSL::Crypto Threads::Threads)
-target_sources(talus_core PRIVATE src/averages.cpp)
-target_link_libraries(talus_core PUBLIC MPI::MPI_CXX PkgConfig::PETSC ${HDF5_LIBRARIES} talus_pcg)
+target_link_libraries(talus_core PUBLIC OpenSSL::Crypto Threads::Threads MPI::MPI_CXX PkgConfig::PETSC
+  ${HDF5_LIBRARIES} talus_pcg)
 if(TALUS_OPENMP)
   target_link_libraries(talus_core PUBLIC OpenMP::OpenMP_CXX)
 endif()
 # The outer sheath coupling links the Fortran library sheath-model. Without it the
 # program is complete except for the [sheath] settings, which then stop with an error.
 set(TALUS_SHEATH_MODEL "" CACHE PATH "Source tree of sheath-model v0.15 for the outer sheath coupling (empty: build without it)")
-target_sources(talus_core PRIVATE src/outer_sheath.cpp)
 if(TALUS_SHEATH_MODEL)
   if(NOT EXISTS "${TALUS_SHEATH_MODEL}/fpm.toml" OR NOT EXISTS "${TALUS_SHEATH_MODEL}/src/sheath_model.f90")
     message(FATAL_ERROR "TALUS_SHEATH_MODEL is not a sheath-model source tree: ${TALUS_SHEATH_MODEL}")
@@ -86,15 +108,32 @@ if(TALUS_SHEATH_MODEL)
   target_compile_definitions(talus_core PRIVATE TALUS_SHEATH_MODEL_VERSION="${_sheath_version}")
 endif()
 target_compile_options(talus_core PRIVATE -Wall -Wextra -Wpedantic)
-add_executable(talus src/main.cpp src/verification.cpp src/extension_verification.cpp src/boundary_verification.cpp src/io_verification.cpp src/hybrid_verification.cpp src/defect_verification.cpp src/observable_verification.cpp src/shadow_verification.cpp src/floating_verification.cpp src/reservoir_verification.cpp src/sheath_verification.cpp)
+add_executable(talus
+  src/main.cpp
+  src/run_options.cpp
+  src/run_report.cpp
+  src/simulation.cpp
+  src/verification_modes.cpp
+  src/averages_verification.cpp
+  src/boundary_verification.cpp
+  src/case_verification.cpp
+  src/defect_verification.cpp
+  src/extension_verification.cpp
+  src/floating_verification.cpp
+  src/hybrid_verification.cpp
+  src/io_verification.cpp
+  src/observable_verification.cpp
+  src/physics_verification.cpp
+  src/reservoir_verification.cpp
+  src/shadow_verification.cpp
+  src/sheath_verification.cpp
+  src/verification.cpp
+  src/weight_verification.cpp)
 target_link_libraries(talus PRIVATE talus_core)
 target_include_directories(talus SYSTEM PRIVATE third_party/tomlplusplus)
 target_compile_definitions(talus PRIVATE TALUS_VERSION="${PROJECT_VERSION}")
 add_executable(talus-case src/case_tool.cpp)
 target_link_libraries(talus-case PRIVATE talus_core)
-target_sources(talus PRIVATE src/weight_verification.cpp)
-target_sources(talus PRIVATE src/physics_verification.cpp src/case_verification.cpp)
-target_sources(talus PRIVATE src/averages_verification.cpp)
 target_compile_options(talus PRIVATE -Wall -Wextra -Wpedantic)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
   # icpx otherwise assumes finite inputs even without an explicit -ffast-math.
