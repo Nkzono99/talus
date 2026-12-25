@@ -3,6 +3,7 @@
 #include "talus/field.hpp"
 #include "talus/distributed.hpp"
 #include "talus/parallel.hpp"
+#include "talus/surface.hpp"
 #include <algorithm>
 #include <numeric>
 
@@ -205,6 +206,7 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
         t.area = c.area(face);
         t.normal = c.outward(face);
         local.push_back(t);
+        faces.push_back(surface_key(c, face));
       }
   const int count = mpi_count(local.size());
   std::vector<int> counts(m.size), offsets(m.size);
@@ -345,6 +347,25 @@ void Exterior::solve(PetscInt &iterations, double &relative_residual) {
   PS_PETSC(VecDestroy(&residual));
   require(is_finite(nr) && is_finite(nb) && is_finite(relative_residual),
           "Nonfinite exterior Poisson residual");
+}
+std::map<std::uint64_t, double> Exterior::solution_flux() const {
+  struct Entry { std::uint64_t face; double value; };
+  std::vector<Entry> local(faces.size());
+  const PetscScalar *values;
+  PS_PETSC(VecGetArrayRead(flux, &values));
+  for (std::size_t i = 0; i < faces.size(); ++i) local[i] = {faces[i], values[i]};
+  PS_PETSC(VecRestoreArrayRead(flux, &values));
+  MPI_Comm comm;
+  PS_PETSC(PetscObjectGetComm(reinterpret_cast<PetscObject>(flux), &comm));
+  std::map<std::uint64_t, double> all;
+  for (const auto &entry : allgather_records(local, comm)) all.emplace(entry.face, entry.value);
+  return all;
+}
+void Exterior::restore_flux(const std::map<std::uint64_t, double> &saved) {
+  PetscScalar *values;
+  PS_PETSC(VecGetArray(flux, &values));
+  for (std::size_t i = 0; i < faces.size(); ++i) values[i] = saved.at(faces[i]);
+  PS_PETSC(VecRestoreArray(flux, &values));
 }
 double Exterior::energy(Vec phi) const {
   Vec boundary;

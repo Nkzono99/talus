@@ -241,6 +241,11 @@ foreach(kind geometry terrain shapes sheath_reservoir)
   ps_check(python_${kind} 1 1 FALSE "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_SOURCE_DIR}/tests" -p "test_${kind}.py" -v)
 endforeach()
+# The program itself, over combinations of features: a restart, the scalar code, threads and ranks must agree.
+ps_check(feature_matrix 4 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/feature_matrix.py"
+  --talus $<TARGET_FILE:talus> --mpiexec "${MPIEXEC_EXECUTABLE}" --jobs 3)
+ps_check(feature_matrix_mpi 4 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/feature_matrix.py"
+  --talus $<TARGET_FILE:talus> --mpiexec "${MPIEXEC_EXECUTABLE}" --checks --ranks 2 4)
 add_executable(closed_loop_benchmark tests/closed_loop_benchmark.cpp src/floating_verification.cpp)
 target_link_libraries(closed_loop_benchmark PRIVATE talus_core)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")

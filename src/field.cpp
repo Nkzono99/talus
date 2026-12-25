@@ -491,6 +491,18 @@ void Field::restore_potential() {
   if (!prolongation) return;
   PS_PETSC(MatMultTranspose(prolongation, phi, algebra_phi));
   PS_PETSC(VecPointwiseDivide(algebra_phi, algebra_phi, multiplicity));
+  // The mean over the nodes of a body differs from their common value in the last bit.
+  std::set<int> done;
+  PetscInt first, last;
+  PS_PETSC(VecGetOwnershipRange(phi, &first, &last));
+  for (const auto &node : floating_node_tags) {
+    if (!done.insert(node.second).second || node.first < first || node.first >= last) continue;
+    PetscScalar value;
+    PS_PETSC(VecGetValues(phi, 1, &node.first, &value));
+    PS_PETSC(VecSetValue(algebra_phi, floating_dof.at(node.second), value, INSERT_VALUES));
+  }
+  PS_PETSC(VecAssemblyBegin(algebra_phi));
+  PS_PETSC(VecAssemblyEnd(algebra_phi));
   Vec expanded;
   PS_PETSC(VecDuplicate(phi, &expanded));
   PS_PETSC(MatMult(prolongation, algebra_phi, expanded));
