@@ -240,8 +240,8 @@ def _surfaces(volumes):
 def contact(first, second, tolerance):
     """Whether two solids (item, volumes) overlap or touch, at a point too: tangent surfaces share no CAD entity.
 
-    The distance between two curved faces from OCC misses some contacts, the one from a point does not. So where one solid is a sphere or an
-    ellipsoid, map space so that it becomes the unit sphere, which keeps contacts, and measure the other solid from its centre."""
+    The distance between two curved faces from OCC misses some contacts, the one from a point does not. So a sphere is measured from its centre.
+    For an ellipsoid, space is mapped so that it becomes the unit sphere, which keeps contacts."""
     occ = gmsh.model.occ
     if not hasattr(occ, "getDistance"):
         raise ValueError(f"Gmsh 4.13 or later is required, found {gmsh.__version__}")
@@ -249,21 +249,30 @@ def contact(first, second, tolerance):
                       (np.array([occ.getBoundingBox(3, v) for v in volumes]) for _, volumes in (first, second))))
     if np.any(low[0] > high[1] + tolerance) or np.any(low[1] > high[0] + tolerance):
         return False
-    for (item, _), (_, volumes) in ((first, second), (second, first)):
-        if item["shape"] not in ("sphere", "ellipsoid"):
-            continue
-        radii = np.multiply(item.get("radii", [item.get("radius")] * 3), item["scale"])
+
+    def from_centre(point, volumes):
+        centre = occ.addPoint(*point)
+        distance = min(occ.getDistance(0, centre, 3, v)[0] for v in volumes)
+        occ.remove([(0, centre)])
+        return distance
+
+    rows = [(item, np.multiply(item.get("radii", [item.get("radius")] * 3), item["scale"]), volumes)
+            for (item, _), (_, volumes) in ((first, second), (second, first)) if item["shape"] in ("sphere", "ellipsoid")]
+    for item, radii, volumes in rows:
+        if np.ptp(radii) <= 1e-12 * max(radii):
+            return from_centre(item["position"], volumes) <= max(radii) + tolerance
+    for item, radii, volumes in rows:
         axes = np.diag(radii)
         for axis, degrees in enumerate(item["rotation_deg"]):
             c, s, u, v = math.cos(math.radians(degrees)), math.sin(math.radians(degrees)), (axis + 1) % 3, (axis + 2) % 3
             axes[u], axes[v] = c * axes[u] - s * axes[v], s * axes[u] + c * axes[v]
         inverse = np.linalg.inv(axes)
-        copies, centre = occ.copy([(3, v) for v in volumes]), occ.addPoint(0, 0, 0)
+        copies = occ.copy([(3, v) for v in volumes])
         occ.affineTransform(copies, np.column_stack((inverse, -inverse @ item["position"])).ravel().tolist())
-        distance = min(occ.getDistance(0, centre, 3, v)[0] for _, v in copies)
+        distance = from_centre((0, 0, 0), [v for _, v in copies])
         occ.remove(copies, recursive=True)
-        occ.remove([(0, centre)])
-        return distance <= 1 + tolerance / min(radii)
+        if distance <= 1 + tolerance / max(radii):
+            return True
     return any(occ.getDistance(3, a, 3, b)[0] <= tolerance for a in first[1] for b in second[1])
 
 

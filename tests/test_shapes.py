@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 import numpy as np
 
@@ -168,6 +169,13 @@ class ShapeTests(unittest.TestCase):
         for first, x, y, z, radius in (((ground,), 9.0, 8.7, 6.1, 0.5), ((), 9.0, 8.7, 6.1, 0.5), ((), 7.760694600258964, 8.125119020362646, 7.990874359886349, 2.0)):
             pair = [part('sphere', 'a', center_m=[8.0, 8.0, 4.0], radius_m=2.0), part('sphere', 'b', center_m=[x, y, z], radius_m=radius)]
             self.assertRegex(self.lint(*first, *pair, top=12.0, **({} if first else dict(axes=''))), 'overlap or touch')
+        # The entities shared after fragmentation are a second, independent check: it has to work without the distances.
+        cube = lambda name, x: part('box', name, center_m=[x, 8.0, 5.0], size_m=[2.0, 2.0, 2.0], generator='gmsh')
+        for first, module in (((), 'make_geometry'), ((ground,), 'make_terrain')):
+            with unittest.mock.patch(f'talus.meshing.{module}.contact', return_value=False) as distance:
+                for pair in ((ball('a', 4.0, 5.0), ball('b', 5.0, 5.0)), (cube('a', 4.0), cube('b', 6.0))):  # an overlap, and a common face
+                    self.assertRegex(self.lint(*first, *pair, **({} if first else dict(axes=''))), 'overlap|touch')
+                self.assertTrue(distance.called)
         # Parts of one body may meet at a point.
         for first in ((), (ground,)):
             self.assertEqual(self.lint(*first, ball('a', 6.0, 5.0, body='s'), ball('b', 8.0, 5.0, body='s'), **({} if first else dict(axes=''))), '')
