@@ -254,6 +254,19 @@ void average_window(MPI_Comm comm) {
            e.second.species[0].count[absorbed_event] == 5 &&
            std::abs(e.second.species[0].charge[absorbed_event] + .5) < 1e-14;
   check(good, "diagnostic_restart_override_resets_only_averages", comm);
+  // Windows that begin long after the start of the run still close at their last step.
+  ParticleSet late(m);
+  late.observables.options = {2, .01, false};
+  late.configure(pair_model(0));
+  good = true;
+  for (int step = 1996; step <= 3000; ++step) {
+    late.observables.begin_step();
+    late.observables.sample(f, late, step * .001, .001);
+    const int into = step <= 2000 ? 0 : (step - 2001) % 10 + 1; // steps in the present window
+    good = good && std::abs(late.observables.duration - .001 * into) < 1e-12 &&
+           (into == 0 || std::abs(late.observables.window_start - .001 * (step - into)) < 1e-12);
+  }
+  check(good, "every averaging window holds all of its steps", comm);
   if (!rank) std::cout << "PASS surface_average_window_and_reset\n";
 }
 }
