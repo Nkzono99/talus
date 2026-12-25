@@ -2246,7 +2246,7 @@
   {
     "option": "",
     "type": "real",
-    "default": "0.0001",
+    "default": "0.05",
     "unit": "none",
     "key": "mesh.min_sicn",
     "physical": "",

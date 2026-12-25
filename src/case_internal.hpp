@@ -9,6 +9,12 @@ struct CaseConfig::Data {
   // epsilon_r, conductivity and surface_conductivity of volume tags 3, 4, ...; NaN where the part has none.
   std::vector<std::array<double,3>> materials;
 };
+// The tag of an outer face: electrodes below and above, walls at the sides, or what boundary_models says.
+inline int exterior_tag(const toml::table &domain, const toml::table &mesh, int axis, bool upper) {
+  const auto model=mesh["boundary_models"][axis<2?"sides":upper?"top":"bottom"].value_or(std::string{});
+  const bool open=model.empty()&&domain["boundary"]=="open";
+  return model=="open"||open?50:model=="wall"||axis<2?20:upper?11:10;
+}
 RawMesh case_kuhn(const toml::table &scene, bool validate_only=false);
 RawMesh case_builtin(const toml::table &scene, bool validate_only=false);
 bool case_builtin_rounded_features(const toml::table &scene);

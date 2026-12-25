@@ -622,7 +622,7 @@ bool OuterSheath::end_step(Field &field, int step, double dt) {
                 << (accepted || report.message.empty() ? "" : ": " + report.message) << std::endl;
   }
   if (report.sigma_field > 0 && (report.action == Action::delayed || report.action == Action::kept ||
-                                 report.action == Action::zero_current)) {
+                                 report.action == Action::gated || report.action == Action::zero_current)) {
     report.chi_field = (state_.field - field_mean_) / report.sigma_field;
     report.chi_current = state_.current / (elementary_charge * reference) / report.sigma_current;
   }

@@ -142,6 +142,8 @@ std::array<double, 4> face_fields(const Field &field, const SurfaceFields &value
       result[2] += values.flux[c.node[i]] / 3;
       result[3] += values.filtered[c.node[i]] / 3;
     }
+  // The residual is assembled over the plasma; a buried part of a conductor touches none.
+  if (c.material != 1) result[2] = result[3] = result[1];
   return result;
 }
 double face_sigma(const Mesh &mesh, const SurfaceFields &values, int ci, int face) {
@@ -193,13 +195,13 @@ void SurfaceObservables::sample(const Field &field, const ParticleSet &p, double
   require(dt > 0 && end > last_time, "Surface samples must advance in time");
   last_time = end;
   const bool averaging = options.average_start >= 0;
-  if (averaging && end <= options.average_start) return;
+  // The times are products with rounded steps: equal ones differ by a few units of their last place.
+  const double round_off = 32 * std::numeric_limits<double>::epsilon() * end;
+  if (averaging && end <= options.average_start + round_off) return;
   double start = averaging ? options.average_start : window_start;
   if (averaging && options.reset_every > 0) {
-    const double periods = (end - options.average_start) / options.reset_every;
     // An exact reset endpoint closes the old window; the next step opens the new one.
-    const double index = std::ceil(periods - 32 * std::numeric_limits<double>::epsilon() *
-                                                       std::max(1., periods)) - 1;
+    const double index = std::ceil((end - options.average_start - round_off) / options.reset_every) - 1;
     start += std::max(0., index) * options.reset_every;
   }
   if (start > window_start) {

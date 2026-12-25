@@ -105,7 +105,7 @@ step、表面のタグ、粒子種の組ごとに 1 行。次の 7 つの出来�
 | `sigma`、`charge` | F | 面電荷密度と面の電荷。節点の電荷を面積で均した値 |
 | `potential` | F | 3 節点の電位の平均 |
 | `normal_electric_raw` | F | 面に接する四面体の法線電場 |
-| `normal_electric_flux` | F | 弱形式の残差から求めた法線電場（[design.md](design.md#表面の電場)）。ふつうはこちらを使う |
+| `normal_electric_flux` | F | 弱形式の残差から求めた法線電場（[design.md](design.md#表面の電場)）。ふつうはこちらを使う。誘電体にだけ接する導体の面では `normal_electric_raw` と同じ |
 | `normal_electric_filtered` | F | `output.surface_flux_filter = true` のとき、隣の面と 1 回均した値 |
 | `lit_fraction` | F | 光が当たっている割合 |
 | `total_count`、`total_charge`、`step_count`、`step_charge` | F×7S | 7 つの出来事の個数と電荷（種ごとに、上の表の順） |
@@ -126,7 +126,7 @@ mpiexec -n 2 talus -restart runs/first/state_00000100.h5 -steps 400 -o runs/seco
 - 1 rank なら、続きは止めなかった計算とビット単位で同じになる。複数の rank では、丸めの程度の差から始まる（[design.md](design.md#乱数と再現性)）。rank 数や thread 数を変えてもよい
 - 変えられるのは、出力、平均（`surface_average_*`、`ema`、`surface_flux_filter`）、解法、負荷分散、帯電の倍率（`-surface_charging_factor`）。ほかを変えようとすると止まる
 - 新しい CSV の最初の行は、再開した時点の値である
-- ケースで書くなら、`run.restart` と、変えてよいキーだけの小さいケースにする
+- ケースで書くなら、`run.restart` と、変えてよいキーだけの小さいケースにする。`dt` は state から来るので、`end_time` や `interval` ではなく step 数で書く
 
 続けて実行した directory は、Python では `talus.open(["runs/first", "runs/second"])` で 1 つの計算として読める。
 
@@ -150,7 +150,7 @@ mpiexec -n 2 talus -restart runs/first/state_00000100.h5 -steps 400 -o runs/seco
 
 次の場合は、続けずにエラーで止まる。
 
-- 電荷の収支か Poisson の残差が許容を超えた、Poisson が収束しなかった
+- 電荷の収支が許容を超えた、Poisson が収束しなかった
 - 粒子の行き先のセルが見つからなかった
 - 使われない option や、知らないキーがある
 - 格子がつながっていない、外側の面に番号が無い、固定電位が食い違う

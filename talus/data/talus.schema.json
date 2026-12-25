@@ -787,7 +787,7 @@
         },
         "min_sicn": {
           "type": "number",
-          "description": "Gmsh 品質の下限; default=0.0001; normalized unit=none"
+          "description": "Gmsh 品質の下限; default=0.05; normalized unit=none"
         },
         "max_tets": {
           "type": "integer",

@@ -298,7 +298,7 @@ position = [0.5, 0.5, 0.5]
 
     def test_open_exterior(self):
         report = self.mesh('''[domain]
-boundary = "open"
+tags = [50, 50, 50]
 [mesh]
 surface_size = 0.12
 bulk_size = 0.25

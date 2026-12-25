@@ -290,7 +290,7 @@
 | — | mesh.z_grading | bool | false | none | case | 上下面方向に graded layers |
 | — | mesh.growth | real | 1.1 | none | case | 上側の格子幅増加率 |
 | — | mesh.solid_growth | real | 1.2 | none | case | 地下側の格子幅増加率 |
-| — | mesh.min_sicn | real | 0.0001 | none | case | Gmsh 品質の下限 |
+| — | mesh.min_sicn | real | 0.05 | none | case | Gmsh 品質の下限 |
 | — | mesh.max_tets | int | 5000000 | none | case | 四面体数の上限 |
 | — | mesh.insert_feature_nodes | bool | false | none | case | dx の格子点に乗らない壁の座標に節点を足す |
 | — | mesh.boundaries.bottom | string | bottom | none | case | 下面の表面名 |
