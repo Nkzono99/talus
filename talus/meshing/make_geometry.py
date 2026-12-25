@@ -237,6 +237,61 @@ def _surfaces(volumes):
                                                      combined=False, oriented=False) if dim == 2}
 
 
+def contact(first, second, tolerance):
+    """Whether two solids (item, volumes) come within the tolerance. Finds contacts at a point, where the solids share no CAD entity.
+
+    Distances from OCC are used only where they hold. A sphere is measured from its centre, since the distance between two curved faces misses
+    contacts. The distance of an ellipsoid can also be 0 across a wide gap, so ellipsoids are left to the comparison of shared entities
+    after fragmentation. So is an overlap with the centre of the sphere inside the other solid (distance 0)."""
+    occ = gmsh.model.occ
+    if not hasattr(occ, "getDistance"):
+        raise ValueError(f"Gmsh 4.13 or later is required, found {gmsh.__version__}")
+    low, high = zip(*((np.min(q[:, :3], axis=0), np.max(q[:, 3:], axis=0)) for q in
+                      (np.array([occ.getBoundingBox(3, v) for v in volumes]) for _, volumes in (first, second))))
+    if np.any(low[0] > high[1] + tolerance) or np.any(low[1] > high[0] + tolerance):
+        return False
+    for (item, _), (_, volumes) in ((first, second), (second, first)):
+        if item["shape"] in ("sphere", "ellipsoid"):
+            radii = np.multiply(item.get("radii", [item.get("radius")] * 3), item["scale"])
+            if np.ptp(radii) <= 1e-12 * max(radii):
+                centre = occ.addPoint(*item["position"])
+                distances = [occ.getDistance(0, centre, 3, v)[0] for v in volumes]
+                occ.remove([(0, centre)])
+                return any(0 < distance <= max(radii) + tolerance for distance in distances)
+    if any(item["shape"] in ("sphere", "ellipsoid") for item, _ in (first, second)):
+        return False
+    return any(occ.getDistance(3, a, 3, b)[0] <= tolerance for a in first[1] for b in second[1])
+
+
+def closure(volumes):
+    """Surfaces, curves and points of the volumes."""
+    entities, result = [(3, v) for v in volumes], set()
+    for dim in (2, 1, 0):
+        entities = [(dim, t) for t in {abs(t) for d, t in gmsh.model.getBoundary(entities, combined=False, oriented=False) if d == dim}]
+        result.update(entities)
+    return result
+
+
+def check_solids(scene, build):
+    """Build the solids as generate() does and stop before meshing, to find overlaps, contacts and lost parts."""
+    gmsh.initialize([], readConfigFiles=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.option.setNumber("General.NumThreads", 1)
+        gmsh.model.add("check")
+        build(scene)
+    except ValueError:
+        raise
+    except Exception as error:  # the Gmsh API raises plain Exception
+        raise ValueError(f"Gmsh cannot build the geometry: {error}") from error
+    finally:
+        gmsh.finalize()
+
+
+def check_scene(path):
+    check_solids(read_scene(path), _build)
+
+
 def _build(scene):
     occ = gmsh.model.occ
     lo, hi = (np.array(scene["domain"][key]) for key in ("min", "max"))
@@ -247,6 +302,11 @@ def _build(scene):
         volumes, extra = _object_volumes(obj)
         objects.append(volumes)
         details.append({**obj, **extra})
+    group = lambda item: item.get("body", item["name"])
+    for i, (a, v) in enumerate(zip(scene["objects"], objects)):
+        for b, w in zip(scene["objects"][:i], objects):
+            if group(a) != group(b) and contact((a, v), (b, w), tolerance):
+                raise ValueError(f"{a['name']} and {b['name']}: objects overlap or touch; leave a finite plasma gap between closed shells")
     scene_objects, objects, details = join_bodies(scene["objects"], objects, details)
     for obj, volumes, info in zip(scene_objects, objects, details):
         for volume in volumes:
@@ -268,15 +328,10 @@ def _build(scene):
     plasma = domain - solid
     if len(plasma) != 1:
         raise ValueError("geometry must leave one connected plasma volume")
-    # Reject contacts, including an edge/point contact, after Boolean fragmentation.
+    # The shells of one object, and once more all of them by the entities they share after fragmentation.
     boundaries = []
     for tags in pieces:
-        b = _surfaces(tags)
-        curves = {abs(t) for d, t in gmsh.model.getBoundary([(2, t) for t in b],
-                                                          combined=False) if d == 1}
-        points = {abs(t) for d, t in gmsh.model.getBoundary([(1, t) for t in curves],
-                                                          combined=False) if d == 0}
-        boundary = {(2, t) for t in b} | {(1, t) for t in curves} | {(0, t) for t in points}
+        boundary = closure(tags)
         if any(boundary & other for other in boundaries):
             raise ValueError("objects touch; leave a finite plasma gap between closed shells")
         boundaries.append(boundary)

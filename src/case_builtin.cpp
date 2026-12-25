@@ -406,12 +406,13 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
   }
   for(auto &b:bodies)if(ground) {
     require(b.lower[2]>=-1e-12*span,b.name+": builtin bodies must rest on or above ground z=0");
+    require(groundtag<100||b.tag<100||b.lower[2]>1e-12*span,b.name+" and the ground: different floating conductors overlap or touch; leave a gap");
     b.extend_ground=std::abs(b.lower[2])<1e-12*span&&(b.kind=="box"||(b.kind=="cylinder"&&b.cylinder_axis!=0&&b.cylinder_axis!=1));
   }
   // Conservative support contract avoids unresolved multi-body junctions. Bounds
   // may overlap for separated rotated bodies; those scenes should use gmsh.
   for(std::size_t i=0;i<bodies.size();++i)for(std::size_t j=0;j<i;++j) {
-    bool separate=false;for(int a=0;a<3;++a)separate=separate||bodies[i].upper[a]<bodies[j].lower[a]||bodies[j].upper[a]<bodies[i].lower[a];
+    bool separate=false;for(int a=0;a<3;++a)separate=separate||bodies[i].upper[a]+1e-12*span<bodies[j].lower[a]||bodies[j].upper[a]+1e-12*span<bodies[i].lower[a];
     require(separate,"builtin body bounding boxes overlap/touch; use gmsh or separate bodies");
   }
   auto grid=background(lo,hi,bodies,small,bulk,dmin,dmax,growth,ground,d,max_tets);
