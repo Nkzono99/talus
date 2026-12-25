@@ -68,15 +68,19 @@ class CommandLineTests(unittest.TestCase):
     def test_mesh_only(self):
         self.accept("-case", self.case, "-mesh_only", "-write_mesh", "mesh.msh")
         self.assertIn("$Elements", (self.directory / "mesh.msh").read_text())
-        for name in ("-steps", "-ema_tau", "-seed"):
+        for name in ("-steps", "-ema_tau", "-seed", "-species_0_ppc"):
             self.refuse(name + " .ignored", "-mesh_only", "-write_mesh", "other.msh", name, "3")
             self.refuse(name + " .ignored", "-case", self.case, "-mesh_only", "-write_mesh", "other.msh", name, "3")
+        self.refuse("-species_0_ppc .ignored", "-mesh_only", "-write_mesh", "other.msh", "-Species_0_ppc", "3")
         self.refuse("Unused options.*-stepz", "-case", self.case, "-mesh_only", "-write_mesh", "other.msh", "-stepz", "3")
 
     def test_free_space_slab(self):
         self.case.write_text(CASE.replace("[domain]", '[domain]\nboundary = "open"').replace('periodic_axes = ["x", "y"]', "")
                              .replace("voltage_top = 0.5", "free_space = true").replace("ksp_rtol = 1e-9", "") + '[particles.species.inflow]\nsurfaces = ["top"]\n')
         self.accept("-case", self.case, "-output", "vacuum")  # the names must match the tags of the generated mesh
+        self.refuse("open only with fields.free_space", "-case", self.case, "-free_space", "false")
+        self.case.write_text(self.case.read_text().replace("free_space = true", ""))
+        self.accept("-case", self.case, "-free_space", "-output", "vacuum2")
 
     def test_check_case(self):
         self.accept("-case", self.case, "-check_case")

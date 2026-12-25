@@ -362,12 +362,12 @@ RawMesh CaseConfig::make_mesh(bool validate_only)const {
   for(auto key:{"domain","mesh"})if(auto table=data->input[key].as_table())restore(restore,*scene[key].as_table(),*table);
   auto raw=case_kuhn(scene,validate_only);for(auto &p:raw.points)for(auto &x:p)x/=scale;return raw;
 }
-void CaseConfig::require_unit_box()const {
+void CaseConfig::require_unit_box(const std::map<std::string,std::string> &options)const {
   if(!data||mesh_mode!="slab"||options.count("-mesh")||options.count("-mesh_state")||options.count("-restart"))return;
   const auto &domain=*data->scene["domain"].as_table(),&mesh=*data->scene["mesh"].as_table();
   for(const auto &[key,corner]:std::map<std::string,double>{{"box_min",0},{"box_max",1}})if(auto a=domain[key].as_array())
     for(const auto &x:*a)require(x.value_or(corner)==corner,"domain."+key+": without parts, or with a slab part, the mesh is the unit cube; add a ground or an object");
-  const auto free=options.find("-free_space");const bool open=free!=options.end()&&free->second=="true";
+  const auto free=options.find("-free_space");const bool open=free!=options.end()&&std::set<std::string>{"","1","true","yes","on"}.count(lower_case(free->second));
   require(open||domain["boundary"].value_or(std::string("electrodes"))=="electrodes","domain.boundary: the slab has electrodes and side walls; it is open only with fields.free_space");
   if(auto models=mesh["boundary_models"].as_table())for(const auto &[side,model]:*models) {
     const std::string own=open?"open":side.str()=="sides"?"wall":"fixed";
@@ -438,7 +438,7 @@ void CaseArguments::apply() {
       require(tag<100||floating.count(std::to_string(tag)),"conductor part '"+name+"' (tag "+std::to_string(tag)+") must be listed in fields.floating_surfaces");
   }
   const bool external=final.count("-mesh")||final.count("-mesh_state")||final.count("-restart");
-  if(!external)config.require_unit_box();
+  config.require_unit_box(final);
   config.select_mesh(external||final.count("-check_case"));
   if(config.options.count("-mesh")&&!final.count("-mesh")){final["-mesh"]=config.options.at("-mesh");origins["-mesh"]=config.sources.at("-mesh");}
   for(auto &[k,v]:final)PS_PETSC(PetscOptionsSetValue(nullptr,k.c_str(),v.empty()?nullptr:v.c_str()));

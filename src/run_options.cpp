@@ -269,10 +269,12 @@ std::vector<std::string> mesh_only_ignored_options(const CaseArguments &case_arg
       "-distributed_mesh", "-nspecies", "-magnetic_field", "-surface_tags", "-init_weight",
       "-particle_sort_every", "-particle_simd", "-phase_every", "-halo_layers", "-photo_shadowing",
       "-photo_shadow_samples", "-floating_tags", "-ema_tau", "-ema_start", "-ema_every"};
-  for (const auto &word : words(all_options()))
+  for (const auto &given : words(all_options())) {
+    const auto word = lower_case(given);
     if (starts_with_any(word, {"-species_", "-balance_", "-floating_", "-reservoir_", "-weight_", "-sheath_"}) ||
         (starts_with(word, "-surface_") && word != "-surface_amplitude" && word != "-surface_tags"))
       ignored.push_back(word);
+  }
   for (const auto &entry : case_args.origins)
     if (starts_with(entry.second, "case:")) {
       has_option(entry.first.c_str());
