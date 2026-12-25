@@ -406,6 +406,7 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
   }
   for(auto &b:bodies)if(ground) {
     require(b.lower[2]>=-1e-12*span,b.name+": builtin bodies must rest on or above ground z=0");
+    require(groundtag<100||b.tag<100||b.lower[2]>1e-12*span,b.name+" and the ground: different floating conductors overlap or touch; leave a gap");
     b.extend_ground=std::abs(b.lower[2])<1e-12*span&&(b.kind=="box"||(b.kind=="cylinder"&&b.cylinder_axis!=0&&b.cylinder_axis!=1));
   }
   // Conservative support contract avoids unresolved multi-body junctions. Bounds

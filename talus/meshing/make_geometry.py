@@ -237,6 +237,34 @@ def _surfaces(volumes):
                                                      combined=False, oriented=False) if dim == 2}
 
 
+def contact(first, second, tolerance):
+    """Whether two lists of volumes overlap or touch, at a point too. Tangent surfaces share no CAD entity, so measure the distance."""
+    occ = gmsh.model.occ
+    boxes = [[np.array(occ.getBoundingBox(3, v)) for v in volumes] for volumes in (first, second)]
+    return any(np.all(p[:3] <= q[3:] + tolerance) and np.all(q[:3] <= p[3:] + tolerance) and occ.getDistance(3, a, 3, b)[0] <= tolerance
+               for a, p in zip(first, boxes[0]) for b, q in zip(second, boxes[1]))
+
+
+def check_solids(scene, build):
+    """Build the solids as generate() does and stop before meshing: finds overlaps, contacts and lost parts in about a second."""
+    gmsh.initialize([], readConfigFiles=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.option.setNumber("General.NumThreads", 1)
+        gmsh.model.add("check")
+        build(scene)
+    except ValueError:
+        raise
+    except Exception as error:  # the Gmsh API raises plain Exception
+        raise ValueError(f"Gmsh cannot build the geometry: {error}") from error
+    finally:
+        gmsh.finalize()
+
+
+def check_scene(path):
+    check_solids(read_scene(path), _build)
+
+
 def _build(scene):
     occ = gmsh.model.occ
     lo, hi = (np.array(scene["domain"][key]) for key in ("min", "max"))
@@ -255,6 +283,8 @@ def _build(scene):
                 raise ValueError(f"{obj['name']}: object must lie strictly inside the domain with a gap")
         sources.extend((3, v) for v in volumes)
         info["cad_volume"] = sum(occ.getMass(3, v) for v in volumes)
+    shells = [(info["name"], v) for volumes, info in zip(objects, details) for v in volumes]
+    touching = next(((a, b) for i, (a, v) in enumerate(shells) for b, w in shells[:i] if contact([v], [w], tolerance)), None)
     _, mapping = occ.fragment([(3, box)], sources)
     occ.synchronize()
     domain = {tag for dim, tag in mapping[0] if dim == 3}
@@ -268,18 +298,8 @@ def _build(scene):
     plasma = domain - solid
     if len(plasma) != 1:
         raise ValueError("geometry must leave one connected plasma volume")
-    # Reject contacts, including an edge/point contact, after Boolean fragmentation.
-    boundaries = []
-    for tags in pieces:
-        b = _surfaces(tags)
-        curves = {abs(t) for d, t in gmsh.model.getBoundary([(2, t) for t in b],
-                                                          combined=False) if d == 1}
-        points = {abs(t) for d, t in gmsh.model.getBoundary([(1, t) for t in curves],
-                                                          combined=False) if d == 0}
-        boundary = {(2, t) for t in b} | {(1, t) for t in curves} | {(0, t) for t in points}
-        if any(boundary & other for other in boundaries):
-            raise ValueError("objects touch; leave a finite plasma gap between closed shells")
-        boundaries.append(boundary)
+    if touching:
+        raise ValueError("{} and {}: objects touch; leave a finite plasma gap between closed shells".format(*touching))
     interface = _surfaces(solid)
     plasma_boundary = _surfaces(plasma)
     if not interface <= plasma_boundary:

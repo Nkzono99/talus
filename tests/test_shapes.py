@@ -1,4 +1,6 @@
 """Shapes and automatic sizes, from the case file to the mesh. Every solid is compared with its analytic volume."""
+import contextlib
+import io
 import json
 import math
 from pathlib import Path
@@ -11,7 +13,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 from mesh_inspector import inspect_mesh
-from talus.case import mesh, resolve
+from talus.case import main, mesh, resolve
 
 HEAD = '''[normalization]
 number_density_cm3 = 5.0
@@ -122,6 +124,46 @@ class ShapeTests(unittest.TestCase):
         self.case(parts[0], parts[1].replace('body = "spacecraft"\n', ''))
         with self.assertRaisesRegex(ValueError, 'overlap or touch|builtin'):
             mesh(self.path)
+
+    def lint(self, *parts, **box):
+        """The message of `talusx lint`, empty when it passes. `talusx mesh` has to agree."""
+        self.case(*parts, **{'sizes': 'surface_size_m = 0.8\nbulk_size_m = 3.0', **box})
+        errors = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+            try:
+                main(['lint', str(self.path)])
+            except SystemExit:
+                pass
+        if errors.getvalue():
+            with self.assertRaises(ValueError):
+                mesh(self.path)
+        return errors.getvalue()
+
+    def test_lint_finds_contacts(self):
+        ground = part('ground', 'ground')
+        ball = lambda name, x, z, **keys: part('sphere', name, center_m=[x, 8.0, z], radius_m=1.0, **keys)
+        stone = lambda **keys: part('boulder', 'stone', center_m=[8.0, 8.0], radius_m=2.0, burial_fraction=0.25, **keys)  # top at z = 3 m
+        metal = dict(surface_model='conductor')
+        bodies, conductors = 'bodies overlap or touch', 'different floating conductors overlap or touch'
+        for first in ((), (ground,)):  # without and with ground: two generators
+            box = {} if first else dict(axes='')
+            self.assertEqual(self.lint(*first, ball('a', 4.0, 3.0), ball('b', 7.0, 3.0), **box), '')
+            for x in (5.0, 6.0):  # crossing, and touching at a point
+                self.assertRegex(self.lint(*first, ball('a', 4.0, 3.0), ball('b', x, 3.0), **box), bodies + '|objects (overlap|touch)')
+            # The builtin mesher cannot resolve a gap much narrower than its cells, and lint says so before the run starts.
+            self.assertRegex(self.lint(*first, ball('a', 4.0, 3.0), ball('b', 6.1, 3.0), **box), 'reduce surface_size')
+            self.assertEqual(self.result['mesh_mode'], 'builtin')
+        # A tilted box is clear of the ball although their bounding boxes overlap.
+        self.assertEqual(self.lint(ground, part('box', 'bar', center_m=[8.0, 8.0, 5.0], size_m=[8.0, 1.0, 1.0], rotation=[0.0, 45.0, 0.0]), ball('a', 10.0, 7.0)), '')
+        for z in (3.5, 4.0, 1.5):  # crossing, touching at a point, inside
+            self.assertRegex(self.lint(ground, stone(**metal), ball('a', 8.0, z, **metal)), conductors)
+        self.assertRegex(self.lint(part('ground', 'ground', **metal), ball('a', 8.0, 0.5, **metal)), conductors)
+        self.assertRegex(self.lint(part('ground', 'ground', **metal), part('box', 'box', center_m=[8.0, 8.0, 1.0], size_m=[2.0, 2.0, 2.0], **metal)), conductors)
+        # A conductor may stand on, or in, a dielectric; two dielectrics form a union with the value of the body.
+        self.assertEqual(self.lint(ground, stone(), ball('a', 8.0, 3.5, **metal)), '')
+        self.assertEqual(self.lint(ground, ball('a', 8.0, 0.0, **metal)), '')
+        volumes, _ = self.volumes(ground, stone(), ball('a', 8.0, 1.5, epsilon_r=9.0), sizes='surface_size_m = 0.3\nbulk_size_m = 3.0')
+        self.assertAlmostEqual(volumes[3], 4 * math.pi / 3, delta=.1 * 4 * math.pi / 3)
 
     def test_automatic_sizes(self):
         ground, pit = part('ground', 'ground'), part('rectangular_pit', 'pit', center_m=[8.0, 8.0], size_m=[5.0, 5.0], depth_m=8.0)

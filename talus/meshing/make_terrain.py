@@ -19,7 +19,7 @@ except ImportError:
 import gmsh
 import numpy as np
 
-from .make_geometry import _table, _number, _object_volumes, _surfaces, join_bodies, sized_surfaces
+from .make_geometry import _table, _number, _object_volumes, _surfaces, check_solids, contact, join_bodies, sized_surfaces
 from .obj_surface import read_obj
 from .terrain_mesh import kuhn, check_periodic, measure, write_msh
 
@@ -66,6 +66,10 @@ def read_scene(path):
     from ..case import legacy_scene
     raw, resolved = legacy_scene(path, terrain=True)
     return _normalize_scene(path, raw)
+
+
+def check_scene(path):
+    check_solids(read_scene(path), build_occ)
 
 
 def _normalize_scene(path, raw):
@@ -441,6 +445,16 @@ def build_occ(scene):
         feature=dict(obj,material='dielectric' if obj.get('surface_model','insulator')=='insulator' else 'hole',boundary_tag=obj.get('boundary_tag',30))
         objects.append((feature,[(3,v) for v in tags]));details.append({**{k: v for k, v in obj.items() if k != 'part_sizes'}, **info})
         body_sizes[len(objects)-1] = obj
+    # Bodies with different names keep a gap. So do different floating conductors (tags from 100), stones and the ground included.
+    placed = [('the ground', [v for _, v in ground], g['kind'] == 'hole' and g['boundary_tag'], False)] if ground else []
+    for index, (f, entities) in enumerate(objects):
+        row = (f['name'], [v for _, v in entities], f['material'] == 'hole' and f['boundary_tag'], index in body_sizes)
+        for other in placed:
+            bodies_, conductors = row[3] and other[3], min(row[2], other[2]) >= 100 and row[2] != other[2]
+            if (bodies_ or conductors) and contact(row[1], other[1], tolerance):
+                raise ValueError(f'{row[0]} and {other[0]}: ' + ('bodies overlap or touch; leave a gap, or give them the same body name' if bodies_
+                                                                 else 'different floating conductors overlap or touch; leave a gap'))
+        placed.append(row)
     # Fragment all sources together. Overlap with the ground is intentional;
     # all interfaces are shared, and holes take precedence in buried portions.
     domain = (3, occ.addBox(x0, y0, bottom, x1-x0, y1-y0, top-bottom))
@@ -466,16 +480,13 @@ def build_occ(scene):
         assign(set().union(*mapped[:len(ground)]), g['kind'], g['boundary_tag'],
                g.get('volume_tag', 2))
     offset = len(ground)
-    body_surfaces, taken = [], []
+    body_surfaces, own_surfaces = [], set()
     for index, (f, entities) in enumerate(objects):
         pieces = set().union(*mapped[offset:offset + len(entities)])
         assign(pieces, f['material'], f['boundary_tag'], f.get('volume_tag', 2))
         if index in body_sizes:
             own = _surfaces(pieces)
-            for other, volumes_, surfaces_ in taken:
-                if pieces & volumes_ or own & surfaces_:
-                    raise ValueError(f"{f['name']} and {other}: bodies overlap or touch; leave a gap, or give them the same body name")
-            taken.append((f['name'], pieces, own))
+            own_surfaces |= own
             body_surfaces += sized_surfaces(body_sizes[index], own)
         offset += len(entities)
     solid = {v: m for v, m in solid.items() if v not in holes}
@@ -547,7 +558,7 @@ def build_occ(scene):
         if entities:
             gmsh.model.addPhysicalGroup(2, entities, tag)
     # Size fields start at the ground and the features; bodies have their own, and the box faces have none.
-    skip = sides.union(*(own for _, _, own in taken))
+    skip = sides | own_surfaces
     terrain_surfaces = [s for s in groups[30] if s not in skip] + [s for tag in groups if tag not in (11, 30, 50) for s in groups[tag]
                         if s not in skip and abs(occ.getCenterOfMass(2, s)[2] - bottom) > tolerance]
     # One field per size: the ground, the pits and stones that ask for a finer one, and each body.
