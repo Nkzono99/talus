@@ -1,3 +1,4 @@
+#include "talus/parallel.hpp"
 #include "talus/options.hpp"
 #include "talus/balance.hpp"
 #include "talus/output.hpp"
@@ -392,7 +393,8 @@ void kernel_agreement(MPI_Comm comm) {
     for (const int bad : {-1, 2, 8}) {
       if (!vector_kernels()) break;
       strict = strict && refused([bad](Particle &a) { a.species = bad; }, move);
-      strict = strict && refused([bad](Particle &a) { a.species = bad; }, deposit);
+      // Several threads deposit with the scalar code.
+      if (thread_count() == 1) strict = strict && refused([bad](Particle &a) { a.species = bad; }, deposit);
       strict = strict && refused([bad](Particle &a) { a.species = bad; }, finish);
     }
     strict = strict && refused([](Particle &a) { a.x[2] += .5; }, move);
