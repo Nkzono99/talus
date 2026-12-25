@@ -145,6 +145,8 @@ std::array<double, 4> face_fields(const Field &field, const SurfaceFields &value
       result[2] += values.flux[c.node[i]] / 3;
       result[3] += values.filtered[c.node[i]] / 3;
     }
+  // The residual is assembled over the plasma; a buried part of a conductor touches none.
+  if (c.material != 1) result[2] = result[3] = result[1];
   return result;
 }
 double face_sigma(const Mesh &mesh, const SurfaceFields &values, int ci, int face) {

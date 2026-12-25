@@ -105,7 +105,7 @@ step、表面のタグ、粒子種の組ごとに 1 行。次の 7 つの出来�
 | `sigma`、`charge` | F | 面電荷密度と面の電荷。節点の電荷を面積で均した値 |
 | `potential` | F | 3 節点の電位の平均 |
 | `normal_electric_raw` | F | 面に接する四面体の法線電場 |
-| `normal_electric_flux` | F | 弱形式の残差から求めた法線電場（[design.md](design.md#表面の電場)）。ふつうはこちらを使う |
+| `normal_electric_flux` | F | 弱形式の残差から求めた法線電場（[design.md](design.md#表面の電場)）。ふつうはこちらを使う。誘電体にだけ接する導体の面では `normal_electric_raw` と同じ |
 | `normal_electric_filtered` | F | `output.surface_flux_filter = true` のとき、隣の面と 1 回均した値 |
 | `lit_fraction` | F | 光が当たっている割合 |
 | `total_count`、`total_charge`、`step_count`、`step_charge` | F×7S | 7 つの出来事の個数と電荷（種ごとに、上の表の順） |
