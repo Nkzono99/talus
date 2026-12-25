@@ -113,6 +113,29 @@ class ShapeTests(unittest.TestCase):
         self.assertAlmostEqual(volumes[1], 256 * 19.5, places=5)
         self.assertAlmostEqual(areas[100], 512, places=5)
 
+    def test_object_scene_keys(self):
+        """boundary_models and the limits reach the mesher of a box that holds only objects."""
+        tube = part('tube', 'tube', center_m=[8.0, 8.0, 0.0], radius_m=3.0, inner_radius_m=2.0, height_m=4.0)
+        sizes = 'surface_size_m = 0.8\nbulk_size_m = 2.5\n'
+        for models, tags in (('top = "open", sides = "open"', {'10', '30', '50'}), ('bottom = "wall"', {'11', '20', '30'})):
+            self.case(tube, sizes=sizes + f'boundary_models = {{{models}}}', axes='')
+            report = json.loads(mesh(self.path).with_suffix('.mesh.json').read_text())
+            self.assertEqual(set(report['mesh']['boundary_triangles']), tags)
+        for limit, message in (('max_tets = 100', 'max_tets'), ('min_sicn = 0.99', 'min_sicn')):
+            self.case(tube, sizes=sizes + limit, axes='')
+            with self.assertRaisesRegex(ValueError, message):
+                mesh(self.path)
+
+    def test_crater_leaves_a_step(self):
+        """A crater removes nothing outside its opening, in either order of the parts."""
+        ground, crater = part('ground', 'ground'), part('crater', 'crater', center_m=[5.0, 8.0], radius_m=3.5, depth_m=1.0)
+        step = part('step', 'mesa', center_m=[11.0, 8.0], size_m=[4.0, 4.0], height_m=3.0)
+        first, _ = self.volumes(ground, step, crater)
+        second, _ = self.volumes(ground, crater, step)
+        self.assertAlmostEqual(first[2], second[2], delta=1e-3 * second[2])
+        cap = math.pi * (3 * 3.5**2 + 1) / 6
+        self.assertAlmostEqual(first[2] - 2560, 48 - cap, delta=.05 * cap)
+
     def test_joined_body(self):
         bus = dict(surface_model='conductor', body='spacecraft')
         parts = [part('box', 'bus', center_m=[8.0, 8.0, 0.0], size_m=[2.0, 2.0, 2.0], **bus),

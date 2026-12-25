@@ -327,57 +327,24 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
       ++wall.zero_elapsed_hits;
     else
       wall.zero_elapsed_hits = 0;
-    require(wall.zero_elapsed_hits < 16,
+    // Few hits lead out of an edge by themselves; from the eighth on the walls mirror, see below.
+    require(wall.zero_elapsed_hits < 64,
             "Zero-elapsed surface re-hit loop after reflection; hop/slide invariant failed");
     wall.last_hit_remaining = p.remaining;
-    const double hit_energy = .5 * mass(p) * dot(hit_velocity, hit_velocity);
-    bool returned = false; // by the sheath above the plane, with its velocity along the normal reversed
-    if (sheath && boundary == sheath->tag()) {
-      const double speed = dot(hit_velocity, c.outward(face));
-      returned = sheath->returns(p.species, .5 * mass(p) * speed * speed, p.weight);
-    }
-    if (physics.reservoir(boundary) && !returned) {
-      external_charge -= charge(p) * p.weight;
-      external_energy -= hit_energy * p.weight;
-      ++escaped;
-      observables.record(c, face, p.species, escaped_event, charge(p) * p.weight);
-      release_wall();
-      return;
-    }
-    auto law = physics.surface(boundary);
-    if (returned) {
-      law = {};
-      law.specular = 1;
-    }
-    auto rng = Random::restore_particle(p.id, p.random_state);
-    if (law.yield_max > 0) {
-      const auto &secondary = physics.species.at(law.emitted_species);
-      const auto number = stochastic_count(
-          law.secondary_yield(hit_energy) * p.weight / secondary.macro_weight, rng);
-      emit_electrons(p.cell, face, p.x, p.remaining, law.secondary_temperature, number, rng,
-                     field, retry);
-    }
-    const double draw = rng.uniform();
-    if (draw < law.specular + law.diffuse + law.backscatter) {
-      const auto normal = c.outward(face);
-      if (draw < law.specular)
-        p.v = hit_velocity - (2 * dot(hit_velocity, normal)) * normal;
-      else if (draw < law.specular + law.diffuse)
-        p.v = norm(hit_velocity) * cosine_direction(-1. * normal, rng);
-      else
-        p.v = -1. * hit_velocity;
-      reflection_heat += law.energy_loss * hit_energy * p.weight;
-      p.v = std::sqrt(1 - law.energy_loss) * p.v;
-      ++reflected;
-      observables.record(c, face, p.species, reflected_event, charge(p) * p.weight);
+    const auto normal = c.outward(face);
+    const auto previous_normal = wall.last_normal; // of the wall it touches too if no time has passed
+    wall.last_normal = normal;
+    // Leave the wall with this velocity. If the field brings the particle back within the step,
+    // it hops along the wall until then; the shortest hops become a slide.
+    auto leave_wall = [&](const V3 &velocity) {
+      p.v = velocity;
       if (field) {
-        const auto reflected_velocity = p.v;
         p.segment_electric = field->electric.at(p.cell);
         p.end_kick = .5 * p.remaining;
         p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, charge_mass(p),
                              p.end_kick);
         if (dot(p.v, normal) > 0 && p.remaining > 0) {
-          const double u = -dot(reflected_velocity, normal);
+          const double u = -dot(velocity, normal);
           const double acceleration = charge_mass(p) * dot(p.segment_electric, normal);
           const double tau = acceleration > 0 ? 2 * u / acceleration : 0;
           wall.wall_normal = normal;
@@ -386,10 +353,10 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
             wall.hop_tail = p.remaining - tau;
             p.remaining = tau;
             p.end_kick = .5 * tau;
-            p.v = boris_velocity(reflected_velocity, p.segment_electric, physics.magnetic,
+            p.v = boris_velocity(velocity, p.segment_electric, physics.magnetic,
                                  charge_mass(p), p.end_kick);
             p.v = p.v - dot(p.v, normal) * normal;
-            wall.hop_velocity = boris_velocity(reflected_velocity, p.segment_electric,
+            wall.hop_velocity = boris_velocity(velocity, p.segment_electric,
                                             physics.magnetic, charge_mass(p), tau);
             // E sets the parabolic normal return. For B != 0 retain the
             // Boris tangent update, with the prescribed normal return u.
@@ -407,8 +374,63 @@ void ParticleSet::drift(double dt, bool prepared, const Field *field, std::size_
           }
         }
       }
-      p.random_state = rng.state();
       retry_particle();
+    };
+    auto law = physics.surface(boundary);
+    const bool sheath_plane = sheath && boundary == sheath->tag();
+    // A particle that has just left the wall can be pulled back within the step. Its straight path
+    // then meets the wall while it still moves away. A surface that may send it back must not see
+    // that velocity: reflecting it would drive the particle into the wall. Nor may one that emits:
+    // its secondaries would be born too early. The particle returns first.
+    if (dot(hit_velocity, normal) < 0 &&
+        (sheath_plane || (!physics.reservoir(boundary) && law.specular + law.diffuse + law.backscatter + law.yield_max > 0))) {
+      leave_wall(hit_velocity);
+      return;
+    }
+    const double hit_energy = .5 * mass(p) * dot(hit_velocity, hit_velocity);
+    bool returned = false; // by the sheath above the plane, with its velocity along the normal reversed
+    if (sheath_plane) {
+      const double speed = dot(hit_velocity, normal);
+      returned = sheath->returns(p.species, .5 * mass(p) * speed * speed, p.weight);
+    }
+    if (physics.reservoir(boundary) && !returned) {
+      external_charge -= charge(p) * p.weight;
+      external_energy -= hit_energy * p.weight;
+      ++escaped;
+      observables.record(c, face, p.species, escaped_event, charge(p) * p.weight);
+      release_wall();
+      return;
+    }
+    if (returned) {
+      law = {};
+      law.specular = 1;
+    }
+    auto rng = Random::restore_particle(p.id, p.random_state);
+    if (law.yield_max > 0) {
+      const auto &secondary = physics.species.at(law.emitted_species);
+      const auto number = stochastic_count(
+          law.secondary_yield(hit_energy) * p.weight / secondary.macro_weight, rng);
+      emit_electrons(p.cell, face, p.x, p.remaining, law.secondary_temperature, number, rng,
+                     field, retry);
+    }
+    const double draw = rng.uniform();
+    if (draw < law.specular + law.diffuse + law.backscatter) {
+      V3 velocity;
+      if (draw < law.specular)
+        velocity = hit_velocity - (2 * dot(hit_velocity, normal)) * normal;
+      else if (draw < law.specular + law.diffuse)
+        velocity = norm(hit_velocity) * cosine_direction(-1. * normal, rng);
+      else
+        velocity = -1. * hit_velocity;
+      reflection_heat += law.energy_loss * hit_energy * p.weight;
+      ++reflected;
+      observables.record(c, face, p.species, reflected_event, charge(p) * p.weight);
+      p.random_state = rng.state();
+      // In the edge of two walls the law of each can send the particle into the other, for backscatter
+      // for ever. After a few such hits the other wall mirrors it, which leads out of the edges of a box.
+      if (wall.zero_elapsed_hits >= 8 && dot(velocity, previous_normal) > 0)
+        velocity = velocity - (2 * dot(velocity, previous_normal)) * previous_normal;
+      leave_wall(std::sqrt(1 - law.energy_loss) * velocity);
     } else {
       external_charge += surface_transfer(p.cell, face, p.x, charge(p) * p.weight);
       observables.record(c, face, p.species, absorbed_event, charge(p) * p.weight);

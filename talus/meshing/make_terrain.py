@@ -401,6 +401,7 @@ def build_occ(scene):
     else:
         ground = [(3, occ.addBox(x0, y0, bottom, x1 - x0, y1 - y0, -bottom))]
     details, objects = [], []
+    raised = False  # a step or a rim already stands above z = 0
     floating = lambda tag: tag if tag >= 100 else 0
     parts = [(('the ground', None, floating(g['boundary_tag']) if g['kind'] == 'hole' else 0, False), {'shape': 'ground'}, ground)]
     for f in scene['features']:
@@ -433,7 +434,11 @@ def build_occ(scene):
         elif shape == 'crater':
             r, depth = f['radius'], f['depth']
             sphere_r = (r*r + depth*depth) / (2 * depth)
-            ground = _cut(ground, [(3, occ.addSphere(x, y, sphere_r - depth, sphere_r))])
+            tool = [(3, occ.addSphere(x, y, sphere_r - depth, sphere_r))]
+            if raised:  # above z = 0 the sphere widens beyond the opening: keep its cap, and clear the column over the opening
+                half = occ.addBox(x - 2*sphere_r, y - 2*sphere_r, -2*sphere_r, 4*sphere_r, 4*sphere_r, 2*sphere_r)
+                tool = volumes(occ.intersect(tool, [(3, half)])[0]) + [(3, occ.addCylinder(x, y, 0, 0, 0, top, r))]
+            ground = _cut(ground, tool)
             info['analytic_excavation_volume'] = math.pi * depth * (3 * r*r + depth*depth) / 6
             if f['rim_height']:
                 h, w = f['rim_height'], f['rim_width']
@@ -441,6 +446,7 @@ def build_occ(scene):
                            [(3, occ.addCylinder(x, y, -tolerance, 0, 0, h + 2*tolerance, r))])
                 ground = _fuse(ground, rim)
                 info['analytic_rim_volume'] = math.pi * h * (r*w + w*w/3)
+        raised = raised or f.get('height', 0) > 0 or f.get('rim_height', 0) > 0
         if f.get('rim_radius', 0):
             ground = _round_rim(ground, f, tolerance)
             info.pop('analytic_excavation_volume', None)

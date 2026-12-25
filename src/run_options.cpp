@@ -1,6 +1,7 @@
 #include "run_options.hpp"
 #include "talus/options.hpp"
 #include "talus/particle_kernels.hpp"
+#include <algorithm>
 #include <filesystem>
 #include <set>
 #include <sstream>
@@ -92,7 +93,8 @@ std::string validate_restart_options() {
   const auto options = all_options();
   std::ostringstream overrides;
   overrides << "restart_cli_options=" << options << '\n';
-  for (const auto &word : words(options)) {
+  for (const auto &given : words(options)) {
+    const auto word = lower_case(given); // as PETSc reads the names
     if (diagnostic.count(word)) {
       char value[4096] = "";
       PS_PETSC(OptionsGetString(nullptr, nullptr, word.c_str(), value, sizeof(value), nullptr));
@@ -259,18 +261,25 @@ RunOptions read_run_options(const CaseArguments &case_args) {
   apply_boundaries(o);
   return o;
 }
-std::vector<std::string> mesh_only_ignored_options() {
+std::vector<std::string> mesh_only_ignored_options(const CaseArguments &case_args) {
   std::vector<std::string> ignored{
       "-steps", "-ppc", "-output_every", "-seed", "-checkpoint_every", "-dt", "-epsilon", "-material_epsilon",
       "-density", "-ion_mass", "-ion_temperature", "-voltage_bottom", "-voltage_top", "-output",
       "-output_format", "-neutralizing_background", "-bem_max_faces", "-bem_matrix_free", "-periodic",
       "-distributed_mesh", "-nspecies", "-magnetic_field", "-surface_tags", "-init_weight",
       "-particle_sort_every", "-particle_simd", "-phase_every", "-halo_layers", "-photo_shadowing",
-      "-photo_shadow_samples", "-floating_tags"};
-  for (const auto &word : words(all_options()))
+      "-photo_shadow_samples", "-floating_tags", "-ema_tau", "-ema_start", "-ema_every"};
+  for (const auto &given : words(all_options())) {
+    const auto word = lower_case(given);
     if (starts_with_any(word, {"-species_", "-balance_", "-floating_", "-reservoir_", "-weight_", "-sheath_"}) ||
         (starts_with(word, "-surface_") && word != "-surface_amplitude" && word != "-surface_tags"))
       ignored.push_back(word);
+  }
+  for (const auto &entry : case_args.origins)
+    if (starts_with(entry.second, "case:")) {
+      has_option(entry.first.c_str());
+      ignored.erase(std::remove(ignored.begin(), ignored.end(), entry.first), ignored.end());
+    }
   return ignored;
 }
 std::vector<std::string> absent_surface_options(const Mesh &mesh, const Physics &physics) {

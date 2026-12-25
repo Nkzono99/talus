@@ -347,6 +347,8 @@ void verify_window(MPI_Comm comm, const std::string &directory) {
     require(i < 2 ? waiting.report().action == OuterSheath::Action::gated && waiting.potential() == before
                   : waiting.report().action == OuterSheath::Action::combined && waiting.potential() != last,
             "The plane must wait while no outer state matches, and only for the given number of windows");
+    require(waiting.report().chi_field != 0 && waiting.report().chi_current != 0,
+            "Every window reports how far the outer state is from the box");
   }
   step = unchanged;
   PS_PETSC(PetscPrintf(comm, "PASS sheath_wait potential_V=%.6g from %.6g\n", waiting.state().potential,

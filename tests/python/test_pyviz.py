@@ -351,6 +351,32 @@ class RunAndUnitsTests(unittest.TestCase):
         via_length = talus.Units(lambda_D_m=u.lambda_D_m, electron_temperature_eV=10)
         self.assertAlmostEqual(via_length.density_m3, 5e6, places=6)
 
+    def test_plotted_quantities(self):
+        from talus import plot
+        from talus.io import Table
+        sheath = Table({"electron_barrier": [1.0], "current": [1.0]})
+        for name, quantity in (("current", "current_density"), ("sigma_current", None), ("chi_current", None), ("chi_field", None),
+                               ("observed_energy", "temperature"), ("electron_flux", "number_flux"), ("potential", "potential")):
+            self.assertEqual(plot._quantity(name, sheath), quantity, name)
+        for name, quantity in (("current", "current"), ("weight_potential_change", "energy"), ("weight_kinetic_change", "energy"),
+                               ("q_plasma", "charge"), ("floating_100_potential", "potential"), ("field_energy", "energy")):
+            self.assertEqual(plot._quantity(name, Table({name: [1.0]})), quantity, name)
+
+    def test_surface_shown_without_a_tag(self):
+        from types import SimpleNamespace
+        from talus import plot
+
+        class Faces(dict):
+            available = True
+
+            def select(self, tag):
+                return Faces(tag=self["tag"][np.isin(self["tag"], tag)])
+
+        for tags, bodies, shown in (([20, 30, 100], [100], [30]), ([20, 100, 101], [100, 101], [100, 101]), ([10, 20], [], [10, 20])):
+            state = SimpleNamespace(surface=Faces(tag=np.array(tags)), floating={"tag": np.array(bodies)})
+            self.assertEqual(plot.shown_surface(state)["tag"].tolist(), shown)
+            self.assertEqual(plot.shown_surface(state, 20)["tag"].tolist(), [20])
+
     def test_units_missing_inconsistent_and_terrain(self):
         with self.assertRaises(ValueError):
             talus.Units(density_m3=0)

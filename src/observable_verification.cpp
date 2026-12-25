@@ -220,6 +220,40 @@ std::array<double, 2> sphere(int n, MPI_Comm comm) {
   if (!rank) std::cout << "consistent_flux_sphere n=" << n << " raw_rms=" << raw << " flux_rms=" << flux << '\n';
   return {raw, flux};
 }
+// A floating conductor under a dielectric layer: E_n = Q / (eps A) on the faces that touch no plasma.
+void buried_conductor(MPI_Comm comm) {
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  RawMesh raw;
+  if (rank == 0) {
+    raw = make_slab(4, 0, 1, true);
+    for (auto &face : raw.faces) if (face.second == 10) face.second = 12;
+  }
+  MeshOptions options;
+  options.periodic = {1, 1, 0};
+  options.floating_tags = {12};
+  auto m = distribute(std::move(raw), comm, options);
+  FieldOptions field_options;
+  field_options.floating = {{12, 1}};
+  Field f(m, 4, {}, field_options);
+  ParticleSet p(m);
+  auto physics = pair_model(0);
+  physics.floating = field_options.floating;
+  p.configure(physics);
+  p.deposit(f); f.solve();
+  const auto values = surface_fields(f, p, true);
+  double error = 0, faces = 0;
+  for (std::size_t ci = 0; ci < m.cells.size(); ++ci)
+    for (int face = 0; face < 4; ++face)
+      if (m.cells[ci].boundary[face] == 12) {
+        ++faces;
+        const auto field = face_fields(f, values, ci, face);
+        for (int i = 1; i < 4; ++i) error = finite_max(error, std::abs(field[i] - .25));
+      }
+  check(global_sum(faces, comm) > 0 && global_max(error, comm) < 1e-7,
+        "normal field of a buried floating conductor", comm);
+  if (!rank) std::cout << "PASS buried_conductor_normal_field\n";
+}
 void average_window(MPI_Comm comm) {
   int rank;
   MPI_Comm_rank(comm, &rank);
@@ -254,6 +288,19 @@ void average_window(MPI_Comm comm) {
            e.second.species[0].count[absorbed_event] == 5 &&
            std::abs(e.second.species[0].charge[absorbed_event] + .5) < 1e-14;
   check(good, "diagnostic_restart_override_resets_only_averages", comm);
+  // Windows that begin long after the start of the run still close at their last step.
+  ParticleSet late(m);
+  late.observables.options = {2, .01, false};
+  late.configure(pair_model(0));
+  good = true;
+  for (int step = 1996; step <= 3000; ++step) {
+    late.observables.begin_step();
+    late.observables.sample(f, late, step * .001, .001);
+    const int into = step <= 2000 ? 0 : (step - 2001) % 10 + 1; // steps in the present window
+    good = good && std::abs(late.observables.duration - .001 * into) < 1e-12 &&
+           (into == 0 || std::abs(late.observables.window_start - .001 * (step - into)) < 1e-12);
+  }
+  check(good, "every averaging window holds all of its steps", comm);
   if (!rank) std::cout << "PASS surface_average_window_and_reset\n";
 }
 }
@@ -263,6 +310,7 @@ void verify_observables(MPI_Comm comm, const std::string &) {
   const auto a = sphere(12, comm), b = sphere(20, comm);
   check(b[1] < .08 && b[1] < .35 * b[0] && b[1] < a[1],
         "charged-sphere surface flux accuracy and refinement", comm);
+  buried_conductor(comm);
   average_window(comm);
   int rank;
   MPI_Comm_rank(comm, &rank);

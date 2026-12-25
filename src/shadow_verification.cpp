@@ -65,6 +65,25 @@ void analytic(MPI_Comm comm) {
   check(std::abs(slot - .4) < .002 && dark == 0 && std::abs(square - .52) < .002,
         "slot W=1 D=.5 and square pit projected aperture", comm);
 
+  // Walls in the sides of the box, on a grid whose lengths are not exact in binary.
+  std::vector<ShadowTriangle> sides;
+  constexpr int cells = 10;
+  constexpr double h = .7, width = cells * h;
+  for (int i = 0; i < cells; ++i)
+    for (int k = 0; k < cells; ++k) {
+      const double a = i * h, b = (i + 1) * h, low = k * h, high = (k + 1) * h;
+      for (double s : {0., width}) {
+        quad(sides, {s,a,low}, {s,b,low}, {s,b,high}, {s,a,high});
+        quad(sides, {a,s,low}, {b,s,low}, {b,s,high}, {a,s,high});
+      }
+    }
+  ShadowGeometry closed(sides, {0,0,0}, {width,width,width}, {});
+  bool enclosed = true;
+  for (const V3 &d : {V3{1,0,1}, V3{-1,0,1}, V3{1,.3,1}, V3{-.3,-1,.9}})
+    enclosed = enclosed && plane(closed, {0,0,0}, {width,width,0}, d, comm) == 0;
+  const double opening = plane(closed, {0,0,0}, {width,width,0}, {1,0,3}, comm) / (width * width);
+  check(enclosed && std::abs(opening - 2. / 3) < .002, "side walls of the box block every ray that meets them", comm);
+
   // Thin wall has a 0.6-long shadow wrapping across x=0. Light crosses many
   // empty images before reaching z=top; a high floating panel checks distant images.
   std::vector<ShadowTriangle> wall;

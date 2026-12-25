@@ -30,6 +30,10 @@ class ChargeSum {
 
 public:
   ChargeSum(double value = 0) noexcept : total(value) {}
+  // Both parts, for a checkpoint: the sum continued from its rounded value differs in the last bits.
+  ChargeSum(double high, double low) noexcept : total(high), lost(low) {}
+  double high() const noexcept { return total; }
+  double low() const noexcept { return lost; }
   operator double() const noexcept { return total + lost; }
   ChargeSum &operator+=(double value) noexcept {
     const double next = total + value;

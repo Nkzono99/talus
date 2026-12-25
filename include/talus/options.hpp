@@ -11,6 +11,7 @@ const std::vector<OptionSpec> &option_registry();
 const OptionSpec *find_option(const std::string &);
 void registered_option(const char *);
 void record_solver_options(KSP solver);
+std::string lower_case(std::string); // PETSc finds an option whatever the case of its letters
 std::string option_help(const std::string &filter = "");
 std::map<std::string,std::string> &observed_options();
 PetscErrorCode OptionsGetInt(PetscOptions,const char *,const char *,PetscInt *,PetscBool *);

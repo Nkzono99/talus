@@ -45,6 +45,7 @@ void validate_case_geometry(CaseConfig &c) {
     const auto name=boundaries[side].value_or(std::string(side));
     const auto model=m["boundary_models"][side].value_or(std::string{});
     require(model.empty()||model=="fixed"||model=="wall"||model=="open","boundary_models must be fixed/wall/open");
+    require(model!="fixed"||std::string(side)!="sides","boundary_models.sides must be wall/open: a fixed potential belongs to the bottom and the top");
     if(!model.empty())c.surfaces[name]=model=="open"?50:model=="wall"?20:std::string(side)=="bottom"?10:11;
   }
   require(c.surfaces.size()==3,"Boundary surface names must be unique");
@@ -83,7 +84,8 @@ void validate_case_geometry(CaseConfig &c) {
       if(found==joined.end())found=joined.emplace(*body,std::make_pair(model=="conductor"?conductor++:model=="wall"?20:30,law.str())).first;
       require(found->second.second==law.str(),name+": parts of body "+*body+" need the same surface_model and epsilon_r");
       c.surfaces[name]=found->second.first;gmsh=true;require(generator!="builtin",name+": body requires gmsh");
-    } else c.surfaces[name]=model=="conductor"?conductor++:model=="wall"?20:30;
+    } else if(kind=="rectangular_pit"||kind=="trench"||kind=="step"||kind=="crater"||kind=="cylindrical_pit")c.surfaces[name]=20; // set below
+    else c.surfaces[name]=model=="conductor"?conductor++:model=="wall"?20:30;
     for(auto key:{"radius","depth","surface_size","rim_width","rim_height","rim_radius","contact_depth","hole_radius"})if(p->contains(key))require(get(*p,key,0)>=0,"Part dimensions must be nonnegative");
     for(auto key:{"radius","inner_radius","thickness","waist"})if(p->contains(key))require(get(*p,key,0)>0,std::string(key)+" must be positive");
     auto need=[&](const std::string &key){require(p->contains(key),kind+": missing "+key);};
@@ -151,6 +153,15 @@ void validate_case_geometry(CaseConfig &c) {
   require(!(slab&&(terrain||bodies||parts->size()>1)),"slab must be the only mesh part");
   require(!terrain||ground,"Terrain features require a ground part");
   require(!profile||!features,"A ground profile cannot be combined with pits, steps, craters or boulders");
+  // Pits, steps and craters are part of the ground and share its surface.
+  if(ground)for(auto &node:*parts) {
+    const auto &p=*node.as_table();const auto kind=p["kind"].value_or(std::string{}),name=p["name"].value_or(std::string{});
+    if(kind!="rectangular_pit"&&kind!="trench"&&kind!="step"&&kind!="crater"&&kind!="cylindrical_pit")continue;
+    const auto base=std::find_if(parts->begin(),parts->end(),[](const toml::node &q){return (*q.as_table())["kind"]=="ground";});
+    const auto model=(*base->as_table())["surface_model"].value_or(std::string("insulator"));
+    require(p["surface_model"].value_or(model)==model,name+": a "+kind+" is part of the ground; write surface_model on the ground part");
+    c.surfaces[name]=c.surfaces.at((*base->as_table())["name"].value_or(std::string{}));
+  }
   for(const auto &[body,row]:joined) {require(!c.surfaces.count(body),"body "+body+" has the name of a part or boundary");c.surfaces[body]=row.first;}
   if(auto axes=d["periodic_axes"].as_array())for(auto &v:*axes)require(!plate||v.value_or(std::string{})!="z","A plate cannot be combined with a periodic z axis");
   auto sizing=m["sizing"].value_or(std::string(m.contains("surface_size")||m.contains("bulk_size")||m.contains("dx")?"manual":"auto"));
@@ -159,6 +170,13 @@ void validate_case_geometry(CaseConfig &c) {
   require(sizing=="auto"||!m.contains("refine"),"mesh.refine scales automatic sizes; use mesh.sizing = \"auto\"");
   auto mode=m["mode"].value_or(std::string("auto"));
   require(mode=="auto"||mode=="slab"||mode=="kuhn"||mode=="gmsh","mesh.mode must be auto/slab/kuhn/gmsh");
+  // The size of the ground is the common one in every generator; other parts keep what they had.
+  if(sizing=="manual"&&parts)for(auto &node:*parts)if(const auto &p=*node.as_table();p["kind"]=="ground"&&p.contains("surface_size")) {
+    const double own=get(p,"surface_size",0),common=get(m,"surface_size",.08*std::min(hi[0]-lo[0],hi[1]-lo[1]));
+    for(auto &other:*parts)if(auto &q=*other.as_table();q["kind"]!="ground"&&!q.contains("surface_size"))q.insert("surface_size",common);
+    m.insert_or_assign("surface_size",own);
+    break;
+  }
   const bool automatic=mode=="auto";
   if(mode=="auto")mode=gmsh||(bodies&&features)?"gmsh":bodies?"builtin":terrain?"kuhn":"slab";
   require(!explicit_builtin||mode!="gmsh","Explicit builtin part conflicts with gmsh scene; use generator=auto for fallback");
@@ -315,8 +333,7 @@ RawMesh case_kuhn(const toml::table &scene,bool validate_only) {
   for(const auto &node:*m["parts"].as_array()) {
     const auto &p=*node.as_table();auto kind=p["kind"].value_or(std::string{});
     const auto model=p["surface_model"].value_or(std::string("insulator"));
-    const auto tag=model=="conductor"?conductor++:20;
-    if(kind=="ground") {material=model=="insulator"?p["volume_tag"].value_or(2):0;wall=tag;continue;}
+    if(kind=="ground") {material=model=="insulator"?p["volume_tag"].value_or(2):0;wall=model=="conductor"?conductor++:20;continue;}
     require(kind=="rectangular_pit"||kind=="trench"||kind=="step","Kuhn requires rectangular features");
     require(!p.contains("rotation")&&!p.contains("rim_radius"),"Kuhn features cannot rotate or round their rim");
     auto center=vec(p["center"],{}),size=vec(p["size"],{});
@@ -360,17 +377,12 @@ RawMesh case_kuhn(const toml::table &scene,bool validate_only) {
     }
   }while(std::next_permutation(perm.begin(),perm.end()));
   std::array<bool,3> periodic{};if(auto axes=d["periodic_axes"].as_array())for(auto &v:*axes)periodic[std::string("xyz").find(v.value_or(std::string{}))]=true;
-  const bool open=d["boundary"]=="open";
-  const auto boundary_tag=[&](int axis,std::size_t plane) {
-    const auto model=m["boundary_models"][axis<2?"sides":plane==0?"bottom":"top"].value_or(std::string{});
-    return model=="open"?50:model=="wall"?20:open?50:axis<2?20:plane==0?10:11;
-  };
   for(int axis=0;axis<3;++axis) {
     std::array<int,2> other{};int j=0;for(int a=0;a<3;++a)if(a!=axis)other[j++]=a;
     for(std::size_t plane=0;plane<=n[axis];++plane)for(std::size_t u=0;u<n[other[0]];++u)for(std::size_t v=0;v<n[other[1]];++v) {
       std::array<std::size_t,3> q{};q[other[0]]=u;q[other[1]]=v;q[axis]=plane?plane-1:0;
       int a=mats[cell(q[0],q[1],q[2])];q[axis]=plane==n[axis]?plane-1:plane;int b=mats[cell(q[0],q[1],q[2])],tag=0;
-      if(plane==0||plane==n[axis]) {if(!periodic[axis]&&a)tag=boundary_tag(axis,plane);}
+      if(plane==0||plane==n[axis]) {if(!periodic[axis]&&a)tag=exterior_tag(d,m,axis,plane!=0);}
       else if(a!=b)tag=a&&b?30:wall;
       if(!tag)continue;q[axis]=plane;std::array<PetscInt,4> corners{};
       for(int z=0;z<4;++z){auto r=q;r[other[0]]+=(z==1||z==2);r[other[1]]+=(z>=2);corners[z]=nid(r[0],r[1],r[2]);}

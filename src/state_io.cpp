@@ -1,6 +1,7 @@
 #include "talus/state_io.hpp"
 #include "state_file.hpp"
 #include "talus/distributed.hpp"
+#include "talus/exterior.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <iomanip>
@@ -219,6 +220,33 @@ void read_field_diagnostics(StateFile &f, Field &field) {
   field.relative_residual = values[1];
   field.iterations = index(iterations[0]);
 }
+void write_exterior(StateFile &f, const Field &field) {
+  if (!field.exterior) return;
+  std::vector<std::uint64_t> faces;
+  std::vector<double> flux;
+  for (const auto &entry : field.exterior->solution_flux()) {
+    faces.push_back(entry.first);
+    flux.push_back(entry.second);
+  }
+  f.metadata("/run/exterior_faces", faces);
+  f.metadata("/run/exterior_flux", flux);
+}
+// States of 0.4.0 and earlier lack it: the first solve starts from zero, and the energy of the
+// restart itself misses the outside.
+void read_exterior(StateFile &f, Field &field) {
+  if (!field.exterior || !f.has("/run/exterior_flux")) return;
+  std::vector<std::uint64_t> faces;
+  std::vector<double> flux;
+  f.metadata("/run/exterior_faces", faces);
+  f.metadata("/run/exterior_flux", flux);
+  require(faces.size() == flux.size(), "Invalid exterior checkpoint datasets");
+  std::map<std::uint64_t, double> saved;
+  for (std::size_t i = 0; i < faces.size(); ++i) {
+    require(is_finite(flux[i]), "Nonfinite exterior checkpoint flux");
+    saved.emplace(faces[i], flux[i]);
+  }
+  field.exterior->restore_flux(saved);
+}
 void write_weight_control(StateFile &f, const ParticleSet &p) {
   if (p.physics.weights.mode == "none") return;
   const auto comm = p.mesh.comm;
@@ -346,6 +374,38 @@ void read_floating(StateFile &f, Field &field, ParticleSet &p) {
             "Floating checkpoint potential mismatch");
     body.second = p.mesh.rank == 0 ? charges[j] : 0.;
     field.floating_charge[body.first] = charges[j++];
+  }
+}
+// The charge totals in their two parts, electrode, external, then the floating bodies: the rounded
+// values alone would continue with other last bits.
+void write_charge_parts(StateFile &f, const ParticleSet &p) {
+  std::vector<double> parts;
+  const auto add = [&](const ChargeSum &sum) {
+    parts.push_back(sum.high());
+    parts.push_back(sum.low());
+  };
+  add(p.electrode_charge);
+  add(p.external_charge);
+  for (const auto &body : p.floating_charge) add(body.second);
+  MPI_Allreduce(MPI_IN_PLACE, parts.data(), static_cast<int>(parts.size()), MPI_DOUBLE, MPI_SUM, p.mesh.comm);
+  f.metadata("/run/charge_parts", parts);
+}
+// After the ledger and the floating bodies, whose rounded totals it refines. States of 0.4.0 and
+// earlier hold only those.
+void read_charge_parts(StateFile &f, ParticleSet &p) {
+  if (!f.has("/run/charge_parts")) return;
+  std::vector<double> parts;
+  f.metadata("/run/charge_parts", parts);
+  require(parts.size() == 4 + 2 * p.floating_charge.size() &&
+              std::all_of(parts.begin(), parts.end(), [](double x) { return is_finite(x); }),
+          "Invalid checkpoint charge totals");
+  if (p.mesh.rank != 0) return;
+  p.electrode_charge = {parts[0], parts[1]};
+  p.external_charge = {parts[2], parts[3]};
+  std::size_t j = 4;
+  for (auto &body : p.floating_charge) {
+    body.second = {parts[j], parts[j + 1]};
+    j += 2;
   }
 }
 void write_ledgers(StateFile &f, const ParticleSet &p) {
@@ -810,6 +870,7 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
   state.ema = p.averages.options;
   run_metadata(f, state);
   write_field_diagnostics(f, field);
+  write_exterior(f, field);
   write_weight_control(f, p);
   write_reservoirs(f, p);
   write_sheath(f, p);
@@ -843,6 +904,7 @@ void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const 
   write_surface(f, cells, surface, field, p);
   write_averages(f, cells, nodes, surface, field, p);
   write_ledgers(f, p);
+  write_charge_parts(f, p);
   complete(f);
   f.close();
   MPI_Barrier(m.comm);
@@ -956,10 +1018,12 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
                    static_cast<hsize_t>(node_last - node_first)};
   read_averages(f, cells, nodes, p);
   read_potential(f, nodes, field);
+  read_exterior(f, field);
   read_floating(f, field, p);
   p.particles = exchange_records(read_particles(f, p), m.comm);
   require_particles_in_cells(p);
   read_ledgers(f, p);
+  read_charge_parts(f, p);
   f.close();
   field.gather();
 } catch (const std::exception &e) {

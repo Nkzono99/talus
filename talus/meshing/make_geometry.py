@@ -53,17 +53,17 @@ def read_scene(path):
 
 def _normalize_scene(path, scene):
     path = Path(path).resolve()
-    domain = _table(scene.get("domain", {}), {"min", "max", "boundary"}, "domain")
+    domain = _table(scene.get("domain", {}), {"min", "max", "tags"}, "domain")
     lo = _vector(domain.get("min", [0, 0, 0]), "domain.min")
     hi = _vector(domain.get("max", [1, 1, 1]), "domain.max")
     if any(b <= a for a, b in zip(lo, hi)):
         raise ValueError("domain.max must exceed domain.min in every direction")
-    boundary = domain.get("boundary", "electrodes")
-    if boundary not in ("electrodes", "open"):
-        raise ValueError("domain.boundary must be 'electrodes' or 'open'")
+    tags = domain.get("tags", [10, 11, 20])  # bottom, top, sides
+    if len(tags) != 3 or any(tag not in allowed for tag, allowed in zip(tags, ((10, 20, 50), (11, 20, 50), (20, 50)))):
+        raise ValueError("domain.tags: expected the tags of the bottom, the top and the sides")
     span = min(b - a for a, b in zip(lo, hi))
     mesh = _table(scene.get("mesh", {}),
-                  {"surface_size", "bulk_size", "distance_min", "distance_max"}, "mesh")
+                  {"surface_size", "bulk_size", "distance_min", "distance_max", "min_sicn", "max_tets"}, "mesh")
     sizes = {key: _number(mesh.get(key, default * span), f"mesh.{key}", positive=True)
              for key, default in (("surface_size", .05), ("bulk_size", .14),
                                   ("distance_max", .25))}
@@ -72,6 +72,8 @@ def _normalize_scene(path, scene):
         raise ValueError("mesh.surface_size must not exceed mesh.bulk_size")
     if not 0 <= sizes["distance_min"] < sizes["distance_max"]:
         raise ValueError("require 0 <= mesh.distance_min < mesh.distance_max")
+    sizes["min_sicn"] = _number(mesh.get("min_sicn", .05), "mesh.min_sicn", positive=True)
+    sizes["max_tets"] = mesh.get("max_tets", 5000000)
     objects = scene.get("objects", [])
     if not isinstance(objects, list) or not objects:
         raise ValueError("at least one [[objects]] table is required")
@@ -124,7 +126,7 @@ def _normalize_scene(path, scene):
         if shape == "tube" and item["inner_radius"] >= item["radius"]:
             raise ValueError(f"{label}.inner_radius must be smaller than radius")
         normalized.append(item)
-    return {"domain": {"min": lo, "max": hi, "boundary": boundary},
+    return {"domain": {"min": lo, "max": hi, "tags": list(tags)},
             "mesh": sizes, "objects": normalized}
 
 
@@ -357,8 +359,8 @@ def _build(scene):
     for v in sorted(dielectric):materials[dielectric[v]].append(v)
     for surface in sorted(exterior):
         z = occ.getCenterOfMass(2, surface)[2]
-        tag = (50 if scene["domain"]["boundary"] == "open" else
-               10 if abs(z - lo[2]) < tolerance else 11 if abs(z - hi[2]) < tolerance else 20)
+        bottom, top, sides = scene["domain"]["tags"]
+        tag = bottom if abs(z - lo[2]) < tolerance else top if abs(z - hi[2]) < tolerance else sides
         groups[tag].append(surface)
     for tag, entities in materials.items():
         name = {1: "plasma", 2: "dielectric"}.get(tag, f"dielectric_{tag}")
@@ -425,6 +427,10 @@ def _measure(scene, materials, details, groups):
         # OCC mass integration itself is approximate for transformed curved CAD.
         # Use analytic primitive volumes / signed OBJ polygon integrals instead.
         info["relative_volume_error"] = info["mesh_volume"] / info["reference_volume"] - 1
+    if sum(counts.values()) > scene["mesh"]["max_tets"]:
+        raise ValueError("mesh exceeds mesh.max_tets; coarsen the mesh or increase the explicit limit")
+    if min(quality) < scene["mesh"]["min_sicn"]:
+        raise ValueError(f"minimum SICN {min(quality):.6g} is below mesh.min_sicn={scene['mesh']['min_sicn']:g}; refine the mesh")
     triangles = {}
     for tag, entities in groups.items():
         if entities:
