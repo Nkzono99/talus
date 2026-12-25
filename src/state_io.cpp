@@ -197,9 +197,10 @@ void mesh_metadata(StateFile &f, Mesh &mesh) {
   mesh.hmin = geometry[6];
 }
 
-// Each part of a checkpoint is written and read by a pair of functions. Weight control, reservoirs and
-// the outer sheath must be in the state exactly when the run has them. Other parts may be missing from
-// states of older versions, which then start with empty records.
+// Each part of a checkpoint is written and read by a pair of functions. Weight control, the feedback of
+// density-matched reservoirs and the outer sheath must be in the state exactly when the run has them.
+// The averages are there only if they were on. The field diagnostics, the plasma load, the surface
+// ledger and the trapped-particle ledger may be missing from states of older versions.
 void write_field_diagnostics(StateFile &f, const Field &field) {
   std::vector<double> values{field.neutralizing_charge, field.relative_residual};
   std::vector<std::int64_t> iterations{field.iterations};
