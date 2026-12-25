@@ -84,7 +84,8 @@ TALUS は三次元・非構造四面体格子上の静電 particle-in-cell 法�
 入射流束を用い、表面では吸収、反射、光電子、熱電子、二次電子放出を扱う。
 周期境界、外部 Laplace 問題との有限要素・境界要素連成、密度を調整する reservoir、
 静的細分格子に対する粒子分割・併合、分散並列計算と再開にも対応する。
-電磁場の時間発展、体積衝突、誘電体中の伝導、動的適合格子は扱わない。
+一定の導電率を持つ誘電体では、内部と表面の漏れ電流を電位と同時に解く。
+電磁場の時間発展、体積衝突、動的適合格子は扱わない。
 本書は保存量と診断量の定義を示し、格子・時間・粒子統計・境界条件の誤差を
 分けて評価するための基準を整理する。
 
@@ -103,8 +104,9 @@ anisotropic drifting Maxwellian distributions. Surface models include absorption
 reflection, and prescribed photoelectron, thermionic, and secondary electron emission.
 Further options include periodic fields, finite-element/boundary-element coupling to a
 vacuum exterior, density-controlled reservoirs, and particle splitting and merging.
-The model excludes evolving electromagnetic fields, volume collisions, dielectric
-conduction, and dynamic mesh adaptation. This manuscript describes the implemented
+Leakage through and along dielectrics of constant conductivity is solved together with
+the potential. The model excludes evolving electromagnetic fields, volume collisions,
+and dynamic mesh adaptation. This manuscript describes the implemented
 approximations, diagnostics, and convergence requirements. Quoted numerical values come
 from comparisons with analytic solutions that are run for each version of the code.
 

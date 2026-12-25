@@ -62,6 +62,8 @@ def compare(reference, candidate, atol, rtol):
                 y = np.append(y, 0) if len(y) == 5 else y
             if key.startswith("particles/"):
                 x, y = x[ai], y[bi]
+            if key.startswith("nodes/"):  # numbered rank by rank
+                x, y = x[a["cells/field_dof"][()]], y[b["cells/field_dof"][()]]
             assert x.shape == y.shape, f"{key}: shape {x.shape} != {y.shape}"
             if x.dtype.kind in "iu":
                 assert np.array_equal(x, y), f"{key}: discrete state differs"

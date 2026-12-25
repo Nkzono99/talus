@@ -222,7 +222,7 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
 }
 void ParticleSet::conduct(Field &field) {
   if (!field.conducted) return;
-  for (const auto &[tag, charge] : field.conduct())
+  for (const auto &[tag, charge] : field.conduct(surface))
     (tag ? floating_charge.at(tag) : electrode_charge) += charge;
   field.floating_charge = body_charges();
   conducted_charge = field.conducted_charge();

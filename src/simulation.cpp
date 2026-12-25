@@ -239,7 +239,7 @@ void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_
   prepare_first_step(run);
   const auto resolution =
       numerical_report(mesh, particles.physics, state.dt, (options.steps - options.initial_step) * state.dt) +
-      conduction_report(field, state.dt);
+      conduction_report(field);
   run.totals.setup_seconds = global_max(MPI_Wtime() - start, mesh.comm);
   if (mesh.rank == 0) {
     std::filesystem::create_directories(options.output);

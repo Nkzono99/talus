@@ -38,7 +38,7 @@ struct StepDiagnostics {
 // Resolution, noise and heating estimates with their warnings, as key=value lines. Collective.
 std::string numerical_report(const Mesh &, const Physics &, double dt, double duration);
 // Charge relaxation times of the dielectrics that conduct, as key=value lines.
-std::string conduction_report(const Field &, double dt);
+std::string conduction_report(const Field &);
 // run_config.txt, physics.opts and the resolved case. Rank 0 only.
 void write_run_config(const Run &, const CaseArguments &, const std::string &resolution);
 // summary.txt and the closing line on standard output. Collective.

@@ -173,22 +173,27 @@ std::string numerical_report(const Mesh &mesh, const Physics &model, double dt, 
   return out.str();
 }
 
-std::string conduction_report(const Field &field, double dt) {
+std::string conduction_report(const Field &field) {
   std::ostringstream out;
   out << std::setprecision(17);
   if (!field.conducted) return "";
   const auto &o = field.options;
+  std::vector<int> present(o.conductivity.size());
+  for (const auto &c : field.mesh.cells)
+    if (c.material > 1) present[c.material - 2] = 1;
+  MPI_Allreduce(MPI_IN_PLACE, present.data(), mpi_count(present.size()), MPI_INT, MPI_MAX, field.mesh.comm);
   bool coarse = false;
   for (std::size_t k = 0; k < o.conductivity.size(); ++k) {
-    if (o.conductivity[k] == 0 && o.surface_conductivity[k] == 0) continue;
+    if (!present[k] || (o.conductivity[k] == 0 && o.surface_conductivity[k] == 0)) continue;
     const auto name = "dielectric_" + std::to_string(2 + k);
     out << name << "_conductivity=" << o.conductivity[k] << '\n'
         << name << "_surface_conductivity=" << o.surface_conductivity[k] << '\n';
     if (o.conductivity[k] == 0) continue;
-    const double steps = field.permittivity[2 + k] / (o.conductivity[k] * o.conduction_step);
-    out << name << "_charge_relaxation_time=" << steps * dt << '\n';
-    coarse = coarse || steps < 10;
+    const double relaxation = field.permittivity[2 + k] / o.conductivity[k];
+    out << name << "_charge_relaxation_time=" << relaxation << '\n';
+    coarse = coarse || relaxation < 10 * o.conduction_step;
   }
+  if (out.str().empty()) return "WARNING: a conductivity is set, but no dielectric of the mesh takes it.\n";
   if (coarse)
     out << "conduction_note=charge relaxation takes less than 10 steps: the steady state holds, the decay is not resolved\n";
   return out.str();

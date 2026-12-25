@@ -147,6 +147,20 @@ std::vector<std::string> tokens(const std::string &s) {
   require(!quote,"Unterminated option quote");if(active)out.push_back(word);return out;
 }
 bool option_token(const std::string &s) {return s.size()>1&&s[0]=='-'&&(std::isalpha(static_cast<unsigned char>(s[1]))||s[1]=='_');}
+// The options of volume tags 3, 4, ... A part that sets only some of the material keys takes the others
+// from the common value: that of [fields], or of the command line where it replaces [fields].
+std::map<std::string,std::string> material_lists(const std::vector<std::array<double,3>> &materials,const std::map<std::string,std::string> &options) {
+  std::map<std::string,std::string> lists;
+  for(int k=0;k<3;++k) {
+    const std::string key=material_keys[k],common=k==0?"-epsilon":"-"+key;
+    if(materials.empty()||(k>0&&std::none_of(materials.begin(),materials.end(),[&](const auto &m){return is_finite(m[k]);})))continue;
+    const auto given=options.find(common);const double fallback=given!=options.end()&&!given->second.empty()?std::stod(given->second):k==0?4:0;
+    std::ostringstream list;list<<std::setprecision(17);
+    for(const auto &m:materials)list<<(list.tellp()>0?",":"")<<(is_finite(m[k])?m[k]:fallback);
+    lists[k==0?"-material_epsilon":"-material_"+key]=list.str();
+  }
+  return lists;
+}
 std::map<std::string,std::string> database(PetscOptions db=nullptr) {
   char *all=nullptr;PS_PETSC(PetscOptionsGetAll(db,&all));
   auto words=tokens(all?all:"");PS_PETSC(PetscFree(all));
@@ -257,20 +271,11 @@ CaseConfig CaseConfig::read(const std::string &filename) {
     if(opt=="-mesh"||opt=="-mesh_state"||opt=="-restart")value=resolve_path(c.path,value);
     // Several insulators share the existing material interface tag 30. Equal
     // laws can be repeated by name; contradictory laws are rejected explicitly.
-    if(c.options.count(opt)&&opt.rfind("-surface_",0)==0&&split(c.data->applied_keys[opt])[1]!=index) {
+    if(c.options.count(opt)&&!index.empty()&&opt.rfind("-surface_",0)==0&&split(c.data->applied_keys[opt])[1]!=index) {
       require(c.options.at(opt)==value,key+": conflicting laws on shared dielectric interface tag");
     } else set_option(c,opt,value,key);
   }
-  // A part that sets only some of the material keys takes the others from [fields].
-  for(int k=0;k<3;++k) {
-    const auto &materials=c.data->materials;const std::string key=material_keys[k],common=k==0?"-epsilon":"-"+key;
-    const bool own=std::any_of(materials.begin(),materials.end(),[&](const auto &m){return is_finite(m[k]);});
-    if(!own&&(k>0||materials.empty()))continue;
-    const double fallback=c.options.count(common)?std::stod(c.options.at(common)):k==0?4:0;
-    std::ostringstream list;list<<std::setprecision(17);
-    for(const auto &m:materials)list<<(list.tellp()>0?",":"")<<(is_finite(m[k])?m[k]:fallback);
-    set_option(c,k==0?"-material_epsilon":"-material_"+key,list.str(),"mesh.parts.<i>."+key);
-  }
+  for(const auto &[opt,value]:material_lists(c.data->materials,c.options))set_option(c,opt,value,"mesh.parts.<i>."+opt.substr(1));
   for(const auto &[opt,value]:std::map<std::string,std::string>(c.options))
     if(value=="outer_sheath"&&opt.rfind("-reservoir_",0)==0) {
       // The outer solutions are in SI units.
@@ -440,6 +445,8 @@ void CaseArguments::apply() {
     for(auto &[k,v]:base)if(!final.count(k)||final[k]!=v)origins[k]="PETSc initialization";
     return; // Keep legacy database values and used flags exactly as PETSc initialized them.
   }
+  if(config.data)for(auto &[opt,value]:material_lists(config.data->materials,final))
+    if(origins[opt].rfind("case:",0)==0)final[opt]=value;
   if(!final.count("-restart")) {
     // A conductor part is a floating body; without the declaration the mesh
     // loader only reports an undeclared exterior tag number.

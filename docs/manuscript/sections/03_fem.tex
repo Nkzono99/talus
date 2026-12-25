@@ -96,8 +96,39 @@ $\sum_{i=1}^4N_i=1$、$\sum_iN_i\vect{x}_i=\vect{x}$ を満たす。
 
 蓄積状態は衝突位置から作った節点負荷であり、面ごとの一様密度へ塗り直してはいない。
 可視化に用いる面平均密度はこの負荷から再構成する診断量である
-（第\ref{ch:diagnostics}章）。誘電体内の自由電荷輸送や表面方向の伝導はないため、
+（第\ref{ch:diagnostics}章）。導電率を与えない誘電体では、
 蓄積電荷の減少は粒子放出など明示した表面イベントによってのみ起こる。
+
+\section{漏れ電流}
+\label{sec:conduction}
+誘電体に一定の導電率 $\sigma_b$ と、プラズマに面した表面の面導電率 $\sigma_s$ を与えると、
+自由電荷は電場に沿って動く。体積と表面の自由電荷密度を $\rho_f$、$\sigma_f$ とし、
+$\vect{n}$ を誘電体からプラズマへ向けると
+\begin{align}
+ \frac{\partial\rho_f}{\partial t}&=-\nabla\cdot(\sigma_b\vect{E}), &
+ \frac{\partial\sigma_f}{\partial t}&=J_p+\vect{n}\cdot\sigma_b\vect{E}_d
+ -\nabla_s\cdot(\sigma_s\vect{E}_t)
+ \label{eq:conduction}
+\end{align}
+である。$J_p$ は粒子が運ぶ電流密度、$\vect{E}_d$ は誘電体側の電場、$\vect{E}_t$ は面に沿う電場を表す。
+電位と同じ基底で弱形式にすると、節点の自由電荷 $\vect{Q}$ の変化は行列
+\begin{equation}
+ G_{ij}=\sum_T\sigma_b|T|\nabla N_i\cdot\nabla N_j
+ +\sum_F\sigma_s|F|\nabla_sN_i\cdot\nabla_sN_j
+ \label{eq:conductance}
+\end{equation}
+で書ける。$F$ はプラズマに面した誘電体の三角形である。後退 Euler 法で
+\begin{equation}
+ (K+\Delta t\,G)\vect{\phi}^{n+1}=\vect{b}+\vect{Q}^{*},\qquad
+ \vect{Q}^{n+1}=\vect{Q}^{*}-\Delta t\,G\vect{\phi}^{n+1}
+ \label{eq:conduction-step}
+\end{equation}
+とする。$\vect{b}$ はプラズマの負荷、$\vect{Q}^{*}$ はその step に粒子が残した分を足した自由電荷である。
+$G$ の行和は零なので、伝導は電荷を移すだけで総量を変えない。
+固定電位や浮遊導体の節点に着いた分は、その電極または物体の電荷とする。
+誘電体の表面が金属と接する線の上に粒子が残した電荷は、
+$\Delta t\,G_{ii}/(K_{ii}+\Delta t\,G_{ii})$ の割合ずつ金属へ移す。
+緩和時間 $\epsilon/\sigma_b$ が $\Delta t$ より短くても安定で、極限は内部の電場が零の導体である。
 
 \section{固定電位と線形求解}
 固定電位の自由度を $D$、未拘束自由度を $F$ とすると

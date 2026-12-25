@@ -78,7 +78,8 @@ public:
   void gather();
   // Moves the charge of one step with the field of the last solve, which already allowed for it
   // (backward Euler). Returns this rank's share of what reached the electrodes (tag 0) and each body.
-  std::map<int, double> conduct();
+  // surface: what particles left on the faces of the cells; it changes only at the contacts below.
+  std::map<int, double> conduct(std::vector<std::array<std::array<double, 4>, 4>> &surface);
   double conducted_charge() const; // this rank's share
   std::vector<double> local_values(Vec nodal) const; // at this rank's nodes, including ghosts
   PetscInt dof(PetscInt geometric) const;
@@ -95,6 +96,13 @@ private:
   std::vector<std::size_t> plane_entries; // 4 * cell + corner of the local cells that touch it
   std::vector<PetscInt> plane_owned;
   std::vector<std::pair<std::size_t, int>> sinks; // owned nodes on an electrode (tag 0) or a body
+  // Corners of dielectric faces that lie on an electrode or a body: the solve counts the charge there as
+  // charge of the metal, and share of it leaks into the metal in one step.
+  struct Contact { std::size_t cell; int face, corner, tag; double share; };
+  std::vector<Contact> contacts;
+  Vec contact_share = nullptr; // by node; null without contacts
+  void set_contact_share();
+  void add_local_load(Vec nodal); // and clears it
   Vec plane_lift = nullptr, fixed_lift = nullptr; // per unit plane potential, and of the other electrodes
   std::vector<std::size_t> node_offsets, node_entries;
 };

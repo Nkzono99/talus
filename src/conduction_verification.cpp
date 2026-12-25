@@ -162,13 +162,13 @@ double spreading_wave(int n, MPI_Comm comm) {
 
 // A floating body under a leaky coat. All of its field lines pass the coat, so that its charge
 // decays by the relaxation time of the coat on any mesh, and moves to the outer surface.
-Mesh coated_body(int n, MPI_Comm comm, bool free_space = false) {
+Mesh coated_body(int n, MPI_Comm comm, bool free_space = false, bool half = false) {
   return make_mesh(shell, n, [&](RawMesh &raw) {
     if (free_space) mark_free_space_boundary(raw);
     for (auto &c : raw.cells) {
       V3 x{};
       for (auto v : c.v) x = x + .25 * raw.points[v];
-      if (norm(x) < 1.45) c.material = 2;
+      if (norm(x) < 1.45 && (!half || x[2] < 0)) c.material = 2;
     }
   }, {{}, {12}, {}}, comm);
 }
@@ -207,10 +207,80 @@ void leaking_body(MPI_Comm comm, bool free_space) {
   if (m.rank == 0) std::cout << "PASS leaking_body free_space=" << free_space << " error=" << error << '\n';
 }
 
-// Particles, a coated body and leakage together: the charge balance of every step, and the same
-// run continued from a checkpoint.
+// A steady current onto a dielectric whose surface meets metal: a body with a coat on one half, or the
+// electrodes at both ends of a column. The field in the dielectric becomes steady, so that the metal in
+// the end takes the share of the current that it would take if the dielectric were a conductor too,
+// and the charge at the nodes that both share stops growing.
+void contact_line(MPI_Comm comm, bool body) {
+  const double current = .3, dt = .5;
+  const auto m = body ? coated_body(4, comm, false, true) : make_mesh(plasma_box, 4, [](RawMesh &raw) {
+    for (auto &c : raw.cells) {
+      double x = 0;
+      for (auto v : c.v) x += raw.points[v][0] / 4;
+      if (x < .5) c.material = 2;
+    }
+  }, {}, comm);
+  auto options = leaky(.4, .1, dt);
+  if (body) options.floating = {{12, 0.}};
+  Physics model;
+  model.species = {Species{}};
+  model.species[0].name = "electron";
+  model.species[0].ppc = 0;
+  model.floating = options.floating;
+  const auto metal = [&](const ParticleSet &p) {
+    return body ? p.body_charges().at(12) : global_sum(p.electrode_charge, comm);
+  };
+  const auto shared = [&](const ParticleSet &p) { // charge of particles at the nodes on the metal
+    double sum = 0;
+    for (std::size_t ci = 0; ci < m.cells.size(); ++ci)
+      for (int i = 0; i < 4; ++i) {
+        const auto &x = m.cells[ci].x[i];
+        if (body ? norm(x) < 1 + 1e-9 : std::min(x[2], 1 - x[2]) < 1e-9)
+          for (int face = 0; face < 4; ++face) sum += p.surface[ci][face][i];
+      }
+    return global_sum(sum, comm);
+  };
+  options.conductivity = {1e8};
+  Field conductor(m, 3, {}, options);
+  ParticleSet source(m);
+  source.configure(model);
+  charge_interface(source, [&](const V3 &) { return current * dt; });
+  const auto deposit = source.surface;
+  const double added = source.surface_charge(), added_shared = shared(source);
+  step(source, conductor);
+  const double share = metal(source) / added;
+  check(added_shared > .01 * added && std::abs(shared(source)) < 1e-6 * added && share > .1,
+        "a good conductor keeps no charge at its contact", comm);
+  options.conductivity = {.4};
+  Field f(m, 3, {}, options);
+  ParticleSet p(m);
+  p.configure(model);
+  double error = 0, charge = 0, held = 0, rate = 0, growth = 0;
+  for (int n = 1; n <= 200; ++n) {
+    for (std::size_t ci = 0; ci < m.cells.size(); ++ci)
+      for (int face = 0; face < 4; ++face)
+        for (int i = 0; i < 4; ++i) p.surface[ci][face][i] += deposit[ci][face][i];
+    step(p, f);
+    rate = metal(p) - charge;
+    charge += rate;
+    growth = shared(p) - held;
+    held += growth;
+    error = finite_max(error, std::abs((p.surface_charge() + (body ? 0 : charge)) / (n * added) - 1));
+    error = finite_max(error, std::abs(f.load_sum() - p.surface_charge()) / (n * added));
+  }
+  check(global_max(error, comm) < 1e-11, "charge balance with a contact line", comm);
+  check(held > 0 && std::abs(growth) < 1e-6 * added, "steady charge on a contact line", comm);
+  check(close(rate / added, share, 1e-5), "steady current through a contact line", comm);
+  error = global_max(error, comm);
+  if (m.rank == 0)
+    std::cout << "PASS contact_line body=" << body << " share=" << share << " rate=" << rate / added - share
+              << " growth=" << growth / added << " balance=" << error << '\n';
+}
+
+// Particles, a body with a coat on one half and leakage together: the charge balance of every step,
+// and the same run continued from a checkpoint.
 void checkpoint(MPI_Comm comm, const std::string &directory) {
-  const auto m = coated_body(4, comm);
+  const auto m = coated_body(4, comm, false, true);
   RunState state;
   state.dt = .02;
   state.epsilon = 3;
@@ -319,6 +389,8 @@ void verify_conduction(MPI_Comm comm, const std::string &directory) {
   check(fine < .025 && coarse / fine > 3.3, "second-order spreading of a surface charge", comm);
   leaking_body(comm, false);
   leaking_body(comm, true);
+  contact_line(comm, true);
+  contact_line(comm, false);
   checkpoint(comm, directory);
   if (rank == 0) std::cout << "CONDUCTION VERIFICATIONS PASSED\n";
 }
