@@ -150,7 +150,7 @@ mpiexec -n 2 talus -restart runs/first/state_00000100.h5 -steps 400 -o runs/seco
 
 次の場合は、続けずにエラーで止まる。
 
-- 電荷の収支か Poisson の残差が許容を超えた、Poisson が収束しなかった
+- 電荷の収支が許容を超えた、Poisson が収束しなかった
 - 粒子の行き先のセルが見つからなかった
 - 使われない option や、知らないキーがある
 - 格子がつながっていない、外側の面に番号が無い、固定電位が食い違う
