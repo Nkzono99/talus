@@ -26,7 +26,7 @@
 | 文書 | 内容 |
 |---|---|
 | [design.md](design.md) | 解いている式、離散化、粒子の追跡、並列、乱数 |
-| [validation.md](validation.md) | 解析解との比較と、確かめていない範囲 |
+| [validation.md](validation.md) | 解析解やほかのコードとの比較と、確かめていない範囲 |
 | [manuscript/](manuscript/README.md) | 物理モデルと数値手法の技術書（LaTeX） |
 
 ## 大きな計算
