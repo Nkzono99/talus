@@ -1,6 +1,7 @@
 #include "run_report.hpp"
 #include "talus/options.hpp"
 #include "talus/parallel.hpp"
+#include "talus/memory_policy.hpp"
 #include "talus/particle_kernels.hpp"
 #include <cstring>
 #include <filesystem>
@@ -241,6 +242,7 @@ void write_run_config(const Run &run, const CaseArguments &case_args, const std:
          << "\nbalance_walk_weight=" << o.balance.walk_weight << "\nbalance_threshold=" << o.balance.threshold
          << "\nhalo_layers=" << mesh.halo_layers << "\nbalance_min_improvement=" << o.balance.min_improvement
          << "\nparticle_sort_every=" << o.particle_sort_every << "\nparticle_kernels=" << kernel_name()
+         << "\npages_can_move=" << pages_can_move()
          << "\npoisson_solver=" << run.field.solver_name() << '\n'
          << resolution;
   config.close();

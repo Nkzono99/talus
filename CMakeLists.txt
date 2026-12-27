@@ -57,6 +57,7 @@ add_library(talus_core
   src/field.cpp
   src/free_space.cpp
   src/log_files.cpp
+  src/memory_policy.cpp
   src/mesh.cpp
   src/models.cpp
   src/multigrid.cpp

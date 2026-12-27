@@ -1,5 +1,6 @@
 #include "run_options.hpp"
 #include "simulation.hpp"
+#include "talus/memory_policy.hpp"
 #include "talus/options.hpp"
 #include "talus/parallel.hpp"
 #include <iostream>
@@ -38,6 +39,7 @@ void run(ps::CaseArguments &case_args, ps::DataExport &data_export, int rank, in
 
 int main(int argc, char **argv) {
   ps::DataExport data_export(argc, argv);
+  ps::keep_pages_in_place(); // before MPI starts threads, and not for the receiving programs, which inherit it
   ps::MpiRuntime runtime(argc, argv);
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
