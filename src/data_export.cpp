@@ -346,6 +346,10 @@ void DataExport::define(const Mesh &mesh, int step, double time) {
   for (const auto &input : inputs) {
     const auto wanted = *input.axis ? by_node(input.units) : Link::grid(3, 0, 3, "", input.units);
     check(cotocoa_define_input(link->context, input.name, &wanted, &error), error);
+    // take leaves components that are not selected at zero. A potential has to be given at all nodes.
+    std::int64_t first[3], count[3];
+    check(cotocoa_input_range(link->context, input.name, first, count, &error), error);
+    require(!*input.axis || count[0] == 0 || count[0] == mesh.global_nodes, whole_potential);
   }
   link->potential.resize(mesh.owned_nodes);
   link->defined = true;

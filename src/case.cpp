@@ -415,6 +415,8 @@ void CaseConfig::require_external_fields(const std::map<std::string,std::string>
   for(const auto &input:*inputs) {
     auto to=toml::node_view<const toml::node>(input)["to"].value_or(std::string());
     if(to.rfind("talus.",0)==0)to.erase(0,6);
+    const auto selection=toml::node_view<const toml::node>(input)["selection"].as_table();
+    require(to!="potential"||!selection||selection->empty(),whole_potential);
     require(to!="e0"||floating==options.end()||floating->second.empty(),"[export] e0: floating conductors cannot respond to a uniform external field; give its potential instead (to = \"potential\")");
     require((to!="e0"&&to!="potential")||!sheath,"[export] "+to+": the outer sheath knows no external electric field");
   }
