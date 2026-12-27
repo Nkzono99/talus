@@ -38,7 +38,7 @@ public:
   // To be called before the first push of a step. Collective the first time and for a new communicator. A target of
   // a rank has this rank among its sources, and the same holds for the near ones.
   void connect(const FlightNeighbors &, MPI_Comm);
-  // Queues a particle: its record and more() further ones.
+  // Queues a particle for one of the targets: its record and more() further ones.
   void push(const Parcel *records, int destination);
   bool empty() const;
   // Hands over what is queued.
@@ -99,7 +99,7 @@ private:
   std::vector<Lane> lanes_;                    // of this rank
   std::vector<int> relays_;                    // places of the ranks with lanes
   std::vector<int> way_;                       // by rank, in the first exchange: a queue, or one of these
-  static constexpr int beside = -1, afterwards = -2;
+  static constexpr int beside = -1, afterwards = -2, nowhere = -3;
   std::vector<int> beside_sources_;            // places
   std::vector<int> message_targets_, message_sources_;
   std::vector<MessageBuffer<Parcel>> queues_;  // by message target

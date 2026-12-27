@@ -148,6 +148,7 @@ private:
   struct Corner { int load, corner; };
   struct LoadedCells {
     struct Cell { int load; std::array<int, 4> node; };
+    std::array<std::size_t, 3> made_for{}; // so many cells, tagged cells and nodes
     std::vector<Cell> cells;
     std::vector<std::size_t> offset; // by node, of the corners
     std::vector<Corner> corners;

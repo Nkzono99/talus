@@ -50,12 +50,11 @@ void FlightExchange::connect(const FlightNeighbors &neighbors, MPI_Comm comm) {
     std::sort(relays_.begin(), relays_.end());
   }
   neighbors_ = neighbors;
-  way_.assign(map_->node_of.size(), afterwards);
+  way_.assign(map_->node_of.size(), nowhere);
   beside_sources_.clear();
   message_targets_.clear();
   message_sources_.clear();
-  for (int rank : neighbors.targets)
-    if (map_->node_of.at(rank) == map_->node) way_[rank] = beside;
+  for (int rank : neighbors.targets) way_[rank] = map_->node_of.at(rank) == map_->node ? beside : afterwards;
   for (int rank : neighbors.near_targets)
     if (map_->node_of.at(rank) != map_->node) {
       way_[rank] = static_cast<int>(message_targets_.size());
@@ -146,7 +145,8 @@ void FlightExchange::post(Box &box, std::uint64_t round) {
   for (int reader = 0; reader < readers(); ++reader) slip[reader].round.store(round, std::memory_order_release);
 }
 void FlightExchange::push(const Parcel *records, int destination) {
-  require(destination >= 0 && static_cast<std::size_t>(destination) < way_.size(), "Invalid destination of a flight");
+  require(destination >= 0 && static_cast<std::size_t>(destination) < way_.size() && way_[destination] != nowhere,
+          "A flight to a rank that is no neighbor");
   const int way = started_ ? afterwards : way_[destination];
   if (way >= 0) {
     queues_[way].insert(queues_[way].end(), records, records + 1 + records->more());

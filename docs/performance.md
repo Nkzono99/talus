@@ -13,13 +13,14 @@
 
 | 四面体 | 32 rank | 112 rank（1 ノード） | 448 rank（4 ノード） |
 |---:|---:|---:|---:|
-| 12 万 | 22 ms | 8.9 ms | 4.5 ms |
-| 25 万 | 18 ms | 7.3 ms | 4.4 ms |
-| 79 万 | 34 ms | 12.2 ms | 5.1 ms |
+| 12 万 | 21 ms | 7.2 ms | 2.9 ms |
+| 25 万 | 17 ms | 5.7 ms | 2.4 ms |
+| 79 万 | 32 ms | 10.1 ms | 3.9 ms |
 
 再開から 500 step の後半を、20 step ごとの平均の中央値で表した。`cases/production.opts` と `particles.sort_every = 10` を使っている。
-25 万セルの 112 rank では、粒子の飛翔（加速と電荷の割り付けを含む）が 3.2 ms、移送とその待ちが 1.5 ms、Poisson が 1.1 ms を占める。
-448 rank では 1 rank の粒子が 2.4 万個になり、Poisson、通信、最も遅い rank を待つ時間が 4 分の 3 を占める。
+25 万セルの 112 rank では、粒子の飛翔（加速と電荷の割り付けを含む）が 3.3 ms、移送とその待ちが 0.9 ms、Poisson が 0.9 ms を占める。
+448 rank では 1 rank の粒子が 2.4 万個になり、Poisson が 0.7 ms、移送とその待ちが 0.6 ms で、合わせて半分を超える。
+格子を 200 万セル、粒子を 8000 万個にした同じ計算は、448 rank で 18 ms、896 rank（8 ノード）で 11 ms だった。
 始めの 100 step ほどは、担当の区間がまだ落ち着かず、これより遅い。ノードを共有する計算機では、同じ設定でも数割変わる。版や設定を比べるときは、同じ job の中で交互に流す。
 
 ## rank と thread
@@ -34,7 +35,8 @@ OMP_NUM_THREADS=1 srun --mpi=pmi2 talus -case case.toml -options_file cases/prod
 OMP_NUM_THREADS=4 OMP_PLACES=cores OMP_PROC_BIND=close mpiexec -n 2 talus -case case.toml -o runs/hybrid
 ```
 
-同じノードの rank どうしは、粒子、電荷、電位を共有メモリで受け渡す。番号の近い rank は担当の区間も近いので、番号の順にノードへ詰めて置く（Slurm の `srun` の既定）。
+同じノードの rank どうしは、粒子、電荷、電位を MPI の共有メモリ（Linux では `/dev/shm`）で受け渡す。Poisson を PETSc で解くときも使う。
+番号の近い rank は担当の区間も近いので、番号の順にノードへ詰めて置く（Slurm の `srun` の既定）。
 
 rank はコアに固定する（`srun` は固定する）。1 コアに 2 つの hardware thread がある CPU では、使っていないほうが深く眠ると、コアがメモリを読む速さが
 3 分の 2 ほどに落ちることがある。計算の間、各 rank の補助の thread が、割り当てられた hardware thread を 0.1 秒ごとに起こして、これを防ぐ。
@@ -42,7 +44,7 @@ rank はコアに固定する（`srun` は固定する）。1 コアに 2 つの
 Linux は、メモリのページを使っている CPU の近くへ自動で移そうとする（`kernel.numa_balancing`）。だれが使っているかを調べるためにページへのアクセスを時々止めるので、
 1 つの rank が 1〜3 ms 止まり、ほかの rank がそれを待つ。上の表の計算では、1 step が 112 rank で 4〜11%、448 rank で 0〜7% 延びた。rank の CPU がすべて 1 つの NUMA node にあれば、
 TALUS は始めに自分のメモリ方針を「近くに置く」（`numactl -l` と同じ）にして、これを避ける。方針を自分で指定した（`numactl`）ときは変えない。
-`run_config.txt` の `pages_can_move` が 1 なら、ページが移されることがある。
+`run_config.txt` の `pages_can_move` が 1 なら、ページが移されることがある（container などで方針を調べられないときも 1）。
 
 ## Poisson の設定
 
@@ -57,7 +59,7 @@ pc_gamg_threshold = 0.02
 pc_gamg_aggressive_coarsening = 2
 ```
 
-- 上の表の 79 万セル・112 rank では、`ksp_rtol` を 1e-11 から 1e-8 にすると、反復が 9.0 回から 5.5 回、1 step の Poisson の時間が 2.1 ms から 1.6 ms になる
+- 上の表の 79 万セル・112 rank では、`ksp_rtol` を 1e-11 から 1e-8 にすると、反復が 9.0 回から 5.5 回、1 step の Poisson の時間が 1.6 ms から 1.1 ms になる
 - `ksp_rtol = 1e-8` での電位は、誘電体の例で 1e-11 の解と相対 1e-9 で一致した。形が大きく違う計算では、電位と `charge_defect` を確かめて使う
 - 前の step の解から反復を始める。それより前の解も使う初期推定（`-ksp_guess_type`）は、再開した計算がビット単位で続かなくなるので使わない
 - 自由空間境界の反復は `[solver.exterior]` で別に設定する

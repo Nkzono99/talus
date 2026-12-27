@@ -259,6 +259,8 @@ static_assert(offsetof(UnderWay, wall) <= sizeof(Parcel) && sizeof(UnderWay) <= 
 void ParticleSet::send(const Flight &p, const ParticleWallState *wall, int rank) {
   std::array<Parcel, 3> records;
   const int more = wall ? 2 : p.remaining > 0 ? 1 : 0;
+  require(more > 0 || p.remaining == 0, "A particle at rest has no time left");
+  require(p.cell >= 0 && p.cell < (1 << ParticleStore::cell_bits), "Invalid particle cell");
   auto &first = records[0];
   first.x = p.x;
   first.v = p.v;

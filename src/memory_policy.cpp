@@ -1,4 +1,5 @@
 #include "talus/memory_policy.hpp"
+#include <cerrno>
 #include <string>
 #ifdef __linux__
 #include <linux/mempolicy.h>
@@ -36,7 +37,9 @@ void keep_pages_in_place() {
 }
 bool pages_can_move() {
   int policy = MPOL_DEFAULT;
-  return syscall(SYS_get_mempolicy, &policy, nullptr, 0, nullptr, 0) == 0 && policy == MPOL_DEFAULT;
+  // A container may refuse the question. Without memory nodes the kernel does not know it.
+  if (syscall(SYS_get_mempolicy, &policy, nullptr, 0, nullptr, 0) != 0) return errno != ENOSYS;
+  return policy == MPOL_DEFAULT;
 }
 #else
 void keep_pages_in_place() {}

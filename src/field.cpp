@@ -538,6 +538,7 @@ void Field::add(const Cell &c, const std::array<double, 4> &q, bool volume) {
 // number: of the load of a cell, or nothing for a cell that is left out.
 template <class Number> Field::LoadedCells Field::loaded_cells(Number number) const {
   LoadedCells found;
+  found.made_for = {mesh.cells.size(), mesh.tagged_cells.size(), mesh.nodes.size()};
   for (std::size_t c = 0; c < mesh.cells.size(); ++c)
     if (const auto load = number(c)) found.cells.push_back({mpi_count(*load), mesh.cells[c].node});
   if (thread_count() == 1) return found;
@@ -554,7 +555,8 @@ template <class Number> Field::LoadedCells Field::loaded_cells(Number number) co
 // Each node gets the loads in the order of the cells. One thread can go through the cells themselves, whose loads
 // then come one after the other from memory.
 template <class Load> void Field::add_loads(const LoadedCells &loaded, Vec local, Load load) const {
-  require(potential.size() == mesh.nodes.size(), "Refresh the field mesh after changing mesh topology");
+  require(loaded.made_for == std::array{mesh.cells.size(), mesh.tagged_cells.size(), mesh.nodes.size()},
+          "Refresh the field mesh after changing mesh topology");
   PetscScalar *values;
   PS_PETSC(VecGetArray(local, &values));
   if (loaded.offset.empty())

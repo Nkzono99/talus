@@ -246,3 +246,7 @@ one("C08", "the longest times of a step added up over the ranks", "src/run_repor
 one("C09", "one corner of a cell gets all its charge", "src/field.cpp", "values[cell.node[i]] += q[i];", "values[cell.node[0]] += q[i];", "verify")
 one("C10", "several threads take the charge of the wrong corner", "src/field.cpp", "= {cell.load, i};", "= {cell.load, 3 - i};", "hybrid")
 one("C11", "the sums at the nodes miss the shares of other nodes", "src/row_exchange.cpp", "  if (map_->node == home_) {\n    add(own_sums_.data());", "  if (map_->node == home_) {\n    std::copy(sums_.begin(), sums_.end(), own_sums_.begin());", "exchange")
+one("C12", "shares written again while others still read them", "src/row_exchange.cpp", "  team_->barrier(); // others may still be reading what this rank gave\n", "", "exchange")
+one("C13", "late flights written over those of the turn before", "include/talus/flight_exchange.hpp", "return boxes_[turns + turn_ % 2];", "return boxes_[turns];", "exchange")
+MUTANTS["C13"]["edits"] += [("src/flight_exchange.cpp", "  empty_box(boxes_[turns + (turn_ + 1) % 2]);\n", ""), ("src/flight_exchange.cpp", "  return {static_cast<std::uint64_t>(sums[0]), sums[1] > 0};\n", "  empty_box(late());\n  return {static_cast<std::uint64_t>(sums[0]), sums[1] > 0};\n")]
+one("C14", "a flight for a rank that is no neighbor goes on", "src/flight_exchange.cpp", " && way_[destination] != nowhere,", ",", "exchange")
