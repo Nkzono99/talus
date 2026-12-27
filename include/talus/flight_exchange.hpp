@@ -28,7 +28,7 @@ struct alignas(32) Parcel : ParticleStore::Row {
 // and everything after the first exchange. It takes a few messages from each node to each other one, which also
 // say what is left on that node. No other global step is needed to find the end.
 //
-// The records arrive in an order that depends only on the pushes and on which ranks share a node.
+// The records arrive in an order that depends only on what has been pushed so far and on which ranks share a node.
 class FlightExchange {
 public:
   struct Left {
@@ -43,7 +43,8 @@ public:
   bool empty() const;
   // Hands over what is queued.
   void start();
-  // Calls take(const Parcel *records) for each particle that arrives.
+  // Calls take(const Parcel *records) for each particle that arrives. It must not push: those that go on wait until
+  // all have arrived.
   template <class Take> void receive(Take take);
   // Returns when this rank's messages have arrived.
   void complete();

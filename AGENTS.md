@@ -15,11 +15,12 @@ Poisson 方程式を解き、誘電体と浮遊導体の表面にたまる電荷
 | `src/outer_sheath.cpp`、`sheath_bridge.f90` | 箱の上端と外側の 1 次元シースの接合。外側は sheath-model（`TALUS_SHEATH_MODEL`）が解く |
 | `src/field.cpp`、`exterior.cpp` | 剛性行列、PETSc の解法、浮遊導体、誘電体の漏れ電流、自由空間境界 |
 | `src/node_solver.cpp`、`multigrid.cpp`、`sparse_kernels.cpp`、`node_team.cpp` | 複数の rank のときの Poisson の解法。反復、粗い格子、行列の積、共有メモリ |
+| `src/flight_exchange.cpp`、`row_exchange.cpp` | rank の間の、粒子の移送と節点の値の受け渡し。ノードの中は共有メモリ、間は MPI |
 | `src/mesh.cpp`、`distributed_mesh.cpp`、`balance.cpp` | 格子、Morton 順の分割、負荷分散 |
 | `src/main.cpp`、`run_options.cpp` | 入口、オプションの読み取りと使われないオプションの検査 |
 | `src/simulation.cpp`、`run_report.cpp` | 準備と時間ループ、設定・診断の CSV・まとめの出力 |
 | `src/state_io.cpp`、`state_file.cpp`、`xdmf.cpp` | checkpoint の中身、並列 HDF5 の読み書き、ParaView 用の目録 |
-| `src/log_files.cpp`、`core_waker.cpp` | 診断の CSV を裏のスレッドで書く、使っていない側の hardware thread を眠らせない |
+| `src/log_files.cpp`、`core_waker.cpp`、`memory_policy.cpp` | 診断の CSV を裏のスレッドで書く、使っていない側の hardware thread を眠らせない、メモリのページを動かさせない |
 | `src/data_export.cpp` | `[export]`。計算中の値を CoToCoA（`TALUS_COTOCOA`）で別のプログラムへ送り、外部の電場・磁場を受け取る |
 | `src/verification_modes.cpp`、`*_verification.cpp`、`tests/` | 組込の検証と CTest。本体と同じ関数を使う |
 | `include/talus/options.def` | 全オプションの登録。変えたら `python3 scripts/generate_case_reference.py` |

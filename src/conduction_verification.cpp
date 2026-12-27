@@ -376,6 +376,8 @@ void checkpoint(MPI_Comm comm, const std::string &directory) {
   q.configure(restored.physics);
   restore_state(path, q, g);
   check(q.surface_charge() == p.surface_charge() || m.size > 1, "charge of the dielectrics after a restart", comm);
+  q.deposit(g); // as at the start of a run, whose first record comes before a solve
+  check(std::abs(g.load_sum() - q.plasma_charge() - q.surface_charge()) < 1e-11, "charge of the nodes after a restart", comm);
   advance(p, f, 41, 120);
   advance(q, g, 41, 120);
   double difference = std::abs(p.body_charges().at(12) - q.body_charges().at(12));

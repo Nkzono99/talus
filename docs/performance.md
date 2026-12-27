@@ -34,7 +34,9 @@ OMP_NUM_THREADS=1 srun --mpi=pmi2 talus -case case.toml -options_file cases/prod
 OMP_NUM_THREADS=4 OMP_PLACES=cores OMP_PROC_BIND=close mpiexec -n 2 talus -case case.toml -o runs/hybrid
 ```
 
-rank はコアに固定する（Slurm の `srun` は固定する）。1 コアに 2 つの hardware thread がある CPU では、使っていないほうが深く眠ると、コアがメモリを読む速さが
+同じノードの rank どうしは、粒子、電荷、電位を共有メモリで受け渡す。番号の近い rank は担当の区間も近いので、番号の順にノードへ詰めて置く（Slurm の `srun` の既定）。
+
+rank はコアに固定する（`srun` は固定する）。1 コアに 2 つの hardware thread がある CPU では、使っていないほうが深く眠ると、コアがメモリを読む速さが
 3 分の 2 ほどに落ちることがある。計算の間、各 rank の補助の thread が、割り当てられた hardware thread を 0.1 秒ごとに起こして、これを防ぐ。
 
 Linux は、メモリのページを使っている CPU の近くへ自動で移そうとする（`kernel.numa_balancing`）。だれが使っているかを調べるためにページへのアクセスを時々止めるので、
@@ -91,8 +93,8 @@ pc_gamg_aggressive_coarsening = 2
 `summary.txt` に、飛翔、移送、割り付け、Poisson などの段階ごとの時間（rank の平均と最大）が出る。`output.phase_every = 100` で、100 step ごとの内訳を `phases.csv` に書く。
 時間だけを測るときは `output.format = "none"` で state の書き出しを省ける。
 
-通信の待ち時間は、待っていた段階に入る。`exchange` は粒子の移送とその待ち、`assemble` は節点の電荷の足し合わせ、`poisson` は解く時間と電位の受け渡し、
-`other` はどの段階でもない時間である。
+通信の待ち時間は、待っていた段階に入る。`exchange` は粒子の移送と、ログに書く値の集計。最も遅い rank を待つ時間は、ほとんどここに出る。`poisson` は電荷を集めて解き、
+電位を配る時間、`assemble` は表面の値や時間平均を節点で足し合わせる時間、`other` はどの段階でもない時間である。
 
 ## メモリと大きさの上限
 

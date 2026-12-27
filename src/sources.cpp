@@ -111,7 +111,7 @@ void ParticleSet::refresh_mesh() {
   source_cells.push_back(source_faces.size());
 }
 Particle ParticleSet::create_particle(int ci, int si, const V3 &x, const V3 &v, double weight) {
-  const auto &s = physics.species.at(si);
+  require(si >= 0 && static_cast<std::size_t>(si) < physics.species.size(), "Unknown particle species");
   auto &counter = birth_counter.at(ci);
   require(counter < (std::uint64_t{1} << 32), "Cell exhausted its 32-bit particle birth counter");
   Particle p;
