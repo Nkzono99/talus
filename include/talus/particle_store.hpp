@@ -85,6 +85,8 @@ public:
 
   void reserve(std::size_t);
   void clear() { *this = {}; }
+  // So many new particles instead of the present ones; set then fills in each, on any thread.
+  void resize(std::size_t);
   void push_back(const Particle &);
   // The particle with this tag has left. It disappears with the next keep.
   void release(std::uint64_t tag) { unused_.push_back(record_of(tag)); }
@@ -119,7 +121,7 @@ public:
     }
   }
   std::vector<Particle> list() const;
-  void assign(const std::vector<Particle> &);
+  void assign(const std::vector<Particle> &); // end_kick stays as it is
 
 private:
   std::size_t size_ = 0, capacity_ = 0;

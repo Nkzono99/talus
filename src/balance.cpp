@@ -165,7 +165,6 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   if (peak >= result.before.max_work * (1 - options.min_improvement))
     return finish();
 
-  if (particles.unfinished) particles.finish_step_share(field); // the field of a cell stays behind
   particles.crossings.resize(mesh.cells.size());
   std::vector<std::vector<CellPacket>> outgoing_cells(mesh.size);
   std::vector<CellPacket> retained_cells;
@@ -184,7 +183,7 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   }
   std::vector<std::vector<Particle>> outgoing_particles(mesh.size);
   std::vector<Particle> retained_particles;
-  for (auto p : particles.particles.list()) {
+  for (auto p : particles.particles) {
     const auto order = mesh.cells.at(p.cell).order;
     const int destination = owner(cuts, order);
     p.cell = static_cast<int>(order - cuts[destination]);

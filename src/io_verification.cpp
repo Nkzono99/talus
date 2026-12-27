@@ -50,9 +50,9 @@ void equivalent(const ParticleSet &a, const Field &af, const ParticleSet &b, con
                 bool exact) {
   check(a.particles.size() == b.particles.size() && a.birth_counter == b.birth_counter,
         "particle count and persistent birth counter", a.mesh.comm);
-  std::map<std::uint64_t, const Particle *> lookup;
+  std::map<std::uint64_t, Particle> lookup;
   for (const auto &p : a.particles)
-    lookup.emplace(p.id, &p);
+    lookup.emplace(p.id, p);
   bool okay = true;
   double error = 0;
   for (const auto &p : b.particles) {
@@ -61,7 +61,7 @@ void equivalent(const ParticleSet &a, const Field &af, const ParticleSet &b, con
       okay = false;
       continue;
     }
-    const auto &q = *found->second;
+    const auto &q = found->second;
     okay = okay && p.random_state == q.random_state && p.species == q.species &&
            p.weight == q.weight && b.charge(p) == a.charge(q) && b.mass(p) == a.mass(q);
     error = finite_max(error, norm(p.x - q.x) + norm(p.v - q.v));

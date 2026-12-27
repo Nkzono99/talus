@@ -8,6 +8,7 @@
 #include "particle_store.hpp"
 
 namespace ps {
+static_assert(most_species == 1 << ParticleStore::species_bits, "A tag has room for every species");
 // A particle between two surface events or ranks also carries the electric field
 // of the cell where its segment began, which its end velocity depends on.
 struct Flight : Particle {

@@ -157,7 +157,7 @@ void ParticleSet::initialize(Physics model) {
     require(offsets[ci + 1] - offsets[ci] < (std::uint64_t{1} << 32),
             "Initial loading exhausts cell particle IDs");
   }
-  std::vector<Particle> loaded(offsets.back());
+  particles.resize(offsets.back());
   parallel_for(mesh.cells.size(), [&](std::size_t ci) {
     const auto &c = mesh.cells[ci];
     if (c.material != 1)
@@ -179,13 +179,11 @@ void ParticleSet::initialize(Physics model) {
         const auto &s = physics.species[si];
         if (j >= counts[ci][si])
           continue;
-        loaded[next++] = create_particle(static_cast<int>(ci), static_cast<int>(si), x,
-                                            maxwell_velocity(s, rng), physics.equal_weight
-                                                ? s.macro_weight : s.density * c.volume / s.ppc);
+        particles.set(next++, create_particle(static_cast<int>(ci), static_cast<int>(si), x, maxwell_velocity(s, rng),
+                                              physics.equal_weight ? s.macro_weight : s.density * c.volume / s.ppc));
       }
     }
   });
-  particles.assign(loaded);
 }
 double ParticleSet::surface_transfer(int ci, int face, const V3 &x, double carried) {
   const auto &c = mesh.cells.at(ci);

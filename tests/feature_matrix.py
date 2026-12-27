@@ -7,7 +7,7 @@ pair of feature levels. A pair that does not work together shows up as a differe
 of the same physics, so no reference values are stored:
 
   restart   stop at an odd step and continue: every number of the state and of the logs, to the last bit
-  scalar    -particle_simd false: to the last bit
+  scalar    -particle_simd false, and a state after every step: to the last bit
   threads   2 threads: to round-off
   ranks     another number of ranks: to round-off
 
@@ -294,7 +294,7 @@ def check_row(row, run, directory, checks, ranks):
         same_logs(directory / "whole", rest, exact)
 
     def scalar():
-        other = run([*arguments, "-particle_simd", "false"], directory / "scalar")
+        other = run([*arguments, "-particle_simd", "false", "-output_every", "1"], directory / "scalar")
         same(whole, state(other))
         same_logs(directory / "whole", other, exact, start=0)
 

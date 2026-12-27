@@ -428,6 +428,22 @@ void kernel_agreement(MPI_Comm comm) {
       check(same(a.sums, b.sums), (name + "sum charge and energy as the scalar code"), comm);
     }
   }
+  // What is born takes another way through drift than what was at rest; both count the cells that they crossed.
+  std::vector<int> counted[2];
+  for (const bool born : {false, true}) {
+    ParticleSet p(m);
+    p.initialize(5, 1, 25, .2, 17);
+    if (born) {
+      for (const auto &a : p.particles) {
+        p.born.emplace_back(a, V3{});
+        p.born.back().remaining = .06;
+      }
+      p.particles.clear();
+    }
+    p.drift(.06);
+    counted[born] = p.crossings;
+  }
+  check(counted[0] == counted[1], "births and particles at rest count the crossed cells alike", comm);
   check(global_sum(static_cast<double>(crossings), comm) > 0 && global_sum(static_cast<double>(hits), comm) > 0 &&
             (m.size == 1 || global_sum(static_cast<double>(migrations), comm) > 0),
         "kernel comparison exercised crossings, walls and migration", comm);

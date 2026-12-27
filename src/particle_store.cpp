@@ -92,9 +92,18 @@ std::vector<Particle> ParticleStore::list() const {
   for (const auto &p : *this) all.push_back(p);
   return all;
 }
-void ParticleStore::assign(const std::vector<Particle> &all) {
+void ParticleStore::resize(std::size_t n) {
+  require(n <= std::size_t{1} << record_bits, "Too many particles on one rank");
+  const double kick = end_kick;
   clear();
-  reserve(all.size());
-  for (const auto &p : all) push_back(p);
+  end_kick = kick;
+  reserve(n);
+  records_.resize(n);
+  parallel_for(n, [&](std::size_t i) { tag[i] = std::uint64_t{i} << (64 - record_bits); });
+  size_ = n;
+}
+void ParticleStore::assign(const std::vector<Particle> &all) {
+  resize(all.size());
+  parallel_for(all.size(), [&](std::size_t i) { set(i, all[i]); });
 }
 } // namespace ps
