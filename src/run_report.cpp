@@ -321,6 +321,39 @@ void write_summary(const Run &run) {
             << " work_imbalance=" << load.work_imbalance << "; output=" << run.options.output << '\n';
 }
 
+void measure(const Run &run, StepRecord &now) {
+  const auto &p = run.particles;
+  const auto &field = run.field;
+  auto &sums = now.sums;
+  sums.particles = static_cast<double>(p.particles.size());
+  sums.surface_charge = p.surface_charge_share();
+  sums.electrode_charge = p.electrode_charge;
+  sums.external_charge = p.external_charge;
+  sums.deposited_charge = field.load_share();
+  sums.field_energy = field.energy_share();
+  sums.absorbed_energy = p.absorbed_energy;
+  sums.external_energy = p.external_energy;
+  sums.emitted_energy = p.emitted_energy;
+  sums.reflection_heat = p.reflection_heat;
+  sums.sliding_heat = p.sliding_heat;
+  sums.surface_hops = static_cast<double>(p.surface_hops);
+  sums.surface_slides = static_cast<double>(p.surface_slides);
+  sums.weight_splits = static_cast<double>(p.weight_splits);
+  sums.weight_children = static_cast<double>(p.weight_children);
+  sums.weight_merges = static_cast<double>(p.weight_merges);
+  sums.weight_removed = static_cast<double>(p.weight_removed);
+  sums.weight_potential_change = p.weight_potential_change;
+  sums.weight_kinetic_change = p.weight_kinetic_change;
+  now.surface.assign(p.observables.sum_count(), 0);
+  p.observables.add_sums(now.surface.data());
+  now.exterior_energy = field.exterior_energy();
+  now.iterations = field.iterations;
+  now.relative_residual = field.relative_residual;
+  now.neutralizing_charge = field.neutralizing_charge;
+  now.floating_charge = field.floating_charge;
+  now.floating_potential = field.floating_potential;
+  now.reservoirs = p.reservoir_feedback;
+}
 void StepReduction::start(StepRecord next) {
   static_assert(std::is_trivially_copyable_v<StepSums> && std::is_trivially_copyable_v<StepSeconds>);
   constexpr auto width = sizeof(StepSums) / sizeof(double);

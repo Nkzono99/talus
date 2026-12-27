@@ -52,6 +52,8 @@ struct StepRecord {
   std::map<int, double> floating_charge, floating_potential;
   std::map<std::pair<int, int>, ReservoirFeedback> reservoirs;
 };
+// Fills in what follows from the state after a step: the shares of this rank, and what every rank knows.
+void measure(const Run &, StepRecord &);
 // The reduction of one step ends while the next one is computed: no rank waits for the others to
 // report. Every rank calls every function.
 class StepReduction {

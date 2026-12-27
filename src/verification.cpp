@@ -1,3 +1,4 @@
+#include "run_report.hpp"
 #include "talus/parallel.hpp"
 #include "talus/options.hpp"
 #include "talus/balance.hpp"
@@ -460,6 +461,45 @@ void coupled_pic(MPI_Comm comm, const std::string &directory) {
     std::cout << std::setprecision(17) << "pic_signature particles=" << count << " q_surface=" << q
               << " field_energy=" << u << " kinetic_energy=" << k << " defect=" << defect << '\n';
 }
+// The logs add up shares of the ranks: together they must be the whole.
+void logged_sums(MPI_Comm comm) {
+  auto m = test_mesh(4, comm, true, .08, 1.5);
+  Field f(m);
+  ParticleSet p(m);
+  p.initialize(6, 1, 100, .2, 111);
+  p.deposit(f);
+  f.solve();
+  StepRecord record;
+  for (std::uint64_t step = 1; step <= 5; ++step) {
+    p.advance_and_deposit(f, .01, step);
+    f.solve();
+    const auto finished = p.finish_step_share(f);
+    record.sums.plasma_charge = finished[0];
+    record.sums.kinetic_energy = finished[1];
+  }
+  const RunOptions options;
+  measure({options, m, f, p, 0, {}}, record);
+  record.seconds.solve = m.rank;
+  StepReduction reduction(comm);
+  reduction.start(std::move(record));
+  const auto all = reduction.finish();
+  const double count = static_cast<double>(p.count()), plasma = p.plasma_charge(), surface = p.surface_charge(),
+               electrode = global_sum(p.electrode_charge, comm), load = f.load_sum(), energy = f.energy(),
+               kinetic = p.kinetic_energy(), absorbed = global_sum(p.absorbed_energy, comm);
+  bool good = reduction.finish() == std::nullopt;
+  if (m.rank == 0) {
+    double events = 0; // the charge that has reached the surfaces since the start, by tag and species
+    for (std::size_t j = 3; j < all->surface.size(); j += 4) events += all->surface[j];
+    const auto close = [](double a, double b) { return b != 0 && std::abs(a - b) < 1e-12 * (1 + std::abs(b)); };
+    const auto &sums = all->sums;
+    good &= sums.particles == count && close(sums.plasma_charge, plasma) && close(sums.surface_charge, surface) &&
+            close(sums.electrode_charge, electrode) && close(sums.deposited_charge, load) &&
+            close(sums.field_energy, energy) && close(sums.kinetic_energy, kinetic) &&
+            close(sums.absorbed_energy, absorbed) && close(events, surface + electrode) &&
+            all->seconds.solve == m.size - 1;
+  }
+  check(good, "the logs hold the sums over the ranks", comm);
+}
 std::array<double, 5> balance_pic(MPI_Comm comm, const std::string &directory, bool enabled) {
   auto m = test_mesh(6, comm, true, .08, 1.5);
   Field f(m, 4, [](const Node &node) { return node.boundary == 10 ? -.1 : .2; });
@@ -836,6 +876,7 @@ void verify(MPI_Comm comm) {
   kernel_agreement(comm);
   charge_ledger_rounding(comm);
   coupled_pic(comm, directory);
+  logged_sums(comm);
   if (rank == 0)
     std::cout << "PASS coupled_pic_and_output\n";
   load_balancing(comm, directory);

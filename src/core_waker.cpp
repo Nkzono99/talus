@@ -1,5 +1,6 @@
 #include "talus/core_waker.hpp"
 #include "talus/parallel.hpp"
+#include <algorithm>
 #include <chrono>
 #ifdef __linux__
 #include <sched.h>
@@ -8,12 +9,15 @@
 namespace ps {
 CoreWaker::CoreWaker() {
 #ifdef __linux__
-  cpu_set_t mine;
-  CPU_ZERO(&mine);
-  if (sched_getaffinity(0, sizeof(mine), &mine)) return;
-  for (int i = 0; i < CPU_SETSIZE; ++i)
-    if (CPU_ISSET(i, &mine)) processors.push_back(i);
+  // Each thread of OpenMP may be bound to a part of what the rank has.
   const auto threads = static_cast<std::size_t>(thread_count());
+  std::vector<cpu_set_t> parts(threads);
+  parallel_for(threads, [&](std::size_t i) {
+    CPU_ZERO(&parts[i]);
+    sched_getaffinity(0, sizeof(cpu_set_t), &parts[i]);
+  }, 0);
+  for (int i = 0; i < CPU_SETSIZE; ++i)
+    if (std::any_of(parts.begin(), parts.end(), [i](const cpu_set_t &part) { return CPU_ISSET(i, &part); })) processors.push_back(i);
   if (processors.size() > threads && processors.size() <= 2 * threads) thread = background_thread([this] { run(); });
 #endif
 }

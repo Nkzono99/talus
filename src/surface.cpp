@@ -1,6 +1,7 @@
 #include "talus/surface.hpp"
 #include "talus/distributed.hpp"
 #include "talus/particles.hpp"
+#include "talus/phases.hpp"
 #include <algorithm>
 #include <iomanip>
 #include <set>
@@ -27,7 +28,7 @@ template <class F> std::vector<double> node_sum(const Field &field, F contributi
   for (std::size_t i = 0; i < count; ++i) {
     const auto ci = stencil ? (*stencil)[i] : i;
     const auto values = contribution(ci);
-    for (int k = 0; k < 4; ++k) sum[field.mesh.cells[ci].node[k]] += values[k];
+    for (int k = 0; k < 4; ++k) sum[field.first_image[field.mesh.cells[ci].node[k]]] += values[k];
   }
   field.add_shares(sum);
   return sum;
@@ -50,6 +51,7 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
   if (field.neutralizing_charge != 0) {
     double volume = 0;
     for (const auto &c : mesh.cells) volume += c.volume;
+    const PhaseScope scope(Phase::assemble);
     background_density = field.neutralizing_charge / global_sum(volume, mesh.comm);
   }
   result.flux = node_sum(field, [&](std::size_t ci) {

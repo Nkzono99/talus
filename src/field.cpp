@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <numeric>
 #include <set>
+#include <unordered_map>
 
 namespace ps {
 void configure_initial_guess(KSP solver, bool production_default) {
@@ -343,6 +344,9 @@ void Field::refresh_mesh() {
                            local_ids.data(), PETSC_COPY_VALUES, &is));
   PS_PETSC(VecScatterCreate(phi, is, local_phi, nullptr, &scatter));
   PS_PETSC(ISDestroy(&is));
+  std::unordered_map<PetscInt, int> first;
+  first_image.clear();
+  for (const auto row : local_ids) first_image.push_back(first.emplace(row, mpi_count(first_image.size())).first->second);
   node_offsets.assign(mesh.nodes.size() + 1, 0);
   for (const auto &cell : mesh.cells)
     for (int node : cell.node) ++node_offsets.at(node + 1);
@@ -574,6 +578,7 @@ void Field::add_shares(std::vector<double> &nodal) const {
   PS_PETSC(VecDestroy(&local));
 }
 std::vector<double> Field::local_values(Vec nodal) const {
+  const PhaseScope scope(Phase::assemble);
   Vec local;
   PS_PETSC(VecDuplicate(local_phi, &local));
   PS_PETSC(VecScatterBegin(scatter, nodal, local, INSERT_VALUES, SCATTER_FORWARD));
@@ -747,7 +752,10 @@ double Field::energy_share() const {
     u += gradient_cells[i].energy_weight * dot(electric[i], electric[i]);
   return u;
 }
-double Field::exterior_energy() const { return exterior ? exterior->energy(algebra_phi) : 0; }
+double Field::exterior_energy() const {
+  const PhaseScope scope(Phase::poisson);
+  return exterior ? exterior->energy(algebra_phi) : 0;
+}
 double Field::energy() const { return global_sum(energy_share(), mesh.comm) + exterior_energy(); }
 double Field::load_share() const {
   const PetscScalar *values;
