@@ -209,9 +209,9 @@
 | -balance_every | balance.every | int | 20 | none | run; restart | 確認周期（0 で無効） |
 | -balance_measured | balance.measured | bool | true | none | run; restart | 働いた時間の実測で偏りを測り、待ちの合計が前回の移送の時間を超えたら移す（false: 費用の見積もりだけで決め、同じ設定なら毎回同じ分け方にする） |
 | -halo_layers | balance.halo_layers | int | 4 | none | run; restart | 粒子の飛翔を追うために隣の rank から持つセル幾何の層数（0: rank 境界ごとに送る） |
-| -balance_cell_weight | balance.cell_weight | real | 1 | none | run; restart | セルの費用 |
+| -balance_cell_weight | balance.cell_weight | real | 4 | none | run; restart | セルの費用 |
 | -balance_particle_weight | balance.particle_weight | real | 1 | none | run; restart | 粒子の費用 |
-| -balance_walk_weight | balance.walk_weight | real | 0.7 | none | run; restart | 追加セル訪問の費用 |
+| -balance_walk_weight | balance.walk_weight | real | 2.5 | none | run; restart | 追加セル訪問の費用 |
 | -balance_threshold | balance.threshold | real | 1.05 | none | run; restart | 不均衡の下限 |
 | -balance_min_improvement | balance.min_improvement | real | 0.03 | none | run; restart | 移送に必要な改善率 |
 

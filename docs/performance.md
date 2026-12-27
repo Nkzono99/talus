@@ -13,13 +13,13 @@
 
 | 四面体 | 32 rank | 112 rank（1 ノード） | 448 rank（4 ノード） |
 |---:|---:|---:|---:|
-| 12 万 | 34 ms | 12.0 ms | 4.9 ms |
-| 25 万 | 31 ms | 11.0 ms | 5.1 ms |
-| 79 万 | 48 ms | 15.2 ms | 5.9 ms |
+| 12 万 | 22 ms | 8.9 ms | 4.5 ms |
+| 25 万 | 18 ms | 7.3 ms | 4.4 ms |
+| 79 万 | 34 ms | 12.2 ms | 5.1 ms |
 
-再開から 500 step（32 rank では 300 step）の後半を、20 step ごとの平均の中央値で表した。`cases/production.opts` と `particles.sort_every = 10` を使っている。
-25 万セルの 112 rank では、粒子の飛翔が 4.4 ms、電荷の割り付けと最後の加速が 2.8 ms、移送とその待ちが 1.3 ms、Poisson が 1.1 ms を占める。
-448 rank では 1 rank の粒子が 2.4 万個になり、通信と、最も遅い rank を待つ時間が半分を超える。
+再開から 500 step の後半を、20 step ごとの平均の中央値で表した。`cases/production.opts` と `particles.sort_every = 10` を使っている。
+25 万セルの 112 rank では、粒子の飛翔（加速と電荷の割り付けを含む）が 3.2 ms、移送とその待ちが 1.5 ms、Poisson が 1.1 ms を占める。
+448 rank では 1 rank の粒子が 2.4 万個になり、Poisson、通信、最も遅い rank を待つ時間が 4 分の 3 を占める。
 始めの 100 step ほどは、担当の区間がまだ落ち着かず、これより遅い。ノードを共有する計算機では、同じ設定でも数割変わる。版や設定を比べるときは、同じ job の中で交互に流す。
 
 ## rank と thread
@@ -56,7 +56,8 @@ pc_gamg_aggressive_coarsening = 2
 
 ## 粒子の処理
 
-- AVX-512 のある CPU では、粒子を 8 個ずつ処理する。使ったかどうかは `run_config.txt` の `particle_kernels` に出る。結果は通常の処理とビット単位で同じ
+- AVX-512 のある CPU では、粒子を 8 個ずつ処理する。使ったかどうかは `run_config.txt` の `particle_kernels` に出る。結果は通常の処理とビット単位で同じ。
+  粒子種が 8 を超える計算では 1 個ずつ処理する
 - `particles.sort_every = 10` で、10 step ごとに粒子をセルの順に並べ替える。格子が大きく、粒子が多いほど効く。既定では行わない
 - `balance.halo_layers`（既定 4）は、担当の区間の外側に写しておくセルの層の数。写しの中を飛ぶ間は通信しない
 
@@ -73,7 +74,7 @@ pc_gamg_aggressive_coarsening = 2
 | `measured` | `true` | 働いた時間で決める。`false` では、見積もった仕事量だけで決める |
 | `threshold` | 1.05 | 最大 / 平均がこれを超えたら、切り直しを考える |
 | `min_improvement` | 0.03 | 最大の仕事量がこの割合以上減るときだけ移す |
-| `cell_weight`、`particle_weight`、`walk_weight` | 1、1、0.7 | 見積もりの重み。四面体 1 つ、粒子 1 個、2 つ目以降に越えたセル 1 つ |
+| `cell_weight`、`particle_weight`、`walk_weight` | 4、1、2.5 | 見積もりの重み。四面体 1 つ、粒子 1 個、2 つ目以降に越えたセル 1 つ |
 | `initial` | `true` | 始める前にも、見積もった仕事量で行う。rank 数を変えた再開でも効く |
 
 結果は `load_balance.csv` に出る。移しても計算の答えは変わらない（丸めの差は出る）。1 つの四面体の粒子を複数の rank で分けることはできないので、
@@ -89,13 +90,14 @@ pc_gamg_aggressive_coarsening = 2
 
 ## メモリと大きさの上限
 
-`talusx lint` が、要素数、粒子数、メモリの目安を出す。粒子は 1 個 112 byte で、複数の thread を使うと詰め直しのために同じくらいの作業領域が要る。
+`talusx lint` が、要素数、粒子数、メモリの目安を出す。粒子は 1 個 96 byte で、並べ替えにはさらに 16 byte の作業領域が要る。
 計算の後は `summary.txt` の `max_rank_peak_rss_bytes` に実際の最大が出る。
 
 | 対象 | 制約 |
 |---|---|
 | Gmsh の file の読み込み | 1 つの rank が全部を読む。大きな格子は一度 state にして `mesh.state` で読む（[geometry.md](geometry.md#計算済みの格子を使い回す)） |
-| 1 回の移送 | rank ごとに 2³¹ − 1 個の粒子まで |
+| 1 つの rank | 粒子 2³¹ 個、四面体 2²⁶（6700 万）個まで。1 回の移送は 2³¹ − 1 個まで |
+| 粒子種 | 64 種まで |
 | 1 つの四面体で生まれる粒子 | 累積 2³² 個まで。超えると止まる |
 | 組込の Poisson の解法 | 最初の rank が行列の全体を集めて準備する。0 でない成分は 2³¹ − 1 個まで（四面体の格子で節点 1.4 億個ほど） |
 | 自由空間境界 | 外側の面の数の 2 乗に比例した計算。`solver.bem_max_faces`（既定 8192）が上限 |
