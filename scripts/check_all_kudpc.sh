@@ -16,6 +16,10 @@ petsc=${PETSC_DIR:-} # the module may set its own
 source "$src/scripts/kudpc_env.sh"
 [[ -z $petsc ]] || export PETSC_DIR=$petsc LD_LIBRARY_PATH="$petsc/lib:${LD_LIBRARY_PATH:-}"
 export PYTHONDONTWRITEBYTECODE=1
+# The tests start many job steps; their temporary files stay in WORKDIR.
+export TMPDIR=$work/tmp.$SLURM_JOB_ID
+mkdir -p "$TMPDIR"
+trap 'rm -rf "$TMPDIR"' EXIT
 echo "commit $sha on $(hostname), $SLURM_NTASKS cores"
 cmake -S "$src" -B "$build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=mpiicx -DCMAKE_CXX_COMPILER=mpiicpx \
   -DPython3_EXECUTABLE="${TALUS_PYTHON:-$(command -v python3)}" -DTALUS_PYTHON_FIXTURES="${TALUS_FIXTURES:-}" \
