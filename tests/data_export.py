@@ -533,7 +533,11 @@ reduce = "max"
         self.refuse("takes no value e1 .*e0, b0, potential", 2, "-case", "name.toml", "-output", "no")
         self.write_case(given("e0", "b0", "potential"), receiver=" steady")
         schema_check(self.directory / "case.toml")
-        self.refuse("Floating conductors cannot respond to a uniform external field", 3, "-case", "case.toml", "-output", "no")
+        for more in ((), ("-check_case",)):
+            self.refuse("floating conductors cannot respond to a uniform external field", 1 if more else 3,
+                        "-case", "case.toml", "-output", "no", *more)
+        self.write_case(given("e0").replace('to = "e0"', 'to = "talus.e0"'), "prefix.toml", receiver=" steady")
+        self.refuse("floating conductors cannot respond", 1, "-case", "prefix.toml", "-output", "no", "-check_case")
         self.write_case(given("b0"), "broken.toml", receiver=" broken")
         done = self.run_program(3, "-case", "broken.toml", "-output", "run")
         self.assertNotEqual(done.returncode, 0, done.stdout)

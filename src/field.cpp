@@ -396,8 +396,8 @@ void Field::set_plane_potential(double value) {
 }
 void Field::set_external_field(const V3 &value) {
   for (double x : value) require(is_finite(x), "Nonfinite external electric field");
-  require(options.floating.empty(), "Floating conductors cannot respond to a uniform external field e0; "
-                                    "give its potential instead (potential)");
+  require(options.floating.empty(), "[export] e0: floating conductors cannot respond to a uniform external field; "
+                                    "give its potential instead (to = \"potential\")");
   external_field = value;
   update_external();
 }
@@ -425,7 +425,7 @@ std::vector<V3> Field::external_electric() const {
 // on the right-hand side. The fixed nodes carry their part of external_potential to the other side, like lift.
 void Field::update_external() {
   const PhaseScope scope(Phase::assemble);
-  require(!options.plane_tag, "The outer sheath knows no external electric field (e0, potential)");
+  require(!options.plane_tag, "[export] the outer sheath knows no external electric field (e0, potential)");
   if (!external_load) PS_PETSC(VecDuplicate(rhs, &external_load));
   const auto vacuum = external_electric();
   Vec sum;

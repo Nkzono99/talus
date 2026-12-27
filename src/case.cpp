@@ -407,6 +407,18 @@ void CaseConfig::require_unit_box(const std::map<std::string,std::string> &optio
     require(model.value_or(own)==own,"mesh.boundary_models."+std::string(side.str())+": this side of the slab is "+own+"; add a ground or an object to choose");
   }
 }
+void CaseConfig::require_external_fields(const std::map<std::string,std::string> &options)const {
+  if(!data)return;
+  const auto inputs=data->input["export"]["inputs"].as_array();if(!inputs)return;
+  const auto floating=options.find("-floating_tags");
+  const bool sheath=std::any_of(options.begin(),options.end(),[](const auto &o){return o.first.rfind("-reservoir_",0)==0&&o.second=="outer_sheath";});
+  for(const auto &input:*inputs) {
+    auto to=toml::node_view<const toml::node>(input)["to"].value_or(std::string());
+    if(to.rfind("talus.",0)==0)to.erase(0,6);
+    require(to!="e0"||floating==options.end()||floating->second.empty(),"[export] e0: floating conductors cannot respond to a uniform external field; give its potential instead (to = \"potential\")");
+    require((to!="e0"&&to!="potential")||!sheath,"[export] "+to+": the outer sheath knows no external electric field");
+  }
+}
 void CaseConfig::select_mesh(bool external_override) {
   if(external_override||options.count("-mesh")||options.count("-mesh_state")||mesh_mode!="gmsh")return;
   const auto dir=data->scene["mesh"]["cache"].value_or(std::string(".talus-mesh-cache"));
@@ -480,6 +492,7 @@ void CaseArguments::apply() {
   }
   const bool external=final.count("-mesh")||final.count("-mesh_state")||final.count("-restart");
   config.require_unit_box(final);
+  config.require_external_fields(final);
   config.select_mesh(external||final.count("-check_case"));
   if(config.options.count("-mesh")&&!final.count("-mesh")){final["-mesh"]=config.options.at("-mesh");origins["-mesh"]=config.sources.at("-mesh");}
   for(auto &[k,v]:final)PS_PETSC(PetscOptionsSetValue(nullptr,k.c_str(),v.empty()?nullptr:v.c_str()));

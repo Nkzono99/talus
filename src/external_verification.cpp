@@ -86,6 +86,23 @@ void vacuum(MPI_Comm comm) {
   for (std::size_t i = 0; i < m.nodes.size(); ++i)
     error = finite_max(error, std::abs(g.potential[i] - f.potential[i] - wave(m.nodes[i].x)));
   report(m, "external_superposition", error, 1e-9);
+  // The field of a potential without charges in the mesh, at the nodes of the electrodes that belong to no side.
+  const auto distant = [](const V3 &x) { return std::sin(3 * x[0] + .2) * std::exp(3 * x[2] - 3); };
+  set_potential(g, distant);
+  g.solve();
+  const auto of_plasma = surface_fields(f, p, false), of_both = surface_fields(g, p, false);
+  error = 0;
+  double strongest = 0;
+  for (std::size_t i = 0; i < m.nodes.size(); ++i) {
+    const auto &x = m.nodes[i].x;
+    if (std::abs(x[2] * (1 - x[2])) > 1e-9 || of_plasma.area[i] == 0) continue;
+    if (std::min({x[0], x[1], 1 - x[0], 1 - x[1]}) < 1e-9) continue;
+    const double exact = (x[2] < .5 ? -3 : 3) * distant(x);
+    error = finite_max(error, std::abs(of_both.flux[i] - of_plasma.flux[i] - exact));
+    strongest = std::max(strongest, std::abs(exact));
+  }
+  check(global_max(strongest, comm) > 2.5, "nodes of the electrodes", comm);
+  report(m, "external_field_at_a_surface", error, .1);
 }
 // The sources of a linear potential are the electrodes, where no field line meets a wall: a solution with that
 // potential on them and one that takes it from outside are the same, with dielectrics, leakage and a floating body.
