@@ -1884,7 +1884,8 @@
               },
               "additionalProperties": {
                 "$ref": "#/$defs/export_range"
-              }
+              },
+              "maxProperties": 32
             }
           ]
         },
@@ -2117,18 +2118,9 @@
           "type": "array",
           "minItems": 2,
           "maxItems": 3,
-          "prefixItems": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "number"
-            },
-            {
-              "type": "integer",
-              "minimum": 1
-            }
-          ]
+          "items": {
+            "type": "number"
+          }
         }
       ]
     }

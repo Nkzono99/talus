@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "The [export] table of a simulation that sends its data with CoToCoA",
-  "description": "Shared by the simulations. Take $defs into the schema of the input file, refer to export, and add what only this simulation has: the names of its quantities (export_connection.properties.from), and its own settings under its own name (export.properties.NAME).",
+  "description": "Shared by the simulations. Take $defs into the schema of the input file, refer to export, and add what only this simulation has: the names of its quantities (export_connection.properties.from), and its own settings under its own name (export.properties.NAME). It has only keywords that mean the same in draft 7.",
   "$ref": "#/$defs/export",
   "$defs": {
     "export": {
@@ -114,7 +114,8 @@
               },
               "additionalProperties": {
                 "$ref": "#/$defs/export_range"
-              }
+              },
+              "maxProperties": 32
             }
           ]
         },
@@ -347,18 +348,9 @@
           "type": "array",
           "minItems": 2,
           "maxItems": 3,
-          "prefixItems": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "number"
-            },
-            {
-              "type": "integer",
-              "minimum": 1
-            }
-          ]
+          "items": {
+            "type": "number"
+          }
         }
       ]
     }
