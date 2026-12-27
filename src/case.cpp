@@ -1,4 +1,5 @@
 #include "talus/case.hpp"
+#include "talus/data_export.hpp"
 #include "talus/options.hpp"
 #include "case_internal.hpp"
 #include <iostream>
@@ -56,6 +57,17 @@ void flatten(const toml::node &n,const std::string &p,std::map<std::string,const
   else if(auto a=n.as_array();a&&!a->empty()&&a->front().is_table()) {for(std::size_t i=0;i<a->size();++i)flatten((*a)[i],p+"."+std::to_string(i),out);}
   else out[p]=&n;
 }
+}
+namespace {
+std::string export_json(const toml::table &root) {
+  const auto node=root.get("export");if(!node)return {};
+  require(node->is_table(),"[export] must be a table");
+  std::ostringstream out;out<<toml::json_formatter(*node->as_table());return out.str();
+}
+}
+std::string export_settings(const std::string &path) {
+  if(!std::ifstream(path))return {};
+  try {return export_json(toml::parse(read_file(path),path));}catch(const toml::parse_error &) {return {};}
 }
 std::string sha256(const std::string &text) {unsigned char hash[SHA256_DIGEST_LENGTH];SHA256(reinterpret_cast<const unsigned char *>(text.data()),text.size(),hash);std::ostringstream o;for(auto b:hash)o<<std::hex<<std::setw(2)<<std::setfill('0')<<int(b);return o.str();}
 std::string file_sha256(const std::string &p) {std::ifstream f(p,std::ios::binary);require(bool(f),"Cannot hash "+p);SHA256_CTX c;SHA256_Init(&c);char buf[65536];while(f.read(buf,sizeof(buf))||f.gcount())SHA256_Update(&c,buf,f.gcount());unsigned char h[32];SHA256_Final(h,&c);std::ostringstream o;for(auto b:h)o<<std::hex<<std::setw(2)<<std::setfill('0')<<int(b);return o.str();}
@@ -228,6 +240,8 @@ CaseConfig CaseConfig::read(const std::string &filename) {
       require(species.emplace(name,i).second,"Duplicate species name: "+name);
     }
   }
+  if(const auto settings=export_json(root);!settings.empty())check_export_settings(settings);
+  expanded.erase("export");
   std::map<std::string,const toml::node*> leaves;flatten(expanded,"",leaves);
   std::set<int> configured_surfaces;
   std::map<std::string,const toml::node*> special;
@@ -413,14 +427,20 @@ std::string CaseConfig::json()const {
   if(!data->sizing.empty())result.insert("mesh_sizing",data->sizing);
   std::ostringstream out;out<<toml::json_formatter(result);return out.str();
 }
+std::string CaseArguments::file(int argc,char **argv,int i) {
+  const std::string arg=argv[i];
+  if(arg=="-case")return i+1<argc?argv[i+1]:"";
+  return i==1&&arg.size()>5&&arg.substr(arg.size()-5)==".toml"?arg:"";
+}
 CaseArguments::CaseArguments(int argc,char **argv) {
   arguments.emplace_back(argv[0]);
   for(int i=1;i<argc;++i) {
-    std::string arg=argv[i];
-    if(arg=="-case"||(i==1&&arg.size()>5&&arg.substr(arg.size()-5)==".toml")) {
+    const std::string arg=argv[i];
+    require(arg!="-case"||i+1<argc,"-case requires filename");
+    if(const auto name=file(argc,argv,i);!name.empty()) {
       require(!active,"Specify only one case TOML");active=true;
-      if(arg=="-case"){require(i+1<argc,"-case requires filename");arg=argv[++i];}
-      config=CaseConfig::read(arg);
+      config=CaseConfig::read(name);
+      if(arg=="-case")++i;
     } else arguments.push_back(arg=="-o"||arg=="--output"?"-output":arg=="--version"?"-version":arg);
   }
   for(auto &a:arguments)pointers.push_back(a.data());pointers.push_back(nullptr);

@@ -22,6 +22,7 @@ ctest --output-on-failure             # 全部（slow を含む）
 | `hybrid_mpi2_omp4` | thread の数によらない結果、分散した格子の生成 |
 | `io_mpi4`、`weights_mpi2_omp4`、`averages_*` | HDF5 と再開、粒子の分割と併合、時間平均 |
 | `sheath_serial`、`_mpi4` | 外側のシースとの接合。流入の分布、面で戻る条件、面の電場、更新、再開（`TALUS_SHEATH_MODEL` を付けた build だけ） |
+| `data_export` | 計算中に別のプログラムへ送った値と、同じ step の HDF5 の一致。担当の分け直し、再開、設定の誤り、受け手の異常終了（`TALUS_COTOCOA` を付けた build だけ） |
 | `command_line` | 本体の option がケースより優先されること、再開で変えられない値・つづりの誤り・効かない option で止まること |
 | `feature_matrix`、`feature_matrix_mpi` | 本体を、機能の組み合わせ 32 通り（どの 2 つの機能の組も 1 度は入る）で流し、再開・通常の処理・2 thread・2 か 4 rank の結果が、止めない 1 rank の計算と一致すること |
 | `case_*` | ケースの読み取り、単位、エラー |
@@ -67,6 +68,7 @@ python tests/mutation_campaign.py --work DIR --sheath-model /path/to/sheath-mode
 export TALUS_PYTHON=/path/to/venv/bin/python TALUS_FIXTURES=/path/to/fixtures
 export PETSC_DIR=/path/to/optimized-petsc                  # 省略すると module の PETSc
 export TALUS_SHEATH_MODEL=/path/to/sheath-model             # 省略すると外側のシースの試験を飛ばす
+export TALUS_COTOCOA=/path/to/cotocoa                       # 省略すると data_export を飛ばす
 sbatch -p gr10451a -t 0:40:00 --rsc p=32:t=1:c=1 -o check.log \
   scripts/check_all_kudpc.sh "$PWD" /shared/check HEAD     # 続けて ctest の引数を渡せる
 ```

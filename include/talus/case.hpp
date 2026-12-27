@@ -28,6 +28,8 @@ struct CaseConfig {
                       const std::map<std::string,std::string> &origins) const;
   std::string json() const;
 };
+// The [export] table of a case file as JSON; empty without one. CaseConfig::read reports an unreadable file.
+std::string export_settings(const std::string &path);
 std::string sha256(const std::string &text);
 std::string file_sha256(const std::string &path);
 // Returns a PETSc argument vector with options files before command-line overrides.
@@ -39,6 +41,8 @@ struct CaseArguments {
   std::vector<char *> pointers;
   std::map<std::string,std::string> origins;
   CaseArguments(int argc, char **argv);
+  // The case file that argument i of the program names: -case FILE, or FILE.toml in the first place. Else empty.
+  static std::string file(int argc, char **argv, int i);
   void apply();
   void write_resolved(const std::string &output, const std::string &mesh) const;
 };

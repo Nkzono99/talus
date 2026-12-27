@@ -198,7 +198,7 @@ void write_step_output(const Run &run, RunState &state, RunLogs &logs, int step)
 }
 } // namespace
 
-void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_level) {
+void run_simulation(CaseArguments &case_args, DataExport &data_export, bool allow_unused, int mpi_thread_level) {
   auto options = read_run_options(case_args);
   auto &state = options.state;
   auto &ignored = options.ignored;
@@ -248,6 +248,7 @@ void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_
   RunLogs logs(run);
   if (mesh.rank == 0) announce(run, resolution);
   logs.balance(options.initial_step, run.totals.initial_balance);
+  data_export.define(mesh);
 
   phase_clock().start();
   const auto initial_rounds = particles.exchange_rounds;
@@ -264,6 +265,8 @@ void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_
     logs.diagnostics(step, now);
     logs.surface(step);
     const PhaseScope output_scope(Phase::output);
+    // The run before a restart has sent the state that this one starts from.
+    if (step > options.initial_step || !options.restarted()) data_export.publish(field, particles, step, run.time(step));
     write_step_output(run, state, logs, step);
     if (step > options.initial_step && every(options.phase_every, step - options.initial_step)) logs.phases(step);
   }
