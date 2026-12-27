@@ -366,6 +366,7 @@ void joint_step(MPI_Comm comm) {
       same = p.id == q.id && p.x == q.x && p.v == q.v && p.cell == q.cell && p.weight == q.weight &&
              p.random_state == q.random_state && p.end_kick == q.end_kick;
     }
+    for (Field *field : {&f, &g}) field->assemble_load();
     PetscBool equal;
     PS_PETSC(VecEqual(f.load, g.load, &equal));
     check(same && equal, "a deposition during the drift differs from one after it", comm);

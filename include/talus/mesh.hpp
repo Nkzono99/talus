@@ -144,6 +144,7 @@ struct Mesh {
   MeshOptions options;
   V3 lower{}, upper{};
   std::vector<Cell> cells;
+  std::vector<int> tagged_cells; // with a tagged face; the others carry no surface charge
   // Owned cells, followed by halo_layers of plasma cells of other ranks. The halo
   // holds geometry only: a particle may finish its flight there and is then sent
   // to the owner once, instead of once per rank boundary it crosses.
@@ -165,7 +166,7 @@ struct Mesh {
   bool resized_partition = false;
   double hmin = 0;
   void refresh_local_nodes();
-  // Collective for more than one rank: the halo is requested from its owners.
+  // Also finds the tagged cells. Collective for more than one rank: the halo is requested from its owners.
   void refresh_walk_cells();
 private:
   void link_walk_cells();

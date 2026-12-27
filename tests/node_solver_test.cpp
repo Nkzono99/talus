@@ -279,6 +279,29 @@ Mat matrix_of(const SparseRows &rows, int begin, int end) {
   PS_PETSC(MatSetValuesCOO(a, value.data(), INSERT_VALUES));
   return a;
 }
+// With vectors: each rank has the right-hand side of its own rows, and gets the solution for them.
+NodeSolver::Report solve(NodeSolver &solver, Vec b, Vec x, const NodeSolver::Limits &limits) {
+  PetscInt begin, end;
+  PS_PETSC(VecGetOwnershipRange(b, &begin, &end));
+  std::vector<PetscInt> rows(end - begin);
+  std::iota(rows.begin(), rows.end(), begin);
+  const auto numbers = [&](Vec v) {
+    const PetscScalar *data;
+    PS_PETSC(VecGetArrayRead(v, &data));
+    std::vector<double> copy(data, data + rows.size());
+    PS_PETSC(VecRestoreArrayRead(v, &data));
+    return copy;
+  };
+  solver.connect(rows, mpi_count(rows.size()));
+  solver.set_start(numbers(x));
+  std::vector<double> values(rows.size()), common;
+  const auto report = solver.solve(numbers(b), false, {}, limits, values, common);
+  PetscScalar *data;
+  PS_PETSC(VecGetArray(x, &data));
+  std::copy(values.begin(), values.end(), data);
+  PS_PETSC(VecRestoreArray(x, &data));
+  return report;
+}
 double norm_of(Vec v, NormType type = NORM_2) {
   double value;
   PS_PETSC(VecNorm(v, type, &value));
@@ -294,7 +317,7 @@ void check_solutions(int n, bool body, const NodeSolver::Shape &shape, int level
   const auto first = [&](int r) { return static_cast<int>(std::int64_t(r) * r * rows / size / size); };
   const int begin = first(rank), end = first(rank + 1);
   Mat a = matrix_of(p.matrix, begin, end), block = body ? matrix_of(p.block, begin, end) : a;
-  NodeSolver solver(a, block, {p.points.begin() + begin, p.points.begin() + end}, shape);
+  NodeSolver solver(a, block, {p.points.begin() + begin, p.points.begin() + end}, {}, shape);
   check(solver.sizes().front() == rows && static_cast<int>(solver.sizes().size()) >= levels, "levels of the solver");
   check(solver.single_precision() == (factor < 1e6), "precision of the multigrid");
   Vec exact, b, x, r;
@@ -320,7 +343,7 @@ void check_solutions(int n, bool body, const NodeSolver::Shape &shape, int level
     PS_PETSC(VecScale(exact, scale));
     for (const double limit : {1e-3, 1e-8, 1e-12}) {
       PS_PETSC(VecSet(x, 0));
-      const auto report = solver.solve(b, x, {limit, 0, 100});
+      const auto report = solve(solver, b, x, {limit, 0, 100});
       const double residual = true_residual();
       check(std::abs(report.load - scale * load) < 1e-12 * scale * load, "norm of the right-hand side");
       check(residual <= 1.01 * limit * scale * load && std::abs(report.residual - residual) < 1e-14 * scale * load,
@@ -333,33 +356,33 @@ void check_solutions(int n, bool body, const NodeSolver::Shape &shape, int level
   }
   // An initial guess within the limits stays as it is, bit for bit; a close one takes fewer iterations.
   PS_PETSC(VecCopy(exact, x));
-  check(solver.solve(b, x, {1e-10, 0, 100}).iterations == 0, "iterations from the solution");
+  check(solve(solver, b, x, {1e-10, 0, 100}).iterations == 0, "iterations from the solution");
   PetscBool equal;
   PS_PETSC(VecEqual(x, exact, &equal));
   check(equal, "the solver changed the solution");
   PS_PETSC(VecScale(x, 1 + 1e-6));
-  const int close = solver.solve(b, x, {1e-10, 0, 100}).iterations;
+  const int close = solve(solver, b, x, {1e-10, 0, 100}).iterations;
   PS_PETSC(VecSet(x, 0));
-  const int far = solver.solve(b, x, {1e-10, 0, 100}).iterations;
+  const int far = solve(solver, b, x, {1e-10, 0, 100}).iterations;
   check(close < far, "a close initial guess does not help");
   // Two solves of the same problem agree to the last bit.
   PS_PETSC(VecCopy(x, r));
   PS_PETSC(VecSet(x, 0));
-  solver.solve(b, x, {1e-10, 0, 100});
+  solve(solver, b, x, {1e-10, 0, 100});
   PS_PETSC(VecEqual(x, r, &equal));
   check(equal, "a repeated solve differs");
   // The absolute limit, and a right-hand side of zeros.
   PS_PETSC(VecSet(x, 0));
-  const auto coarse = solver.solve(b, x, {0, 1e-2 * 1e-9 * load, 100});
+  const auto coarse = solve(solver, b, x, {0, 1e-2 * 1e-9 * load, 100});
   check(coarse.residual <= 1.01e-11 * load && coarse.iterations < far, "absolute limit");
   PS_PETSC(VecSet(b, 0));
-  check(solver.solve(b, x, {1e-8, 1e-13 * load, 100}).residual <= 1.01e-13 * load, "right-hand side of zeros");
+  check(solve(solver, b, x, {1e-8, 1e-13 * load, 100}).residual <= 1.01e-13 * load, "right-hand side of zeros");
   bool stopped = false;
   PS_PETSC(MatMult(a, exact, b));
   PS_PETSC(VecSet(x, 0));
   if (size == 1) { // an error of one rank ends the program, so the others must not wait for it
     try {
-      solver.solve(b, x, {1e-10, 0, 1});
+      solve(solver, b, x, {1e-10, 0, 1});
     } catch (const std::exception &) {
       stopped = true;
     }
@@ -377,7 +400,7 @@ void check_solutions(int n, bool body, const NodeSolver::Shape &shape, int level
     PS_PETSC(VecAssemblyEnd(exact));
     PS_PETSC(MatMult(a, exact, b));
     PS_PETSC(VecSet(x, 0));
-    solver.solve(b, x, {1e-14 * factor, 0, 100});
+    solve(solver, b, x, {1e-14 * factor, 0, 100});
     PS_PETSC(VecAXPY(x, -1, exact));
     const double error = norm_of(x, NORM_INFINITY);
     check(error < 1e-17 * factor * norm_of(b), "potential of a body of high conductivity, wrong by " + std::to_string(error));
@@ -401,9 +424,9 @@ void check_special() {
     std::vector<int> sizes;
     bool single;
   };
-  const auto solve = [&](Mat a, const std::vector<V3> &points, double limit, const std::function<double(PetscInt)> &load,
-                         int most = 2000) {
-    NodeSolver solver(a, a, points, {200, most});
+  const auto solve_with = [&](Mat a, const std::vector<V3> &points, double limit, const std::function<double(PetscInt)> &load,
+                              int most = 2000) {
+    NodeSolver solver(a, a, points, {}, {200, most});
     check(solver.amplification() >= 1, "amplification of a residual with a unit diagonal");
     Vec b, x, r;
     PS_PETSC(MatCreateVecs(a, &x, &b));
@@ -414,7 +437,7 @@ void check_special() {
     PS_PETSC(VecAssemblyBegin(b));
     PS_PETSC(VecAssemblyEnd(b));
     PS_PETSC(VecSet(x, 0));
-    const auto report = solver.solve(b, x, {limit, 0, 100});
+    const auto report = solve(solver, b, x, {limit, 0, 100});
     PS_PETSC(MatMult(a, x, r));
     PS_PETSC(VecAXPY(r, -1, b));
     check(norm_of(r) <= 1.01 * limit * norm_of(b), "residual of a special matrix");
@@ -431,7 +454,7 @@ void check_special() {
     diagonal.offset.push_back(i + 1);
   }
   Mat a = matrix_of(diagonal, first, last);
-  check(solve(a, std::vector<V3>(last - first), 1e-12, [](PetscInt i) { return i < 4 ? 2. : 0.; }).iterations == 1,
+  check(solve_with(a, std::vector<V3>(last - first), 1e-12, [](PetscInt i) { return i < 4 ? 2. : 0.; }).iterations == 1,
         "iterations with a diagonal matrix");
   const auto noise = [](PetscInt i) { return Random::initial_count(4, i).uniform() - .4; };
   PS_PETSC(MatDestroy(&a));
@@ -444,7 +467,7 @@ void check_special() {
   const int begin = static_cast<int>(std::int64_t(n) * rank / size), end = static_cast<int>(std::int64_t(n) * (rank + 1) / size);
   a = matrix_of(p.matrix, begin, end);
   const std::vector<V3> points(p.points.begin() + begin, p.points.begin() + end);
-  const auto plain = solve(a, points, 1e-10, noise);
+  const auto plain = solve_with(a, points, 1e-10, noise);
   check(plain.iterations < 12 && plain.sizes == std::vector<int>{n, 0}, "a matrix that is nearly diagonal");
   PS_PETSC(MatDestroy(&a));
   // A body of high conductivity that has most of the coarsest level. Each unknown there takes a small part in
@@ -462,7 +485,7 @@ void check_special() {
       if (p.matrix.column[k] == i) p.matrix.value[k] += more;
   }
   a = matrix_of(p.matrix, begin, end);
-  const auto large = solve(a, points, 1e-5, noise, 90000);
+  const auto large = solve_with(a, points, 1e-5, noise, 90000);
   check(large.sizes.back() > 100 && !large.single && large.iterations < 15,
         "a body with most of the coarsest level, " + std::to_string(large.iterations) + " iterations");
   PS_PETSC(MatDestroy(&a));
@@ -478,7 +501,7 @@ void check_special() {
   }
   const int from = count * rank / size, to = count * (rank + 1) / size;
   a = matrix_of(groups, from, to);
-  const auto loose = solve(a, std::vector<V3>(to - from), 1e-6, noise);
+  const auto loose = solve_with(a, std::vector<V3>(to - from), 1e-6, noise);
   check(!loose.single && loose.iterations < 4, "groups that next to nothing holds");
   PS_PETSC(MatDestroy(&a));
   // Layers of flat cells on one electrode: every level has to be much smaller than the last one.
@@ -497,7 +520,7 @@ void check_special() {
     PS_PETSC(MatGetOwnershipRange(field.system, &start, &stop));
     for (const auto &node : m.nodes)
       if (node.gid >= start && node.gid < stop) points[node.gid - start] = node.x;
-    const auto layer = solve(field.system, points, 1e-10, noise);
+    const auto layer = solve_with(field.system, points, 1e-10, noise);
     bool shrinks = true;
     for (std::size_t l = 1; l < layer.sizes.size(); ++l) shrinks = shrinks && layer.sizes[l] < .6 * layer.sizes[l - 1];
     check(layer.iterations < 20 && shrinks, "levels of a thin layer, " + std::to_string(layer.iterations) + " iterations");

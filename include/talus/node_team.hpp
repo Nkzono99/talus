@@ -1,6 +1,7 @@
 #pragma once
 #include "types.hpp"
 #include <atomic>
+#include <memory>
 #include <thread>
 #if defined(__x86_64__)
 #include <immintrin.h>
@@ -51,6 +52,16 @@ public:
     sum(values.data(), static_cast<int>(N));
   }
   void barrier() { sum(nullptr, 0); }
+};
+// The team of all ranks of this node, in the order of the ranks of the communicator. Collective. If the environment
+// has TALUS_RANKS_PER_NODE, groups of so many ranks count as nodes: a single one then tests the messages between nodes.
+std::unique_ptr<NodeTeam> team_of_node(MPI_Comm comm);
+// The ranks of a communicator by the nodes that they run on, which are numbered by their first ranks.
+struct NodeMap {
+  int node = 0;                        // of this rank
+  std::vector<int> node_of, place_of;  // by rank; the place is the rank in the team of the node
+  std::vector<std::vector<int>> ranks; // by node and place
+  NodeMap(MPI_Comm comm, const NodeTeam &team);
 };
 
 // A vector that the ranks of a team have in parts, and entries of which they read from each other at some

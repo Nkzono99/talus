@@ -27,8 +27,10 @@ class Field {
 public:
   const Mesh &mesh;
   Mat stiffness = nullptr, system = nullptr, preconditioner = nullptr;
-  Vec load = nullptr, rhs = nullptr, phi = nullptr, boundary_values = nullptr, lift = nullptr;
-  Vec local_phi = nullptr, local_load = nullptr;
+  // The charge of the nodes is the sum of both loads: of the shares that the ranks have in their nodes, and of what
+  // has been added up at the owners of the nodes already. The conducted charge joins it with the next solve.
+  Vec load = nullptr, local_load = nullptr;
+  Vec rhs = nullptr, phi = nullptr, boundary_values = nullptr, lift = nullptr, local_phi = nullptr;
   Vec volume_weights = nullptr;
   MatNullSpace nullspace = nullptr;
   VecScatter scatter = nullptr;
@@ -49,7 +51,7 @@ public:
   std::vector<double> potential;
   // Element volume RHS, before surface-sheet loads. Used only by diagnostics.
   std::vector<std::array<double, 4>> plasma_load;
-  std::vector<std::array<double, 4>> cell_load; // workspace of a deposition: with the surface charge
+  std::vector<std::array<double, 4>> tagged_load; // of mesh.tagged_cells, with the charge on their faces
   std::vector<PetscInt> fixed;
   double eps_solid;
   std::vector<double> permittivity; // by volume tag
@@ -72,8 +74,10 @@ public:
   void clear_load();
   // Set volume=false for a prescribed surface sheet (not part of plasma RHS).
   void add(const Cell &c, const std::array<double, 4> &q, bool volume = true);
-  // Sum elements in cell order at each owned/ghost node, without atomics.
-  void add_cell_loads(const std::vector<std::array<double, 4>> &loads);
+  // Adds the loads of all cells: tagged_load, and plasma_load of the others. Every local node sums up the cells
+  // around it in their order, without atomics.
+  void add_cell_loads();
+  // Moves the shares of the ranks to the owners of the nodes. A solve does what it needs of this.
   void assemble_load();
   void setup_solver(); // collective; the first solve does it at the latest
   void solve();
@@ -139,8 +143,26 @@ private:
   std::vector<Contact> contacts;
   Vec contact_share = nullptr; // by node; null without contacts
   void set_contact_share();
-  void add_local_load(Vec nodal); // and clears it
+  // The corners of cells that meet at each local node, as 4 * cell + corner and in the order of the cells.
+  struct Corners { std::vector<std::size_t> offset, entry; };
+  // Of the cells that can have charge, where the k-th tagged one has the number of cells + k; and of all cells, for
+  // conduction and external fields.
+  Corners charged_corners, corners;
+  template <class Use> Corners meeting_corners(Use use) const;
+  template <class Load> void add_corners(const Corners &corners, Vec local, Load load) const;
+  void add_local(Vec local, Vec nodal) const; // and clears it
+  void add_at_owners(const std::vector<std::array<double, 4>> &loads, Vec nodal); // of all cells
+  bool at_owners = false;       // the load of the owners is not zero, on any rank
+  bool conducted_added = false; // to it
+  void add_conducted();
+  void find_electric();
+  // Between the nodes of this rank and the values that it exchanges with node_solver: by local node, by owned node
+  // and by owned row.
+  std::vector<int> local_values_at, owned_values_at, row_values_at;
+  std::vector<double> shares, values;
+  bool constant_changed = true, start_changed = true;
+  void connect_solver();
+  void solve_by_team();
   Vec plane_lift = nullptr, fixed_lift = nullptr; // per unit plane potential, and of the other electrodes
-  std::vector<std::size_t> node_offsets, node_entries;
 };
 } // namespace ps

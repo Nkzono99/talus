@@ -100,7 +100,6 @@ struct ParticleSet {
   std::unique_ptr<OuterSheath> sheath; // set by configure when a reservoir is an outer_sheath
   SurfaceObservables observables;
   // Derived from the mesh and the physics by refresh_mesh, not checkpoint state.
-  std::vector<int> tagged_cells;         // cells with a tagged face; the others carry no surface charge
   std::vector<Species> inflow;           // the species as they enter the plasma
   std::vector<SourceFace> source_faces;  // in the order of the cells
   std::vector<double> source_flux;       // by face and species; negative where the species does not enter

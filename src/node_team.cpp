@@ -1,5 +1,6 @@
 #include "talus/node_team.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <exception>
 #include <memory>
 #include <new>
@@ -70,6 +71,42 @@ void NodeTeam::sum(double *values, int count) {
     }
   }
   put(released);
+}
+
+std::unique_ptr<NodeTeam> team_of_node(MPI_Comm comm) {
+  const char *limit = std::getenv("TALUS_RANKS_PER_NODE");
+  const int most = limit ? std::atoi(limit) : 0;
+  int rank, place;
+  MPI_Comm_rank(comm, &rank);
+  MPI_Comm node, group;
+  MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, rank, MPI_INFO_NULL, &node);
+  MPI_Comm_rank(node, &place);
+  MPI_Comm_split(node, most > 0 ? place / most : 0, place, &group);
+  auto team = std::make_unique<NodeTeam>(group);
+  MPI_Comm_free(&group);
+  MPI_Comm_free(&node);
+  return team;
+}
+NodeMap::NodeMap(MPI_Comm comm, const NodeTeam &team) {
+  int rank, size;
+  MPI_Comm_rank(comm, &rank);
+  MPI_Comm_size(comm, &size);
+  int leader = rank;
+  MPI_Bcast(&leader, 1, MPI_INT, 0, team.comm());
+  std::vector<int> leaders(size), number(size, -1);
+  MPI_Allgather(&leader, 1, MPI_INT, leaders.data(), 1, MPI_INT, comm);
+  for (int r = 0; r < size; ++r) {
+    int &its = number[leaders[r]];
+    if (its < 0) {
+      its = static_cast<int>(ranks.size());
+      ranks.emplace_back();
+    }
+    node_of.push_back(its);
+    place_of.push_back(static_cast<int>(ranks[its].size()));
+    ranks[its].push_back(r);
+  }
+  node = node_of[rank];
+  require(place_of[rank] == team.rank(), "The places of a team have to follow the ranks");
 }
 
 template <class T>

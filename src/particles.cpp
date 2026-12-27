@@ -211,15 +211,15 @@ void ParticleSet::add_deposit(Field &field, std::size_t first, std::vector<doubl
 void ParticleSet::end_deposit(Field &field) const {
   auto &clock = phase_clock();
   const auto caller = clock.enter(Phase::accumulate);
-  auto &with_surface = field.cell_load;
-  with_surface = field.plasma_load;
-  for (int c : tagged_cells)
+  auto &with_surface = field.tagged_load;
+  with_surface.clear();
+  for (int c : mesh.tagged_cells) {
+    auto &load = with_surface.emplace_back(field.plasma_load[c]);
     for (const auto &f : surface[c])
-      for (int i = 0; i < 4; ++i) with_surface[c][i] += f[i];
-  field.add_cell_loads(with_surface);
-  clock.enter(Phase::assemble);
+      for (int i = 0; i < 4; ++i) load[i] += f[i];
+  }
+  field.add_cell_loads();
   field.floating_charge = body_charges();
-  field.assemble_load();
   clock.enter(caller);
 }
 void ParticleSet::conduct(Field &field) {
@@ -696,7 +696,7 @@ double ParticleSet::plasma_charge() const {
 }
 double ParticleSet::surface_charge_share() const {
   double q = 0;
-  for (int c : tagged_cells)
+  for (int c : mesh.tagged_cells)
     for (const auto &f : surface[c])
       for (double v : f)
         q += v;

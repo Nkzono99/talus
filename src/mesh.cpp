@@ -573,6 +573,10 @@ bool passes(const WalkCell &c, int face) {
 }
 } // namespace
 void Mesh::refresh_walk_cells() {
+  tagged_cells.clear();
+  for (std::size_t c = 0; c < cells.size(); ++c)
+    if (std::any_of(cells[c].boundary.begin(), cells[c].boundary.end(), [](int tag) { return tag > 0; }))
+      tagged_cells.push_back(static_cast<int>(c));
   walk_cells.clear();
   halo_home.clear();
   walk_cells.reserve(cells.size());

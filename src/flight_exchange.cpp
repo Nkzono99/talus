@@ -15,40 +15,6 @@ struct Head {
 constexpr std::size_t page = 4096;
 } // namespace
 
-std::unique_ptr<NodeTeam> team_of_node(MPI_Comm comm, int most) {
-  int rank, place;
-  MPI_Comm_rank(comm, &rank);
-  MPI_Comm node, group;
-  MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, rank, MPI_INFO_NULL, &node);
-  MPI_Comm_rank(node, &place);
-  MPI_Comm_split(node, most > 0 ? place / most : 0, place, &group);
-  auto team = std::make_unique<NodeTeam>(group);
-  MPI_Comm_free(&group);
-  MPI_Comm_free(&node);
-  return team;
-}
-NodeMap::NodeMap(MPI_Comm comm, const NodeTeam &team) {
-  int rank, size;
-  MPI_Comm_rank(comm, &rank);
-  MPI_Comm_size(comm, &size);
-  int leader = rank;
-  MPI_Bcast(&leader, 1, MPI_INT, 0, team.comm());
-  std::vector<int> leaders(size), number(size, -1);
-  MPI_Allgather(&leader, 1, MPI_INT, leaders.data(), 1, MPI_INT, comm);
-  for (int r = 0; r < size; ++r) {
-    int &its = number[leaders[r]];
-    if (its < 0) {
-      its = static_cast<int>(ranks.size());
-      ranks.emplace_back();
-    }
-    node_of.push_back(its);
-    place_of.push_back(static_cast<int>(ranks[its].size()));
-    ranks[its].push_back(r);
-  }
-  node = node_of[rank];
-  require(place_of[rank] == team.rank(), "The places of a team have to follow the ranks");
-}
-
 void FlightExchange::connect(const FlightNeighbors &neighbors, MPI_Comm comm) {
   started_ = false;
   if (comm == comm_ && neighbors == neighbors_) return;
@@ -56,7 +22,7 @@ void FlightExchange::connect(const FlightNeighbors &neighbors, MPI_Comm comm) {
   if (comm != comm_) {
     comm_ = comm;
     memory_ = nullptr;
-    team_ = team_of_node(comm, most_);
+    team_ = team_of_node(comm);
     map_ = std::make_unique<NodeMap>(comm, *team_);
     round_ = turn_ = 0;
     allocate(1024, 256);

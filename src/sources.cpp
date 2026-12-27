@@ -75,16 +75,13 @@ void ParticleSet::configure(Physics model) {
 }
 void ParticleSet::refresh_mesh() {
   require(mesh.cells.size() <= std::size_t{1} << ParticleStore::cell_bits, "Too many cells on one rank");
-  tagged_cells.clear();
   inflow.clear();
   source_faces.clear();
   source_flux.clear();
   source_cells.clear();
   for (const auto &s : physics.species) inflow.push_back(s.inflow());
-  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) {
+  for (const int ci : mesh.tagged_cells) {
     const auto &c = mesh.cells[ci];
-    if (std::none_of(c.boundary.begin(), c.boundary.end(), [](int tag) { return tag > 0; })) continue;
-    tagged_cells.push_back(static_cast<int>(ci));
     if (c.material != 1) continue;
     const auto first = source_faces.size();
     for (int face = 0; face < 4; ++face) {

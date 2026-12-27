@@ -628,6 +628,7 @@ std::array<double, 5> balance_pic(MPI_Comm comm, const std::string &directory, b
     Vec old_phi, old_load;
     PS_PETSC(VecDuplicate(f.phi, &old_phi));
     PS_PETSC(VecCopy(f.phi, old_phi));
+    f.assemble_load();
     PS_PETSC(VecDuplicate(f.load, &old_load));
     PS_PETSC(VecCopy(f.load, old_load));
     if (step == 5)
@@ -646,6 +647,7 @@ std::array<double, 5> balance_pic(MPI_Comm comm, const std::string &directory, b
     check(same && matrix == f.system && solver == f.ksp,
           "repartition preserves field solution, matrix and KSP", comm);
     p.deposit(f);
+    f.assemble_load();
     PS_PETSC(VecAXPY(old_load, -1., f.load));
     double defect;
     PS_PETSC(VecNorm(old_load, NORM_INFINITY, &defect));

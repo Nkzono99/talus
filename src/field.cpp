@@ -6,6 +6,7 @@
 #include "talus/phases.hpp"
 #include <algorithm>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <unordered_map>
 
@@ -330,6 +331,7 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
   clear_load();
 }
 void Field::refresh_mesh() {
+  if (scatter) assemble_load(); // the cells may have moved, and with them the shares of this rank
   PS_PETSC(VecScatterDestroy(&scatter));
   PS_PETSC(VecDestroy(&local_load));
   PS_PETSC(VecDestroy(&local_phi));
@@ -347,16 +349,13 @@ void Field::refresh_mesh() {
   std::unordered_map<PetscInt, int> first;
   first_image.clear();
   for (const auto row : local_ids) first_image.push_back(first.emplace(row, mpi_count(first_image.size())).first->second);
-  node_offsets.assign(mesh.nodes.size() + 1, 0);
-  for (const auto &cell : mesh.cells)
-    for (int node : cell.node) ++node_offsets.at(node + 1);
-  for (std::size_t i = 1; i < node_offsets.size(); ++i)
-    node_offsets[i] += node_offsets[i - 1];
-  auto cursor = node_offsets;
-  node_entries.resize(4 * mesh.cells.size());
-  for (std::size_t c = 0; c < mesh.cells.size(); ++c)
-    for (int i = 0; i < 4; ++i)
-      node_entries[cursor[mesh.cells[c].node[i]]++] = 4 * c + i;
+  std::vector<std::size_t> number(mesh.cells.size());
+  std::iota(number.begin(), number.end(), 0);
+  corners = {}; // made when it is needed
+  for (std::size_t k = 0; k < mesh.tagged_cells.size(); ++k) number[mesh.tagged_cells[k]] = mesh.cells.size() + k;
+  charged_corners = meeting_corners([&](std::size_t c) {
+    return mesh.cells[c].material == 1 || number[c] != c ? std::optional(number[c]) : std::nullopt;
+  });
   plane_entries.clear();
   if (!plane_nodes.empty())
     for (std::size_t c = 0; c < mesh.cells.size(); ++c)
@@ -382,9 +381,11 @@ void Field::refresh_mesh() {
           }
     }
   }
+  if (node_solver) connect_solver();
   gather();
 }
 void Field::set_plane_potential(double value) {
+  constant_changed = true;
   require(options.plane_tag && is_finite(value), "Invalid plane potential");
   const std::vector<PetscScalar> values(plane_owned.size(), value);
   PS_PETSC(VecSetValues(boundary_values, static_cast<PetscInt>(plane_owned.size()), plane_owned.data(), values.data(),
@@ -454,12 +455,12 @@ void Field::update_external() {
       if (conducted && c.material > 1) loads[ci][i] += options.conduction_step * conductance(c, c.grad[i], known);
     }
   });
-  add_cell_loads(loads);
   PS_PETSC(VecSet(sum, 0));
-  add_local_load(sum);
+  add_at_owners(loads, sum);
   if (prolongation) PS_PETSC(MatMultTranspose(prolongation, sum, external_load));
   else PS_PETSC(VecCopy(sum, external_load));
-  // solve adds external_load after it has set the given potentials of the fixed rows.
+  // The solves add external_load after they have set the given potentials of the fixed rows.
+  constant_changed = true;
   std::vector<PetscScalar> values(fixed.size());
   if (external_potential) {
     Vec given = external_potential;
@@ -515,6 +516,7 @@ Field::~Field() {
   MatDestroy(&preconditioner);
 }
 void Field::clear_load() {
+  at_owners = conducted_added = false;
   PS_PETSC(VecSet(load, 0));
   PS_PETSC(VecSet(local_load, 0));
   plasma_load.assign(mesh.cells.size(), {});
@@ -528,32 +530,67 @@ void Field::add(const Cell &c, const std::array<double, 4> &q, bool volume) {
     for (int i = 0; i < 4; ++i)
       plasma_load.at(c.order - mesh.cell_offsets[mesh.rank])[i] += q[i];
 }
-void Field::add_cell_loads(const std::vector<std::array<double, 4>> &loads) {
-  require(loads.size() == mesh.cells.size(), "Element load size does not match mesh");
-  require(node_offsets.size() == mesh.nodes.size() + 1 && node_entries.size() == 4 * mesh.cells.size(),
-          "Refresh the field mesh after changing mesh topology");
+// use: the number of a cell in the entries, or nothing for a cell that is left out.
+template <class Use> Field::Corners Field::meeting_corners(Use use) const {
+  Corners found;
+  found.offset.assign(mesh.nodes.size() + 1, 0);
+  for (std::size_t c = 0; c < mesh.cells.size(); ++c)
+    if (use(c))
+      for (int node : mesh.cells[c].node) ++found.offset.at(node + 1);
+  std::partial_sum(found.offset.begin(), found.offset.end(), found.offset.begin());
+  found.entry.resize(found.offset.back());
+  auto next = found.offset;
+  for (std::size_t c = 0; c < mesh.cells.size(); ++c)
+    if (const auto number = use(c))
+      for (int i = 0; i < 4; ++i) found.entry[next[mesh.cells[c].node[i]]++] = 4 * *number + i;
+  return found;
+}
+template <class Load> void Field::add_corners(const Corners &corners, Vec local, Load load) const {
+  require(corners.offset.size() == mesh.nodes.size() + 1, "Refresh the field mesh after changing mesh topology");
   PetscScalar *values;
-  PS_PETSC(VecGetArray(local_load, &values));
+  PS_PETSC(VecGetArray(local, &values));
   parallel_for(mesh.nodes.size(), [&](std::size_t node) {
     double sum = 0;
-    for (auto j = node_offsets[node]; j < node_offsets[node + 1]; ++j) {
-      const auto entry = node_entries[j];
-      sum += loads[entry / 4][entry % 4];
-    }
+    for (auto j = corners.offset[node]; j < corners.offset[node + 1]; ++j) sum += load(corners.entry[j]);
     values[node] += sum;
   });
-  PS_PETSC(VecRestoreArray(local_load, &values));
+  PS_PETSC(VecRestoreArray(local, &values));
 }
-void Field::add_local_load(Vec nodal) {
+void Field::add_cell_loads() {
+  const auto cells = mesh.cells.size();
+  require(plasma_load.size() == cells && tagged_load.size() == mesh.tagged_cells.size(),
+          "Element load size does not match mesh");
+  add_corners(charged_corners, local_load, [&](std::size_t entry) {
+    const auto cell = entry / 4;
+    return cell < cells ? plasma_load[cell][entry % 4] : tagged_load[cell - cells][entry % 4];
+  });
+}
+void Field::add_local(Vec local, Vec nodal) const {
   // The gather graph includes ghost nodes and maps geometric (not reduced
   // conductor) DOFs. Every rank's partial load must be added at its owner.
-  PS_PETSC(VecScatterBegin(scatter, local_load, nodal, ADD_VALUES, SCATTER_REVERSE));
-  PS_PETSC(VecScatterEnd(scatter, local_load, nodal, ADD_VALUES, SCATTER_REVERSE));
-  PS_PETSC(VecSet(local_load, 0));
+  PS_PETSC(VecScatterBegin(scatter, local, nodal, ADD_VALUES, SCATTER_REVERSE));
+  PS_PETSC(VecScatterEnd(scatter, local, nodal, ADD_VALUES, SCATTER_REVERSE));
+  PS_PETSC(VecSet(local, 0));
+}
+void Field::add_at_owners(const std::vector<std::array<double, 4>> &loads, Vec nodal) {
+  if (corners.offset.empty()) corners = meeting_corners([](std::size_t c) { return std::optional(c); });
+  Vec local;
+  PS_PETSC(VecDuplicate(local_load, &local));
+  PS_PETSC(VecSet(local, 0));
+  add_corners(corners, local, [&](std::size_t entry) { return loads[entry / 4][entry % 4]; });
+  add_local(local, nodal);
+  PS_PETSC(VecDestroy(&local));
 }
 void Field::assemble_load() {
-  add_local_load(load);
-  if (conducted) PS_PETSC(VecAXPY(load, 1., conducted));
+  const PhaseScope scope(Phase::assemble);
+  add_local(local_load, load);
+  at_owners = true;
+  add_conducted();
+}
+void Field::add_conducted() {
+  if (!conducted || conducted_added) return;
+  PS_PETSC(VecAXPY(load, 1., conducted));
+  at_owners = conducted_added = true;
 }
 double Field::conductance(const Cell &c, const V3 &a, const V3 &b) const {
   double sum = options.conductivity[c.material - 2] * c.volume * dot(a, b);
@@ -580,8 +617,7 @@ void Field::set_contact_share() {
     });
     PS_PETSC(VecDuplicate(phi, &sums[k]));
     PS_PETSC(VecSet(sums[k], 0));
-    add_cell_loads(loads);
-    add_local_load(sums[k]);
+    add_at_owners(loads, sums[k]);
   }
   PS_PETSC(VecDuplicate(phi, &contact_share));
   PS_PETSC(VecSet(contact_share, 0));
@@ -611,11 +647,10 @@ std::map<int, double> Field::conduct(std::vector<std::array<std::array<double, 4
       q[0] -= q[i];
     }
   });
-  add_cell_loads(loads);
   Vec moved;
   PS_PETSC(VecDuplicate(load, &moved));
   PS_PETSC(VecSet(moved, 0));
-  add_local_load(moved);
+  add_at_owners(loads, moved);
   PetscScalar *values;
   PS_PETSC(VecGetArray(moved, &values));
   for (const auto &[node, tag] : sinks) {
@@ -636,7 +671,7 @@ std::map<int, double> Field::conduct(std::vector<std::array<std::array<double, 4
       values[mesh.cells[at.cell].node[at.corner]] -= charge;
     }
     PS_PETSC(VecRestoreArray(local_load, &values));
-    add_local_load(load);
+    if (!node_solver) add_local(local_load, load);
   }
   return reached;
 }
@@ -695,7 +730,10 @@ void Field::setup_solver() {
     PS_PETSC(KSPSetUp(ksp));
     return;
   }
-  node_solver = std::make_unique<NodeSolver>(system, preconditioner ? preconditioner : system, points);
+  std::vector<PetscInt> bodies;
+  for (const auto &body : floating_dof) bodies.push_back(body.second);
+  node_solver = std::make_unique<NodeSolver>(system, preconditioner ? preconditioner : system, points, bodies);
+  connect_solver();
   // The options for the multigrid of PETSc are fit for a run on one rank with the same case.
   std::string idle;
   for (const auto &name : given_options({"-ksp_", "-pc_", "-mg_"})) {
@@ -716,9 +754,108 @@ std::string Field::solver_name() const {
     name += (i ? "," : "") + std::to_string(node_solver->sizes()[i]);
   return name + (node_solver->single_precision() ? " preconditioner=single" : " preconditioner=double");
 }
+void Field::connect_solver() {
+  std::vector<PetscInt> rows;
+  std::unordered_map<PetscInt, int> place;
+  const auto at = [&](PetscInt row) {
+    const auto [entry, added] = place.emplace(row, mpi_count(rows.size()));
+    if (added) rows.push_back(row);
+    return entry->second;
+  };
+  local_values_at.clear();
+  owned_values_at.clear();
+  row_values_at.clear();
+  // First those of the cells: they get charge in every step.
+  for (const auto &cell : mesh.cells)
+    for (const auto gid : cell.gid) at(dof(gid));
+  const int often = mpi_count(rows.size());
+  for (const auto &node : mesh.nodes) local_values_at.push_back(at(dof(node.gid)));
+  for (const auto &node : mesh.field_nodes) owned_values_at.push_back(at(dof(node.gid)));
+  PetscInt first, last;
+  PS_PETSC(VecGetOwnershipRange(algebra_phi, &first, &last));
+  for (auto row = first; row < last; ++row) row_values_at.push_back(at(row));
+  shares.resize(rows.size());
+  values.resize(rows.size());
+  node_solver->connect(rows, often);
+}
+// Every rank gives its shares of the charge to the ranks that solve, and gets the potential of its nodes from them.
+void Field::solve_by_team() {
+  add_conducted();
+  // By the rows that this rank owns; the shares of the others are zero.
+  const auto of_owner = [&](auto &&value) {
+    std::vector<double> given(values.size());
+    for (std::size_t i = 0; i < row_values_at.size(); ++i) given[row_values_at[i]] = value(i);
+    return given;
+  };
+  if (constant_changed) {
+    const PetscScalar *given, *lifted, *external = nullptr;
+    PetscInt first;
+    PS_PETSC(VecGetOwnershipRange(rhs, &first, nullptr));
+    PS_PETSC(VecGetArrayRead(boundary_values, &given));
+    PS_PETSC(VecGetArrayRead(lift, &lifted));
+    if (external_load) PS_PETSC(VecGetArrayRead(external_load, &external));
+    std::vector<char> is_fixed(row_values_at.size());
+    for (const auto row : fixed) is_fixed[row - first] = 1;
+    const auto constant = [&](std::size_t i) {
+      return (is_fixed[i] ? given[i] : -lifted[i]) + (external ? external[i] : 0);
+    };
+    node_solver->set_constant(of_owner(constant), of_owner([&](std::size_t i) { return is_fixed[i]; }));
+    if (external) PS_PETSC(VecRestoreArrayRead(external_load, &external));
+    PS_PETSC(VecRestoreArrayRead(lift, &lifted));
+    PS_PETSC(VecRestoreArrayRead(boundary_values, &given));
+    constant_changed = false;
+  }
+  PetscReal relative, absolute;
+  PetscInt most;
+  PetscBool guess;
+  PS_PETSC(KSPGetTolerances(ksp, &relative, &absolute, nullptr, &most));
+  PS_PETSC(KSPGetInitialGuessNonzero(ksp, &guess));
+  if (!guess || start_changed) {
+    const PetscScalar *start;
+    PS_PETSC(VecGetArrayRead(algebra_phi, &start));
+    node_solver->set_start(of_owner([&](std::size_t i) { return guess ? start[i] : 0.; }));
+    PS_PETSC(VecRestoreArrayRead(algebra_phi, &start));
+    start_changed = false;
+  }
+  std::fill(shares.begin(), shares.end(), 0.);
+  const PetscScalar *charge;
+  PS_PETSC(VecGetArrayRead(local_load, &charge));
+  for (std::size_t i = 0; i < local_values_at.size(); ++i) shares[local_values_at[i]] += charge[i];
+  PS_PETSC(VecRestoreArrayRead(local_load, &charge));
+  if (at_owners) {
+    PS_PETSC(VecGetArrayRead(load, &charge));
+    for (std::size_t i = 0; i < owned_values_at.size(); ++i) shares[owned_values_at[i]] += charge[i];
+    PS_PETSC(VecRestoreArrayRead(load, &charge));
+  }
+  std::vector<double> charges, potentials;
+  for (const auto &body : floating_dof) charges.push_back(floating_charge.at(body.first));
+  const auto report = node_solver->solve(shares, at_owners, charges, {relative, absolute, static_cast<int>(most)}, values,
+                                         potentials);
+  iterations = report.iterations;
+  relative_residual = report.residual / std::max(report.load, 1e-30);
+  require(is_finite(report.residual) && is_finite(report.load) && is_finite(relative_residual), "Nonfinite Poisson residual");
+  auto next = potentials.begin();
+  for (const auto &body : floating_dof) floating_potential[body.first] = *next++;
+  for (std::size_t i = 0; i < potential.size(); ++i) potential[i] = values[local_values_at[i]];
+  const auto keep = [&](Vec nodal, const std::vector<int> &at) {
+    PetscScalar *to;
+    PS_PETSC(VecGetArray(nodal, &to));
+    for (std::size_t i = 0; i < at.size(); ++i) to[i] = values[at[i]];
+    PS_PETSC(VecRestoreArray(nodal, &to));
+  };
+  keep(algebra_phi, row_values_at);
+  if (prolongation) keep(phi, owned_values_at);
+}
 void Field::solve() {
   setup_solver();
   const PhaseScope scope(Phase::poisson);
+  if (node_solver) {
+    neutralizing_charge = 0;
+    solve_by_team();
+    find_electric();
+    return;
+  }
+  assemble_load();
   if (prolongation) {
     PS_PETSC(MatMultTranspose(prolongation, load, rhs));
     PS_PETSC(VecAXPY(rhs, -1., lift));
@@ -759,30 +896,17 @@ void Field::solve() {
     PS_PETSC(MatNullSpaceRemove(nullspace, rhs));
   }
   double nr, nb;
-  if (node_solver) {
-    PetscReal relative, absolute;
-    PetscInt most;
-    PetscBool guess;
-    PS_PETSC(KSPGetTolerances(ksp, &relative, &absolute, nullptr, &most));
-    PS_PETSC(KSPGetInitialGuessNonzero(ksp, &guess));
-    if (!guess) PS_PETSC(VecSet(algebra_phi, 0));
-    const auto report = node_solver->solve(rhs, algebra_phi, {relative, absolute, static_cast<int>(most)});
-    iterations = report.iterations;
-    nr = report.residual;
-    nb = report.load;
-  } else {
-    PS_PETSC(KSPSolve(ksp, rhs, algebra_phi));
-    if (singular)
-      PS_PETSC(MatNullSpaceRemove(nullspace, algebra_phi));
-    PS_PETSC(KSPGetIterationNumber(ksp, &iterations));
-    Vec residual;
-    PS_PETSC(VecDuplicate(rhs, &residual));
-    PS_PETSC(MatMult(system, algebra_phi, residual));
-    PS_PETSC(VecAXPY(residual, -1., rhs));
-    PS_PETSC(VecNorm(residual, NORM_2, &nr));
-    PS_PETSC(VecNorm(rhs, NORM_2, &nb));
-    PS_PETSC(VecDestroy(&residual));
-  }
+  PS_PETSC(KSPSolve(ksp, rhs, algebra_phi));
+  if (singular)
+    PS_PETSC(MatNullSpaceRemove(nullspace, algebra_phi));
+  PS_PETSC(KSPGetIterationNumber(ksp, &iterations));
+  Vec residual;
+  PS_PETSC(VecDuplicate(rhs, &residual));
+  PS_PETSC(MatMult(system, algebra_phi, residual));
+  PS_PETSC(VecAXPY(residual, -1., rhs));
+  PS_PETSC(VecNorm(residual, NORM_2, &nr));
+  PS_PETSC(VecNorm(rhs, NORM_2, &nb));
+  PS_PETSC(VecDestroy(&residual));
   relative_residual = nr / std::max(nb, 1e-30);
   require(is_finite(nr) && is_finite(nb) && is_finite(relative_residual),
           "Nonfinite Poisson residual");
@@ -790,6 +914,7 @@ void Field::solve() {
   gather();
 }
 void Field::restore_potential() {
+  start_changed = true;
   if (!prolongation) return;
   PS_PETSC(MatMultTranspose(prolongation, phi, algebra_phi));
   PS_PETSC(VecPointwiseDivide(algebra_phi, algebra_phi, multiplicity));
@@ -838,14 +963,17 @@ void Field::gather() {
     auto next = values.begin();
     for (const auto &body : floating_dof) floating_potential[body.first] = *next++;
   }
-  clock.enter(Phase::gather);
+  clock.enter(caller);
+  find_electric();
+}
+void Field::find_electric() {
+  const PhaseScope scope(Phase::gather);
   parallel_for(mesh.cells.size(), [&](std::size_t c) {
     electric[c] = external_field;
     const auto &cell = gradient_cells[c];
     for (int i = 0; i < 4; ++i)
       electric[c] = electric[c] - potential[cell.node[i]] * cell.grad[i];
   });
-  clock.enter(caller);
 }
 double Field::energy_share() const {
   double u = 0;
@@ -859,12 +987,15 @@ double Field::exterior_energy() const {
 }
 double Field::energy() const { return global_sum(energy_share(), mesh.comm) + exterior_energy(); }
 double Field::load_share() const {
-  const PetscScalar *values;
-  PetscInt count;
-  PS_PETSC(VecGetLocalSize(load, &count));
-  PS_PETSC(VecGetArrayRead(load, &values));
-  double q = std::accumulate(values, values + count, 0.);
-  PS_PETSC(VecRestoreArrayRead(load, &values));
+  double q = conducted_added ? 0 : conducted_charge();
+  for (Vec part : {load, local_load}) {
+    const PetscScalar *values;
+    PetscInt count;
+    PS_PETSC(VecGetLocalSize(part, &count));
+    PS_PETSC(VecGetArrayRead(part, &values));
+    q += std::accumulate(values, values + count, 0.);
+    PS_PETSC(VecRestoreArrayRead(part, &values));
+  }
   if (mesh.rank == 0) // every rank knows the charge of the bodies
     for (const auto &body : floating_charge) q += body.second;
   return q;

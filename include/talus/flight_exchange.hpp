@@ -19,16 +19,6 @@ struct alignas(32) Parcel : ParticleStore::Row {
   int more() const { return static_cast<int>(tag >> more_at); } // further records of this particle
 };
 
-// The ranks of a communicator by the nodes that they run on, which are numbered by their first ranks.
-struct NodeMap {
-  int node = 0;                        // of this rank
-  std::vector<int> node_of, place_of;  // by rank; the place is the rank in the team of the node
-  std::vector<std::vector<int>> ranks; // by node and place
-  NodeMap(MPI_Comm comm, const NodeTeam &team);
-};
-// The team of the ranks on this node. With most > 0, groups of so many ranks count as nodes. Collective.
-std::unique_ptr<NodeTeam> team_of_node(MPI_Comm comm, int most = 0);
-
 // Particles for other ranks. In every step there is a first exchange, by start, receive and complete, and then
 // pass_on until nothing is left anywhere.
 //
@@ -44,9 +34,6 @@ public:
     std::uint64_t flights = 0; // that this exchange has carried between any ranks
     bool waiting = false;      // some rank has called with waiting
   };
-  // At most so many ranks share memory, in nodes that connect from now on; 0: all of a node.
-  static void share_among(int ranks) { most_ = ranks; }
-
   // To be called before the first push of a step. Collective the first time and for a new communicator. A target of
   // a rank has this rank among its sources, and the same holds for the near ones.
   void connect(const FlightNeighbors &, MPI_Comm);
@@ -94,8 +81,6 @@ private:
     int box, destination;
     std::vector<Parcel> records;
   };
-  static inline int most_ = 0;
-
   MPI_Comm comm_ = MPI_COMM_NULL;
   FlightNeighbors neighbors_;
   std::unique_ptr<NodeTeam> team_;

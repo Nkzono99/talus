@@ -71,6 +71,7 @@ add_library(talus_core
   src/particle_store.cpp
   src/particles.cpp
   src/reservoir.cpp
+  src/row_exchange.cpp
   src/shadow.cpp
   src/slab_geometry.cpp
   src/sources.cpp
