@@ -51,7 +51,8 @@ struct Settings {
       for (const auto *column : columns) provides += std::string(" ") + column;
       provides += '\n';
     }
-    for (const auto &input : inputs) provides += std::string("input ") + input.name + ' ' + input.axis + '\n';
+    for (const auto &input : inputs) // the axis of a vector has the name that CoToCoA gives one without a name
+      provides += std::string("input ") + input.name + ' ' + (*input.axis ? input.axis : "axis_0") + '\n';
     cotocoa_error error{};
     check(cotocoa_export_read(program, json.c_str(), provides.c_str(), &handle, &error), error);
   }

@@ -473,6 +473,10 @@ class InputTests(Job):
         self.accept(2, "-case", "b0.toml", "-output", "b0")
         self.assert_same_state("b0/state_00000006.h5", "magnetic/state_00000006.h5")
         self.assertEqual({(entry["dimensions"], entry["size"]) for entry in Received(directory).questions}, {(1, 1)})
+        self.write_case(given("b0", more="selection = {axis_0 = 2}\n"), "rest.toml", receiver=" steady",
+                        case='[run]\nrestart = "b0/state_00000004.h5"\nsteps = 6\n')
+        self.accept(2, "-case", "rest.toml", "-output", "rest", "-ksp_rtol", "1e-9")
+        self.assert_same_state("rest/state_00000006.h5", "b0/state_00000006.h5")
         directory = self.write_case(given("e0", more="selection = {axis_0 = [0, 1]}\nevery = 3\nahead = 2\n"), "e0.toml",
                                     receiver=" wave", case=EMPTY)
         self.accept(16, "-case", "e0.toml", "-output", "e0")
@@ -559,8 +563,10 @@ reduce = "max"
         self.refuse("floating conductors cannot respond", 1, "-case", "prefix.toml", "-output", "no", "-check_case")
         self.write_case(given("potential", more="selection = {node = [0, 9]}\n"), "part.toml", receiver=" steady")
         self.refuse("give the potential of every node", 1, "-case", "part.toml", "-output", "no", "-check_case")
-        self.write_case(given("b0", more="selection = {axis_0 = 3}\n"), "outside.toml", receiver=" steady")
-        self.refuse("is not within the grid points 0 to 2", 2, "-case", "outside.toml", "-output", "no")
+        for name, part, message in (("outside", "axis_0 = 3", "the components are 0 .x., 1 .y. and 2 .z., not 3"),
+                                    ("range", "axis_0 = [1, 3]", "not 3"), ("axis", "z = 0", "axis_0")):
+            self.write_case(given("b0", more=f"selection = {{{part}}}\n"), name + ".toml", receiver=" steady")
+            self.refuse(message, 1, "-case", name + ".toml", "-output", "no", "-check_case")
         self.write_case(given("b0"), "broken.toml", receiver=" broken")
         done = self.run_program(3, "-case", "broken.toml", "-output", "run")
         self.assertNotEqual(done.returncode, 0, done.stdout)
