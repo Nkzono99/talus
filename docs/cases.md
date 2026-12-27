@@ -102,7 +102,7 @@ every = 100
 | `[[particles.species]]` | 粒子種ごとの分布、個数、流入 | [plasma.md](plasma.md)、[reservoirs.md](reservoirs.md) |
 | `[materials.<名前>]`、`[surfaces.<名前>]` | 反射と放出 | [surfaces.md](surfaces.md) |
 | `[output]` | 保存の間隔、平均 | [outputs.md](outputs.md)、[averaging.md](averaging.md) |
-| `[export]` | 計算中に別のプログラムへ送る量 | [data_export.md](data_export.md) |
+| `[export]` | 計算中に別のプログラムへ送る量と、受け取る外部の電場・磁場 | [data_export.md](data_export.md) |
 | `[solver]`、`[balance]` | Poisson の解法、負荷分散 | [performance.md](performance.md) |
 | `[memo]` | 自由な記述。計算には使わない | |
 

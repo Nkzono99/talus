@@ -394,6 +394,91 @@ void Field::set_plane_potential(double value) {
   // A function of the value alone, so that a restart rebuilds the same right-hand side.
   PS_PETSC(VecWAXPY(lift, value, plane_lift, fixed_lift));
 }
+void Field::set_external_field(const V3 &value) {
+  for (double x : value) require(is_finite(x), "Nonfinite external electric field");
+  require(options.floating.empty(), "Floating conductors cannot respond to a uniform external field e0; "
+                                    "give its potential instead (potential)");
+  external_field = value;
+  update_external();
+}
+void Field::set_external_potential(const std::vector<double> &owned) {
+  if (!external_potential) PS_PETSC(VecDuplicate(phi, &external_potential));
+  require(owned.size() == static_cast<std::size_t>(mesh.owned_nodes), "Invalid size of an external potential");
+  PetscScalar *values;
+  PS_PETSC(VecGetArrayWrite(external_potential, &values));
+  std::copy(owned.begin(), owned.end(), values);
+  PS_PETSC(VecRestoreArrayWrite(external_potential, &values));
+  update_external();
+}
+std::vector<V3> Field::external_electric() const {
+  if (!external_load) return {};
+  std::vector<V3> result(mesh.cells.size(), external_field);
+  if (!external_potential) return result;
+  const auto given = local_values(external_potential);
+  for (std::size_t ci = 0; ci < result.size(); ++ci)
+    for (int i = 0; i < 4; ++i) result[ci] = result[ci] - given[mesh.cells[ci].node[i]] * mesh.cells[ci].grad[i];
+  return result;
+}
+// With phi the potential of the plasma and of external_potential, E = external_field - grad phi. Gauss' law
+// div(eps E) = rho + div(E_vacuum), where E_vacuum is the external field as it is given, puts
+//   integral of grad N . (eps external_field - E_vacuum), and dt sigma external_field where charge is conducted,
+// on the right-hand side. The fixed nodes carry their part of external_potential to the other side, like lift.
+void Field::update_external() {
+  const PhaseScope scope(Phase::assemble);
+  require(!options.plane_tag, "The outer sheath knows no external electric field (e0, potential)");
+  if (!external_load) PS_PETSC(VecDuplicate(rhs, &external_load));
+  const auto vacuum = external_electric();
+  Vec sum;
+  PS_PETSC(VecDuplicate(phi, &sum));
+  PS_PETSC(VecSet(sum, 0));
+  std::vector<double> fixed_values(mesh.nodes.size());
+  if (external_potential) {
+    const PetscScalar *given;
+    PetscScalar *values;
+    PS_PETSC(VecGetArrayRead(external_potential, &given));
+    PS_PETSC(VecGetArray(sum, &values));
+    for (const auto &[node, tag] : sinks)
+      if (tag == 0) values[node] = given[node];
+    PS_PETSC(VecRestoreArray(sum, &values));
+    PS_PETSC(VecRestoreArrayRead(external_potential, &given));
+    fixed_values = local_values(sum);
+  }
+  std::vector<std::array<double, 4>> loads(mesh.cells.size());
+  parallel_for(mesh.cells.size(), [&](std::size_t ci) {
+    const auto &c = mesh.cells[ci];
+    auto known = external_field; // the part of E that the solution does not contain
+    for (int i = 0; i < 4; ++i) known = known - fixed_values[c.node[i]] * c.grad[i];
+    const auto source = epsilon(c) * known - vacuum[ci];
+    for (int i = 0; i < 4; ++i) {
+      loads[ci][i] = c.volume * dot(c.grad[i], source);
+      if (conducted && c.material > 1) loads[ci][i] += options.conduction_step * conductance(c, c.grad[i], known);
+    }
+  });
+  add_cell_loads(loads);
+  PS_PETSC(VecSet(sum, 0));
+  add_local_load(sum);
+  if (prolongation) PS_PETSC(MatMultTranspose(prolongation, sum, external_load));
+  else PS_PETSC(VecCopy(sum, external_load));
+  // solve adds external_load after it has set the given potentials of the fixed rows.
+  std::vector<PetscScalar> values(fixed.size());
+  if (external_potential) {
+    Vec given = external_potential;
+    if (prolongation) {
+      PS_PETSC(VecDuplicate(external_load, &given));
+      PS_PETSC(MatMultTranspose(prolongation, external_potential, given));
+    }
+    PS_PETSC(VecGetValues(given, static_cast<PetscInt>(fixed.size()), fixed.data(), values.data()));
+    if (exterior) exterior->set_external_potential(given);
+    if (prolongation) PS_PETSC(VecDestroy(&given));
+  }
+  PetscInt first;
+  PetscScalar *rows;
+  PS_PETSC(VecGetOwnershipRange(external_load, &first, nullptr));
+  PS_PETSC(VecGetArray(external_load, &rows));
+  for (std::size_t i = 0; i < fixed.size(); ++i) rows[fixed[i] - first] = values[i];
+  PS_PETSC(VecRestoreArray(external_load, &rows));
+  PS_PETSC(VecDestroy(&sum));
+}
 double Field::plane_flux() const {
   double sum = 0;
   for (const auto entry : plane_entries) {
@@ -421,6 +506,8 @@ Field::~Field() {
   VecDestroy(&lift);
   VecDestroy(&plane_lift);
   VecDestroy(&fixed_lift);
+  VecDestroy(&external_potential);
+  VecDestroy(&external_load);
   VecDestroy(&volume_weights);
   MatNullSpaceDestroy(&nullspace);
   MatDestroy(&system);
@@ -648,6 +735,7 @@ void Field::solve() {
   for (const auto row : fixed) values[row - first] = given[row - first];
   PS_PETSC(VecRestoreArrayRead(boundary_values, &given));
   PS_PETSC(VecRestoreArray(rhs, &values));
+  if (external_load) PS_PETSC(VecAXPY(rhs, 1., external_load));
   if (exterior) {
     exterior->solve(iterations, relative_residual);
     if (prolongation) PS_PETSC(MatMult(prolongation, algebra_phi, phi));
@@ -752,7 +840,7 @@ void Field::gather() {
   }
   clock.enter(Phase::gather);
   parallel_for(mesh.cells.size(), [&](std::size_t c) {
-    electric[c] = {0, 0, 0};
+    electric[c] = external_field;
     const auto &cell = gradient_cells[c];
     for (int i = 0; i < 4; ++i)
       electric[c] = electric[c] - potential[cell.node[i]] * cell.grad[i];

@@ -232,7 +232,7 @@ void ParticleSet::conduct(Field &field) {
 void ParticleSet::kick(const Field &field, double dt) {
   parallel_for(particles.size(), [&](std::size_t i) {
     const auto &s = physics.species.at(particles.species(i));
-    const auto v = boris_velocity(particles.velocity(i), field.electric.at(particles.cell(i)), physics.magnetic, s.charge / s.mass, dt);
+    const auto v = boris_velocity(particles.velocity(i), field.electric.at(particles.cell(i)), magnetic(), s.charge / s.mass, dt);
     require(is_finite(dot(v, v)), "Nonfinite particle velocity");
     particles.set_velocity(i, v);
   });
@@ -307,7 +307,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
         // from its endpoint; no fictitious surface event beyond that edge.
         p.segment_electric = field->electric.at(p.cell);
         p.end_kick = .5 * p.remaining;
-        p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, charge_mass(p),
+        p.v = boris_velocity(p.v, p.segment_electric, magnetic(), charge_mass(p),
                              p.end_kick);
         retry_particle();
         return;
@@ -333,7 +333,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     const auto &c = mesh.cells.at(p.cell);
     const int boundary = c.boundary[face];
     const auto hit_velocity = field
-                                  ? boris_velocity(p.v, p.segment_electric, physics.magnetic,
+                                  ? boris_velocity(p.v, p.segment_electric, magnetic(),
                                                    charge_mass(p), p.end_kick - p.remaining)
                                   : p.v;
     // A different wall may interrupt a hop. Its event uses the elapsed hop
@@ -360,7 +360,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       if (field) {
         p.segment_electric = field->electric.at(p.cell);
         p.end_kick = .5 * p.remaining;
-        p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, charge_mass(p),
+        p.v = boris_velocity(p.v, p.segment_electric, magnetic(), charge_mass(p),
                              p.end_kick);
         if (dot(p.v, normal) > 0 && p.remaining > 0) {
           const double u = -dot(velocity, normal);
@@ -372,14 +372,14 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
             wall.hop_tail = p.remaining - tau;
             p.remaining = tau;
             p.end_kick = .5 * tau;
-            p.v = boris_velocity(velocity, p.segment_electric, physics.magnetic,
+            p.v = boris_velocity(velocity, p.segment_electric, magnetic(),
                                  charge_mass(p), p.end_kick);
             p.v = p.v - dot(p.v, normal) * normal;
             wall.hop_velocity = boris_velocity(velocity, p.segment_electric,
-                                            physics.magnetic, charge_mass(p), tau);
+                                            magnetic(), charge_mass(p), tau);
             // E sets the parabolic normal return. For B != 0 retain the
             // Boris tangent update, with the prescribed normal return u.
-            if (dot(physics.magnetic, physics.magnetic) > 0)
+            if (dot(magnetic(), magnetic()) > 0)
               wall.hop_velocity = wall.hop_velocity + (u - dot(wall.hop_velocity, normal)) * normal;
             wall.wall_mode = 1;
             ++wall.hops;

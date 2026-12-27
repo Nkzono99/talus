@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""[export]: what another program of the job receives, against the HDF5 states of the same steps."""
+"""[export]: what another program of the job receives, against the HDF5 states of the same steps, and the fields that
+it gives to the calculation."""
 import argparse
 import json
 import os
@@ -75,6 +76,10 @@ name = "electron"
 [[particles.species]]
 name = "ion"
 """
+# Without a floating conductor, which e0 excludes. The second one has no charge: its field is the external one.
+DIELECTRIC = CASE.replace('surface_model = "conductor"\n', "").replace('[fields]\nfloating_surfaces = ["ball"]\n', "")
+EMPTY = TINY.replace("ppc = 1", "ppc = 0").replace("steps = 2", "steps = 7").replace("dt = 0.005", "dt = 0.02").replace(
+    "every = 2", "every = 1").replace("n = 2", "n = 2\ndielectric = false")
 TABLES = ("nodes", "cells", "surface", "particles", "potential")  # in the order of sending
 ALL = "".join(f'[[export.connections]]\nfrom = "{name}"\nto = "receiver.{name}"\nevery = 2\n'
               for name in reversed(TABLES))
@@ -112,12 +117,31 @@ trigger = "max(potential) > 1e9"
 """
 
 
+MESH = '[[export.connections]]\nfrom = "mesh"\nto = "receiver.mesh"\n'
+
+
+def given(*names, more=""):
+    """The connections for these fields, with the answers of tests/export_receiver.c."""
+    return (MESH if "potential" in names else "") + "".join(
+        f'[[export.inputs]]\nfrom = "receiver.{name}"\nto = "{name}"\n{more}' for name in names)
+
+
+def wave(time, position=None):
+    """e0 and b0, or the potential, as tests/export_receiver.c gives them for `wave`."""
+    swing = np.cos(9 * time)
+    if position is not None:
+        return .3 * np.sin(2 * np.pi * position[:, 0] - 9 * time) - .5 * swing * position[:, 2]
+    return np.array([.3 * swing, -.2, .5 * swing]), np.array([.5, 0, -.4 * swing])
+
+
 class Received:
     """The frames in a directory that tests/export_receiver.c wrote."""
 
     def __init__(self, directory):
         self.directory = Path(directory)
-        self.frames = [json.loads(line) for line in (self.directory / "frames.jsonl").read_text().splitlines()]
+        self.log = [json.loads(line) for line in (self.directory / "frames.jsonl").read_text().splitlines()]
+        self.frames = [entry for entry in self.log if "port" in entry]
+        self.questions = [entry for entry in self.log if "asked" in entry]
 
     def steps(self, port):
         return [frame["step"] for frame in self.frames if frame["port"] == port]
@@ -178,7 +202,7 @@ def state_tables(path):
     return exact, derived
 
 
-class DataExportTests(unittest.TestCase):
+class Job(unittest.TestCase):
     talus = receiver = mpiexec = None
 
     def setUp(self):
@@ -208,6 +232,23 @@ class DataExportTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout)
         return done.stdout
 
+    def assert_same_state(self, first, second):
+        with h5py.File(self.directory / first) as a, h5py.File(self.directory / second) as b:
+            names = []
+            b.visititems(lambda name, item: names.append(name) if isinstance(item, h5py.Dataset) else None)
+            for name in names:
+                if not name.startswith("configuration/"):  # holds the text of the case
+                    np.testing.assert_array_equal(a[name][()], b[name][()], name)
+
+    def refuse(self, message, processes, *arguments, **options):
+        done = self.run_program(processes, *arguments, **options)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertRegex(done.stdout, message)
+        self.assertFalse((self.directory / "no").exists())
+        return done.stdout
+
+
+class DataExportTests(Job):
     def compare(self, received, output, steps):
         for step in steps:
             exact, derived = state_tables(self.directory / output / f"state_{step:08d}.h5")
@@ -268,14 +309,6 @@ class DataExportTests(unittest.TestCase):
         self.compare(Received(directory), "plain", range(7))
         self.assert_same_state("export/state_00000006.h5", "plain/state_00000006.h5")
 
-    def assert_same_state(self, first, second):
-        with h5py.File(self.directory / first) as a, h5py.File(self.directory / second) as b:
-            names = []
-            b.visititems(lambda name, item: names.append(name) if isinstance(item, h5py.Dataset) else None)
-            for name in names:
-                if not name.startswith("configuration/"):  # holds the text of the case
-                    np.testing.assert_array_equal(a[name][()], b[name][()], name)
-
     def test_velocities_at_some_steps(self):
         """The closing kick is done early only where a connection takes velocities; particles are split and merged."""
         directory = self.write_case("""
@@ -326,13 +359,6 @@ columns = ["id", "vx", "weight"]
         received = Received(directory)
         self.assertEqual(received.steps("potential"), [4, 6])  # the first run had state 2
         self.compare(received, "rest", (4, 6))
-
-    def refuse(self, message, processes, *arguments, **options):
-        done = self.run_program(processes, *arguments, **options)
-        self.assertNotEqual(done.returncode, 0, done.stdout)
-        self.assertRegex(done.stdout, message)
-        self.assertFalse((self.directory / "no").exists())
-        return done.stdout
 
     def test_errors(self):
         self.write_case(ALL.replace('from = "potential"', 'from = "phi"'), "name.toml")
@@ -385,12 +411,140 @@ columns = ["id", "vx", "weight"]
         self.assertRegex(done.stdout, "ended (with exit code 3 )?before it closed its context")
 
 
+class InputTests(Job):
+    """Fields that the receiver gives. The formulas of a wave are those of the function wave above."""
+
+    def state(self, output, step):
+        with h5py.File(self.directory / output / f"state_{step:08d}.h5") as state:
+            return {name: state[name][()] for name in (
+                "nodes/position", "nodes/potential", "cells/electric", "cells/material", "particles/id", "particles/cell",
+                "particles/position", "particles/velocity", "particles/charge", "particles/mass")}
+
+    def assert_close(self, first, second, tolerance):
+        """The number of ranks decides the order of nodes and particles."""
+        def ordered(state):
+            nodes = np.lexsort(np.round(state["nodes/position"], 9).T)
+            particles = np.argsort(state["particles/id"])
+            return {name: state[name][nodes if name.startswith("nodes/") else particles]
+                    for name in ("nodes/position", "nodes/potential", "particles/id", "particles/position", "particles/velocity")}
+        first, second = ordered(first), ordered(second)
+        for name, values in first.items():
+            np.testing.assert_allclose(values, second[name], rtol=0, atol=tolerance, err_msg=name)
+
+    def test_as_in_the_case(self):
+        """A steady field from outside does what the same field in the case does."""
+        self.write_case("", "magnetic.toml", case=CASE.replace("[fields]\n", "[fields]\nmagnetic = [0.5, 0.0, -0.4]\n"))
+        self.write_case(given("b0"), "b0.toml", receiver=" steady")
+        self.accept(1, "-case", "magnetic.toml", "-output", "magnetic")
+        self.accept(2, "-case", "b0.toml", "-output", "b0")
+        self.assert_same_state("b0/state_00000006.h5", "magnetic/state_00000006.h5")
+        # -z / 2 has its sources on the electrodes at z = -1/2 and 3/2; the ball floats, the ground is a dielectric.
+        self.write_case("", "voltage.toml", case=CASE.replace(
+            "[fields]\n", "[fields]\nvoltage_bottom = 0.25\nvoltage_top = -0.75\n"))
+        directory = self.write_case(given("potential"), "potential.toml", receiver=" steady")
+        self.accept(2, "-case", "voltage.toml", "-output", "voltage")
+        self.accept(4, "-case", "potential.toml", "-output", "potential")
+        state = self.state("potential", 6)
+        self.assert_close(self.state("voltage", 6), state, 1e-7)
+        self.assertGreater(np.ptp(state["nodes/potential"]), .9)
+        received = Received(directory)
+        self.assertEqual([entry.get("port", entry.get("asked")) for entry in received.log], ["mesh"] + ["potential"] * 7)
+        self.assertEqual({(entry["units"], entry["axis"], entry["size"]) for entry in received.questions},
+                         {("T0/e", "node", len(state["nodes/potential"]))})
+        mesh = received.values("mesh", 0)
+        np.testing.assert_array_equal(mesh["id"], np.arange(len(mesh["id"])))
+        np.testing.assert_array_equal(np.stack([mesh[axis] for axis in "xyz"], axis=1), state["nodes/position"])
+
+    def test_nothing_from_outside(self):
+        """Fields of zero leave every bit as it is, and so do connections of which none is an input."""
+        self.write_case("", "plain.toml", case=DIELECTRIC)
+        self.write_case(given("e0", "b0", "potential"), "zero.toml", receiver=" zero", case=DIELECTRIC)
+        self.accept(1, "-case", "plain.toml", "-output", "plain")
+        self.accept(2, "-case", "zero.toml", "-output", "zero")
+        self.assert_same_state("zero/state_00000006.h5", "plain/state_00000006.h5")
+
+    def test_field_of_each_step(self):
+        """Without charge the field of a state is the one that was given for its step, or for the last multiple of
+        every; ahead asks earlier."""
+        directory = self.write_case(given("potential") + given("e0", more="every = 3\nahead = 2\n") + """
+[[export.connections]]
+from = "potential"
+to = "receiver.seen"
+reduce = "max"
+""", receiver=" wave", case=EMPTY)
+        self.accept(3, "-case", "case.toml", "-output", "run")
+        for step in range(8):
+            state = self.state("run", step)
+            external = wave(.02 * step, state["nodes/position"])
+            np.testing.assert_allclose(state["nodes/potential"], external, rtol=0, atol=1e-8)
+            with h5py.File(self.directory / f"run/state_{step:08d}.h5") as file:
+                points = file["cells/points"][()].reshape(-1, 4, 3)
+                values = file["cells/potential"][()].reshape(-1, 4)
+            gradient = np.linalg.solve(points[:, 1:] - points[:, :1], (values[:, 1:] - values[:, :1])[..., None])[..., 0]
+            np.testing.assert_allclose(state["cells/electric"] + gradient, np.broadcast_to(
+                wave(.02 * (step // 3 * 3))[0], gradient.shape), rtol=0, atol=1e-9)
+        log = Received(directory).log
+        self.assertEqual([entry["step"] for entry in log if entry.get("asked") == "e0"], [0, 3, 6, 9])
+        for entry in log:
+            if "asked" in entry:
+                self.assertAlmostEqual(entry["time"], .02 * entry["step"])
+                before = [other["step"] for other in log[:log.index(entry)] if other.get("port") == "seen"]
+                asked_at = max(entry["step"] - 2, 0) if entry["asked"] == "e0" else entry["step"]
+                self.assertEqual(before, list(range(asked_at)))
+
+    def test_motion_restart_and_ranks(self):
+        """The velocities follow from the fields of both ends of a step, with one rank bit by bit after a restart, and
+        up to round-off on ranks that hand cells to each other."""
+        connections = given("e0", "b0", "potential")
+        self.write_case(connections, receiver=" wave", case=DIELECTRIC)
+        self.accept(2, "-case", "case.toml", "-output", "run", "-output_every", "1")
+        self.accept(4, "-case", "case.toml", "-output", "ranks", "-balance_every", "1", "-balance_threshold", "1",
+                    "-balance_min_improvement", "0")
+        rest = self.write_case(connections, "rest.toml", receiver=" wave",
+                               case='[run]\nrestart = "run/state_00000003.h5"\nsteps = 6\n[output]\nevery = 6\n')
+        self.accept(2, "-case", "rest.toml", "-output", "rest", "-ksp_rtol", "1e-9")
+        self.assert_same_state("rest/state_00000006.h5", "run/state_00000006.h5")
+        self.assertEqual([entry["step"] for entry in Received(rest).questions[::3]], [3, 4, 5, 6])
+        self.assert_close(self.state("run", 6), self.state("ranks", 6), 1e-8)
+
+        def half_kick(state, chosen, step):
+            force = (state["particles/charge"] / state["particles/mass"])[chosen, None]
+            push = .005 * force * state["cells/electric"][state["particles/cell"][chosen]]
+            turn = .005 * force * wave(.02 * step)[1]
+            velocity = state["particles/velocity"][chosen] + push
+            velocity += np.cross(velocity + np.cross(velocity, turn), 2 * turn / (1 + (turn**2).sum(1, keepdims=True)))
+            return velocity + push
+
+        for step in (3, 5):
+            before, after = self.state("run", step), self.state("run", step + 1)
+            _, first, second = np.intersect1d(before["particles/id"], after["particles/id"], return_indices=True)
+            velocity = half_kick(before, first, step)
+            moved = np.abs(before["particles/position"][first] + .02 * velocity
+                           - after["particles/position"][second]).max(1) < 1e-12  # it met no surface or side
+            self.assertGreater(moved.mean(), .5)
+            # The second half ends in the velocity of the state: go back from there, as with the opposite charge.
+            back = dict(after, **{"particles/charge": -after["particles/charge"]})
+            self.assertLess(np.abs(half_kick(back, second[moved], step + 1) - velocity[moved]).max(), 1e-11)
+
+    def test_errors(self):
+        self.write_case(given("e0", "potential").replace('to = "e0"', 'to = "e1"'), "name.toml")
+        with self.assertRaisesRegex(ValueError, "e1"):
+            schema_check(self.directory / "name.toml")
+        self.refuse("takes no value e1 .*e0, b0, potential", 2, "-case", "name.toml", "-output", "no")
+        self.write_case(given("e0", "b0", "potential"), receiver=" steady")
+        schema_check(self.directory / "case.toml")
+        self.refuse("Floating conductors cannot respond to a uniform external field", 3, "-case", "case.toml", "-output", "no")
+        self.write_case(given("b0"), "broken.toml", receiver=" broken")
+        done = self.run_program(3, "-case", "broken.toml", "-output", "run")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertRegex(done.stdout, "a program gives a nonfinite b0 for step 2")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--talus", type=Path, required=True)
     parser.add_argument("--receiver", type=Path, required=True)
     parser.add_argument("--mpiexec", default="mpiexec")
     args, rest = parser.parse_known_args()
-    DataExportTests.talus, DataExportTests.receiver = args.talus.resolve(), args.receiver.resolve()
-    DataExportTests.mpiexec = shlex.split(args.mpiexec)
+    Job.talus, Job.receiver, Job.mpiexec = args.talus.resolve(), args.receiver.resolve(), shlex.split(args.mpiexec)
     unittest.main(argv=[sys.argv[0], *rest])

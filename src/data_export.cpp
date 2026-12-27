@@ -18,6 +18,7 @@ constexpr const char *program = "talus", *time_unit = "1/omega_pe";
 // The columns of the tables. Where /nodes, /cells, /surface and /particles of the HDF5 state have a dataset of
 // the same name, the values are the same; surface_fields sums over the ranks, and repeats itself to round-off.
 using Names = std::vector<const char *>;
+const Names mesh_columns{"id", "boundary", "x", "y", "z"};
 const Names node_columns{"id", "boundary", "x", "y", "z", "potential"};
 const Names cell_columns{
     "id", "material", "x", "y", "z", "volume", "x1", "y1", "z1", "x2", "y2", "z2", "x3", "y3", "z3", "x4", "y4", "z4",
@@ -28,7 +29,13 @@ const Names surface_columns{
     "sigma", "charge", "potential", "normal_electric_raw", "normal_electric_flux", "lit_fraction"};
 const Names particle_columns{"id", "species", "x", "y", "z", "vx", "vy", "vz", "weight"};
 const std::pair<const char *, const Names &> tables[] = {
-    {"nodes", node_columns}, {"cells", cell_columns}, {"surface", surface_columns}, {"particles", particle_columns}};
+    {"mesh", mesh_columns}, {"nodes", node_columns}, {"cells", cell_columns}, {"surface", surface_columns},
+    {"particles", particle_columns}};
+// The fields that another program can give.
+struct Input {
+  const char *name, *axis, *units; // without an axis: a vector
+};
+const Input inputs[] = {{"e0", "", "T0/(e L0)"}, {"b0", "", "me/(e t0)"}, {"potential", "node", "T0/e"}};
 
 void check(int status, const cotocoa_error &error) {
   if (status == COTOCOA_OK) return;
@@ -44,6 +51,7 @@ struct Settings {
       for (const auto *column : columns) provides += std::string(" ") + column;
       provides += '\n';
     }
+    for (const auto &input : inputs) provides += std::string("input ") + input.name + ' ' + input.axis + '\n';
     cotocoa_error error{};
     check(cotocoa_export_read(program, json.c_str(), provides.c_str(), &handle, &error), error);
   }
@@ -87,6 +95,8 @@ struct DataExport::Link {
   std::unique_ptr<Settings> settings; // null: `cotocoa run` started the job and has the plan
   cotocoa_context *context = nullptr;
   bool defined = false;
+  V3 electric{}, magnetic{};
+  std::vector<double> potential;
 
   bool wants(const char *name, int step) {
     int wanted = 0;
@@ -126,6 +136,41 @@ struct DataExport::Link {
     check(cotocoa_publish_rows(context, name, &options, &error), error);
   }
   static std::int64_t first_node(const Mesh &mesh) { return front(mesh.field_nodes).gid; }
+  // An array of the given size, of which this rank has or needs the elements first, ..., first + count - 1.
+  static cotocoa_grid grid(std::int64_t size, std::int64_t first, std::int64_t count, const char *axis,
+                           const char *units) {
+    cotocoa_grid result{};
+    result.dtype = COTOCOA_FLOAT64;
+    result.ndim = 1;
+    result.shape[0] = size;
+    result.offset[0] = first;
+    result.count[0] = count;
+    std::strcpy(result.axes[0], axis);
+    std::strcpy(result.units, units);
+    std::strcpy(result.time_unit, time_unit);
+    return result;
+  }
+  // Whether another program gives a new value; the old one holds until then.
+  template <class Values> bool take(const char *name, Values &values, int step, double time, double dt) {
+    const auto count = static_cast<std::int64_t>(values.size());
+    const auto view = cotocoa_view_f64(values.data(), 1, &count, COTOCOA_ORDER_C);
+    const auto options = at(step, time);
+    int given = 0;
+    cotocoa_error error{};
+    check(cotocoa_input(context, name, &options, dt, &view, &given, &error), error);
+    for (double value : values)
+      require(is_finite(value), std::string("[export] a program gives a nonfinite ") + name + " for step " +
+                                    std::to_string(step));
+    return given;
+  }
+  void send_mesh(const Mesh &mesh, int step, double time) {
+    const auto &node = front(mesh.field_nodes);
+    Columns columns;
+    columns.add(node.gid, sizeof node);
+    columns.add(node.boundary, sizeof node);
+    columns.add(node.x, sizeof node);
+    send_rows("mesh", step, time, columns, mesh.field_nodes.size());
+  }
   void send_potential(const Mesh &mesh, const double *phi, int step, double time) {
     const std::int64_t count = mesh.owned_nodes;
     const auto view = cotocoa_view_f64(phi, 1, &count, COTOCOA_ORDER_C);
@@ -286,24 +331,35 @@ MPI_Comm DataExport::open() {
   check(cotocoa_open(program, plan, &link->context, &error), error);
   return cotocoa_comm(link->context);
 }
-void DataExport::define(const Mesh &mesh) {
+void DataExport::define(const Mesh &mesh, int step, double time) {
   if (!link) return;
   // The nodes keep their owners when the cells move to other ranks. Faces, cells and particles do not.
-  cotocoa_grid grid{};
-  grid.dtype = COTOCOA_FLOAT64;
-  grid.ndim = 1;
-  grid.shape[0] = mesh.global_nodes;
-  grid.offset[0] = Link::first_node(mesh);
-  grid.count[0] = mesh.owned_nodes;
-  std::strcpy(grid.axes[0], "node");
-  std::strcpy(grid.units, "T0/e");
-  std::strcpy(grid.time_unit, time_unit);
+  const auto by_node = [&](const char *units) {
+    return Link::grid(mesh.global_nodes, Link::first_node(mesh), mesh.owned_nodes, "node", units);
+  };
+  const auto grid = by_node("T0/e");
   cotocoa_error error{};
   check(cotocoa_define_grid(link->context, "potential", &grid, &error), error);
   for (const auto &[name, columns] : tables)
     check(cotocoa_define_rows(link->context, name, static_cast<int>(columns.size()), columns.data(), 0, time_unit,
                               &error), error);
+  for (const auto &input : inputs) {
+    const auto wanted = *input.axis ? by_node(input.units) : Link::grid(3, 0, 3, "", input.units);
+    check(cotocoa_define_input(link->context, input.name, &wanted, &error), error);
+  }
+  link->potential.resize(mesh.owned_nodes);
   link->defined = true;
+  if (link->wants("mesh", step)) link->send_mesh(mesh, step, time);
+}
+bool DataExport::take_inputs(Field &field, ParticleSet &particles, int step, double time, double dt) {
+  if (!link) return false;
+  const bool electric = link->take("e0", link->electric, step, time, dt),
+             magnetic = link->take("b0", link->magnetic, step, time, dt),
+             potential = link->take("potential", link->potential, step, time, dt);
+  if (electric) field.set_external_field(link->electric);
+  if (magnetic) particles.external_magnetic = link->magnetic;
+  if (potential) field.set_external_potential(link->potential);
+  return electric || magnetic || potential;
 }
 bool DataExport::needs_velocities(int step) {
   return link && link->wants("particles", step) && link->needs("particles", particle_columns, {"vx", "vy", "vz"});
@@ -329,7 +385,7 @@ void DataExport::close() {
     int rank = 0;
     MPI_Comm_rank(comm, &rank);
     const double waited = global_max(cotocoa_waited(link->context), comm);
-    if (rank == 0) std::cout << "data export: waited " << waited << " s for the receiving programs\n";
+    if (rank == 0) std::cout << "data export: waited " << waited << " s for the other programs\n";
   }
   check(cotocoa_close(link->context, &error), error);
   link.reset();
@@ -353,7 +409,8 @@ MPI_Comm DataExport::open() {
   if (plan && *plan) check_export_settings({});
   return MPI_COMM_WORLD;
 }
-void DataExport::define(const Mesh &) {}
+void DataExport::define(const Mesh &, int, double) {}
+bool DataExport::take_inputs(Field &, ParticleSet &, int, double, double) { return false; }
 bool DataExport::needs_velocities(int) { return false; }
 void DataExport::publish(const Field &, const ParticleSet &, int, double) {}
 void DataExport::close() {}

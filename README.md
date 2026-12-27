@@ -57,7 +57,7 @@ talusx slice runs/dielectric --axis y --value .5 --field phi -o slice.png
 | 形と格子 | [docs/geometry.md](docs/geometry.md) |
 | プラズマ、流入、表面の設定 | [docs/plasma.md](docs/plasma.md)、[docs/reservoirs.md](docs/reservoirs.md)、[docs/surfaces.md](docs/surfaces.md) |
 | 出力の file、再開、Python での解析 | [docs/outputs.md](docs/outputs.md)、[docs/python_package.md](docs/python_package.md) |
-| 計算中のデータを別のプログラムへ送る | [docs/data_export.md](docs/data_export.md) |
+| 計算中のデータを別のプログラムへ送る、外部の電場・磁場を受け取る | [docs/data_export.md](docs/data_export.md) |
 | 解いている式と、確かめた範囲 | [docs/design.md](docs/design.md)、[docs/validation.md](docs/validation.md) |
 | 速くする設定 | [docs/performance.md](docs/performance.md) |
 | 全部の一覧 | [docs/README.md](docs/README.md) |

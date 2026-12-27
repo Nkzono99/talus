@@ -240,7 +240,7 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
   PS_PETSC(MatSetValuesCOO(coupling, data.data(), ADD_VALUES));
   PS_PETSC(MatZeroRows(coupling, fixed.size(), fixed.data(), 0., nullptr, nullptr));
   PS_PETSC(VecCreateMPI(m.comm, count, total, &flux));
-  PS_PETSC(VecDuplicate(flux, &zero));
+  PS_PETSC(VecDuplicate(flux, &external_trace));
   if (matrix_free) {
     require(global_nodes <= std::numeric_limits<PetscInt>::max() - total,
             "Exterior block exceeds PETSc index range");
@@ -284,7 +284,7 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
     }
     PS_PETSC(MatAssemblyBegin(single_layer, MAT_FINAL_ASSEMBLY));
     PS_PETSC(MatAssemblyEnd(single_layer, MAT_FINAL_ASSEMBLY));
-    // Exterior trace: (1/2 - K_BEM) phi + V t = 0, phi(infinity)=0.
+    // Exterior trace: (1/2 - K_BEM) phi + V t = 0, phi(infinity)=0, without the external part of phi.
     PS_PETSC(MatCreate(m.comm, &trace));
     PS_PETSC(MatSetSizes(trace, count, owned_nodes, total, global_nodes));
     PS_PETSC(MatSetType(trace, MATAIJ));
@@ -295,8 +295,8 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
     PS_PETSC(MatNestSetVecType(block, VECNEST));
   }
   PS_PETSC(VecSet(flux, 0));
-  PS_PETSC(VecSet(zero, 0));
-  Vec solutions[2] = {phi, flux}, loads[2] = {load, zero};
+  PS_PETSC(VecSet(external_trace, 0));
+  Vec solutions[2] = {phi, flux}, loads[2] = {load, external_trace};
   PS_PETSC(VecCreateNest(m.comm, 2, nullptr, solutions, &solution));
   PS_PETSC(VecCreateNest(m.comm, 2, nullptr, loads, &right));
   PS_PETSC(KSPCreate(m.comm, &solver));
@@ -318,7 +318,8 @@ Exterior::~Exterior() {
   VecDestroy(&solution);
   VecDestroy(&right);
   VecDestroy(&flux);
-  VecDestroy(&zero);
+  VecDestroy(&external_potential);
+  VecDestroy(&external_trace);
   MatDestroy(&block);
   MatDestroy(&coupling);
   MatDestroy(&trace);
@@ -367,12 +368,30 @@ void Exterior::restore_flux(const std::map<std::uint64_t, double> &saved) {
   for (std::size_t i = 0; i < faces.size(); ++i) values[i] = saved.at(faces[i]);
   PS_PETSC(VecRestoreArray(flux, &values));
 }
+void Exterior::set_external_potential(Vec given) {
+  if (!external_potential) PS_PETSC(VecDuplicate(given, &external_potential));
+  PS_PETSC(VecCopy(given, external_potential));
+  Vec none, rows, parts[2], results[2], from, to;
+  PS_PETSC(VecDuplicate(flux, &none));
+  PS_PETSC(VecSet(none, 0));
+  PS_PETSC(VecDuplicate(given, &rows));
+  parts[0] = external_potential, parts[1] = none;
+  results[0] = rows, results[1] = external_trace;
+  MPI_Comm comm;
+  PS_PETSC(PetscObjectGetComm(reinterpret_cast<PetscObject>(flux), &comm));
+  PS_PETSC(VecCreateNest(comm, 2, nullptr, parts, &from));
+  PS_PETSC(VecCreateNest(comm, 2, nullptr, results, &to));
+  PS_PETSC(MatMult(block, from, to));
+  for (auto *vector : {&from, &to, &rows, &none}) PS_PETSC(VecDestroy(vector));
+}
 double Exterior::energy(Vec phi) const {
   Vec boundary;
   PS_PETSC(VecDuplicate(phi, &boundary));
   PS_PETSC(MatMult(coupling, flux, boundary));
-  double energy;
+  double energy, external = 0;
   PS_PETSC(VecDot(phi, boundary, &energy));
+  if (external_potential) PS_PETSC(VecDot(external_potential, boundary, &external));
+  energy -= external;
   PS_PETSC(VecDestroy(&boundary));
   return .5 * energy;
 }

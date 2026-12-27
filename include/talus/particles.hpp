@@ -88,6 +88,8 @@ struct ParticleSet {
   // Last call's local elapsed time (zero on skipped steps), not checkpoint state.
   double weight_control_seconds = 0;
   Physics physics;
+  V3 external_magnetic{}; // that another program adds to the one of the physics
+  V3 magnetic() const { return physics.magnetic + external_magnetic; }
   // Rank-local shares; their global sum is the body's total charge. Repartition
   // does not move these scalar shares; restart assigns the total to rank zero.
   std::map<int, ChargeSum> floating_charge;

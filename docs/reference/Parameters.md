@@ -227,6 +227,7 @@
 | -verify_shadowing |  | bool | false | none | verification | verify_shadowing 検証モード |
 | -verify_defects |  | bool | false | none | verification | verify_defects 検証モード |
 | -verify_conduction |  | bool | false | none | verification | verify_conduction 検証モード |
+| -verify_external |  | bool | false | none | verification | verify_external 検証モード |
 | -verify_extensions |  | bool | false | none | verification | verify_extensions 検証モード |
 | -verify_hybrid |  | bool | false | none | verification | verify_hybrid 検証モード |
 | -verify_exterior_dielectric |  | bool | false | none | verification | verify_exterior_dielectric 検証モード |

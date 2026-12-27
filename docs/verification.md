@@ -19,11 +19,12 @@ ctest --output-on-failure             # 全部（slow を含む）
 | `defects_mpi2_omp4` | 壁に引き戻される粒子、箱の隅に押し付けられる粒子、原点から離れた形、穴のある自由空間 |
 | `floating_mpi4` | 浮遊導体の容量、周期、電荷の収支、再開 |
 | `conduction_serial`、`_mpi4`、`_petsc_mpi2` | 誘電体の漏れ電流の解析解、孤立した高伝導の物体、電荷の収支、再開。最後のものは PETSc の解法で |
+| `external_serial`、`_mpi4` | 外部の電場に対する真空、誘電体の層、電極、浮遊した導体球、漏れ電流、自由空間の解析解 |
 | `leaky_ground`、`leaky_ground_python` | ケースの file から通した計算の、漏れ電流と釣り合う電位 |
 | `hybrid_mpi2_omp4` | thread の数によらない結果、分散した格子の生成 |
 | `io_mpi4`、`weights_mpi2_omp4`、`averages_*` | HDF5 と再開、粒子の分割と併合、時間平均 |
 | `sheath_serial`、`_mpi4` | 外側のシースとの接合。流入の分布、面で戻る条件、面の電場、更新、再開（`TALUS_SHEATH_MODEL` を付けた build だけ） |
-| `data_export` | 計算中に別のプログラムへ送った値と、同じ step の HDF5 の一致。担当の分け直し、再開、設定の誤り、受け手の異常終了（`TALUS_COTOCOA` を付けた build だけ） |
+| `data_export` | 計算中に別のプログラムへ送った値と、同じ step の HDF5 の一致。別のプログラムが与えた電場・磁場が、ケースに書いた同じ場や、時刻の式と一致すること。担当の分け直し、再開、設定の誤り、受け手の異常終了（`TALUS_COTOCOA` を付けた build だけ） |
 | `command_line` | 本体の option がケースより優先されること、再開で変えられない値・つづりの誤り・効かない option で止まること、組込の解法に効かない設定の知らせ |
 | `feature_matrix`、`feature_matrix_mpi` | 本体を、機能の組み合わせ 32 通り（どの 2 つの機能の組も 1 度は入る）で流し、再開・通常の処理（書き出しは 2 step ごと）・2 thread・2 か 4 rank（セルは 3 step ごとに移す）の結果（state と CSV のログ）が、止めない 1 rank の計算と一致すること |
 | `case_*` | ケースの読み取り、単位、エラー |
@@ -47,7 +48,7 @@ CMake に `-DPython3_EXECUTABLE=... -DTALUS_PYTHON_FIXTURES=...` で渡す。見
 
 ## 変異テスト
 
-試験が誤りを見つけられるかを、わざと壊したコードで確かめる。`tests/physics_mutants.py` に、符号の取り違えや項の抜けなど 180 か所を定義してある。
+試験が誤りを見つけられるかを、わざと壊したコードで確かめる。`tests/physics_mutants.py` に、符号の取り違えや項の抜けなど 187 か所を定義してある。
 
 ```bash
 python3 -B tests/mutation_campaign.py --check              # 置き換える場所が今のコードに 1 つずつあるか（数秒）

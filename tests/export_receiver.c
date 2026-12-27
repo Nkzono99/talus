@@ -1,10 +1,13 @@
 /* A program that takes part in the job of talus and writes every frame it gets: one line of frames.jsonl, the
- * values as float64 in PORT.STEP.bin, and the ids of the rows in PORT.STEP.ids.
- * usage: export_receiver NAME DIRECTORY [fail|slow]      fail: end with an error after the first frame
- *                                                       slow: take a second for each frame */
+ * values as float64 in PORT.STEP.bin, and the ids of the rows in PORT.STEP.ids. When talus asks for a field, it
+ * answers, and adds the question to frames.jsonl.
+ * usage: export_receiver NAME DIRECTORY [MODE]
+ *   fail: end with an error after the first frame    slow: take a second for each frame
+ *   zero, steady, wave, broken: the fields that answer() gives; those of a wave change with time */
 #define _POSIX_C_SOURCE 200809L
 #include <cotocoa.h>
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +29,44 @@ static FILE *open_file(const char *directory, const char *name, const char *mode
   }
   return file;
 }
+static double *places; /* x, y, z of every node, from the port `mesh`; talus sends it before it asks */
+static int64_t nodes;
+static void keep_mesh(const cotocoa_message *message, const cotocoa_array_view *view) {
+  const int64_t *ids = cotocoa_message_ids(message, NULL);
+  nodes = view->shape[0];
+  places = malloc((size_t)nodes * 3 * sizeof *places);
+  for (int64_t i = 0; i < nodes; ++i)
+    for (int c = 0; cotocoa_message_column(message, c); ++c) {
+      const char *name = cotocoa_message_column(message, c);
+      if (strlen(name) == 1 && name[0] >= 'x' && name[0] <= 'z')
+        places[3 * ids[i] + name[0] - 'x'] =
+            *(const double *)((const char *)view->data + i * view->strides[0] + c * view->strides[1]);
+    }
+}
+/* tests/data_export.py has the same formulas. */
+static void answer(cotocoa_message *message, const char *mode, FILE *list) {
+  cotocoa_error error;
+  cotocoa_metadata meta;
+  check(cotocoa_message_metadata(message, &meta, &error), &error);
+  fprintf(list, "{\"asked\":\"%s\",\"step\":%" PRId64 ",\"time\":%.17g,\"units\":\"%s\",\"axis\":\"%s\",\"size\":%" PRId64 "}\n",
+          meta.port, meta.step, meta.time, meta.units, meta.axes[0], meta.shape[0]);
+  const int64_t count = meta.shape[0];
+  double *values = calloc((size_t)count, sizeof *values);
+  const double wave = strcmp(mode, "wave") ? 0 : 1, strength = strcmp(mode, "zero") ? 1 : 0;
+  const double t = meta.time, swing = wave ? cos(9 * t) : 1;
+  if (!strcmp(meta.port, "potential")) {
+    if (count != nodes) exit(4);
+    for (int64_t i = 0; i < count; ++i)
+      values[i] = strength * (wave * .3 * sin(6.283185307179586 * places[3 * i] - 9 * t) - .5 * swing * places[3 * i + 2]);
+  } else {
+    const double e0[] = {.3 * swing, -.2, .5 * swing}, b0[] = {.5, 0, -.4 * swing};
+    for (int d = 0; d < 3; ++d) values[d] = strength * (strcmp(meta.port, "e0") ? b0[d] : e0[d]);
+  }
+  if (!strcmp(mode, "broken") && meta.step == 2) values[0] = NAN;
+  const cotocoa_array_view view = cotocoa_view_f64(values, 1, &count, COTOCOA_ORDER_C);
+  check(cotocoa_reply(message, &view, &error), &error);
+  free(values);
+}
 static void write_frame(const cotocoa_message *message, const char *directory, FILE *list) {
   cotocoa_error error;
   cotocoa_metadata meta;
@@ -33,6 +74,7 @@ static void write_frame(const cotocoa_message *message, const char *directory, F
   char name[256];
   check(cotocoa_message_metadata(message, &meta, &error), &error);
   check(cotocoa_message_view(message, &view, &error), &error);
+  if (!strcmp(meta.port, "mesh")) keep_mesh(message, &view);
   const int64_t rows = view.shape[0], columns = view.ndim > 1 ? view.shape[1] : 1;
   fprintf(list, "{\"port\":\"%s\",\"source\":\"%s\",\"step\":%" PRId64 ",\"time\":%.17g,\"units\":\"%s\",\"time_unit\":\"%s\","
                 "\"axis\":\"%s\",\"rows\":%" PRId64 ",\"columns\":[",
@@ -67,9 +109,13 @@ int main(int argc, char **argv) {
   check(cotocoa_receive_alone(context, &error), &error); /* the frames then come in the order of sending */
   FILE *list = open_file(argv[2], "frames.jsonl", "w");
   while ((status = cotocoa_receive(context, NULL, &message, &error)) == COTOCOA_OK) {
-    if (argc > 3 && !strcmp(argv[3], "fail")) return 3;
-    if (argc > 3) sleep(1);
-    write_frame(message, argv[2], list);
+    const char *mode = argc > 3 ? argv[3] : "";
+    cotocoa_metadata meta;
+    if (!strcmp(mode, "fail")) return 3;
+    if (!strcmp(mode, "slow")) sleep(1);
+    check(cotocoa_message_metadata(message, &meta, &error), &error);
+    if (meta.kind == COTOCOA_INPUT) answer(message, mode, list);
+    else write_frame(message, argv[2], list);
     check(cotocoa_complete(message, &error), &error);
     cotocoa_message_release(message);
   }
