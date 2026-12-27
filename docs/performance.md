@@ -102,6 +102,7 @@ pc_gamg_aggressive_coarsening = 2
 ## メモリと大きさの上限
 
 `talusx lint` が、要素数、粒子数、メモリの目安を出す。粒子は 1 個 96 byte で、並べ替えにはさらに 16 byte の作業領域が要る。
+担当を切り直すときは、粒子を少しずつ送り、出て行った粒子の場所に入れるので、メモリはほとんど増えない。
 計算の後は `summary.txt` の `max_rank_peak_rss_bytes` に実際の最大が出る。
 
 | 対象 | 制約 |

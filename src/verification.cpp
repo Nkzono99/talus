@@ -720,6 +720,51 @@ void best_cuts(MPI_Comm comm) {
           "another partition gives the busiest rank less work", comm);
   }
 }
+// Each particle must arrive once, as it was, at the rank that gets its cell, however many travel at a time.
+void hand_over_in_parts(MPI_Comm comm) {
+  auto m = test_mesh(4, comm);
+  ParticleSet p(m);
+  p.initialize(5, 1, 25, .5, 111);
+  p.particles.end_kick = .1;
+  p.particles.modify([](Particle &a) { a.end_kick = a.id % 3 ? .1 : .2 * a.weight + a.x[0]; });
+  // All particles on the first rank, with the numbers that their cells have in the whole mesh.
+  const auto gathered = [&](const ParticleStore &store, const std::vector<PetscInt> &cuts) {
+    std::vector<std::vector<Particle>> to(m.size);
+    for (auto a : store) {
+      a.cell = a.cell < cuts[m.rank + 1] - cuts[m.rank] ? a.cell + static_cast<int>(cuts[m.rank]) : -1;
+      to[0].push_back(a);
+    }
+    auto all = exchange_records(std::move(to), comm);
+    std::sort(all.begin(), all.end(), [](const Particle &a, const Particle &b) { return a.id < b.id; });
+    return all;
+  };
+  const auto same = [](const Particle &a, const Particle &b) {
+    return a.id == b.id && a.random_state == b.random_state && a.x == b.x && a.v == b.v && a.weight == b.weight &&
+           a.end_kick == b.end_kick && a.cell == b.cell && a.species == b.species;
+  };
+  const auto before = gathered(p.particles, m.cell_offsets);
+  for (const std::size_t part : {1, 10, 1 << 16})
+    for (int shape = 0; shape < 4; ++shape) {
+      // Nearly all cells for the last rank or for the first one, half of the cells for the rank before, or no change.
+      std::vector<PetscInt> cuts = m.cell_offsets;
+      for (int r = 1; r < m.size; ++r)
+        cuts[r] = shape == 0 ? r : shape == 1 ? m.global_cells - m.size + r : shape == 2 ? (cuts[r] + cuts[r + 1]) / 2 : cuts[r];
+      auto store = p.particles;
+      std::uint64_t expected = 0;
+      for (const auto &a : store) {
+        const auto cell = m.cell_offsets[m.rank] + a.cell;
+        expected += cell < cuts[m.rank] || cell >= cuts[m.rank + 1];
+      }
+      const auto left = hand_over(store, m, cuts, part);
+      const auto after = gathered(store, cuts);
+      check(left == expected && std::equal(before.begin(), before.end(), after.begin(), after.end(), same),
+            "particles are lost or changed on the way to another rank", comm);
+      // The records of those that left are free for the next ones.
+      const auto records = std::max(p.particles.size(), store.size());
+      while (store.size() < records) store.push_back(Particle{});
+      check(store.records() == records, "records of particles that have left stay in use", comm);
+    }
+}
 // The cells may move while the closing kick of the step is still due: the particles take along what they lack, also
 // those that lack another part of a step than the rest.
 void moves_before_kick(MPI_Comm comm) {
@@ -860,6 +905,7 @@ void load_balancing(MPI_Comm comm, const std::string &directory) {
   check(!rebalance(m, empty, f, options, true).changed, "indivisible cell obeys minimum gain",
         comm);
   best_cuts(comm);
+  hand_over_in_parts(comm);
   moves_before_kick(comm);
   measured_balance(comm);
   if (m.rank == 0)

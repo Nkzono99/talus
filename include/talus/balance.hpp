@@ -32,6 +32,10 @@ LoadStats load_stats(const Mesh &, const ParticleSet &, const BalanceOptions &);
 // estimated work alone. What particles.cell_seconds does not hold of it spreads over the cells like the estimate.
 BalanceResult rebalance(Mesh &, ParticleSet &, Field &, const BalanceOptions &,
                         bool initial = false, double seconds = 0);
+// The part of it for the particles: each goes to the rank that gets its cell when the sequence of the cells of this
+// mesh is cut there, and its cell has the number that it will have on that rank. A rank gives away at most `part`
+// particles at a time, so that a move needs little more memory than the particles. Returns how many left this rank.
+std::uint64_t hand_over(ParticleStore &, const Mesh &, const std::vector<PetscInt> &cuts, std::size_t part = 1 << 16);
 // Decides during a run whether the cells move, as BalanceOptions say.
 class LoadBalancer {
 public:
