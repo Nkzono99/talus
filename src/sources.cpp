@@ -1,6 +1,5 @@
 #include "talus/phases.hpp"
 #include "talus/parallel.hpp"
-#include "talus/particle_kernels.hpp"
 #include "talus/particles.hpp"
 #include "talus/shadow.hpp"
 #include <algorithm>
@@ -75,6 +74,7 @@ void ParticleSet::configure(Physics model) {
   refresh_mesh();
 }
 void ParticleSet::refresh_mesh() {
+  require(mesh.cells.size() <= std::size_t{1} << ParticleStore::cell_bits, "Too many cells on one rank");
   tagged_cells.clear();
   inflow.clear();
   source_faces.clear();
@@ -157,7 +157,7 @@ void ParticleSet::initialize(Physics model) {
     require(offsets[ci + 1] - offsets[ci] < (std::uint64_t{1} << 32),
             "Initial loading exhausts cell particle IDs");
   }
-  particles.resize(offsets.back());
+  std::vector<Particle> loaded(offsets.back());
   parallel_for(mesh.cells.size(), [&](std::size_t ci) {
     const auto &c = mesh.cells[ci];
     if (c.material != 1)
@@ -179,12 +179,13 @@ void ParticleSet::initialize(Physics model) {
         const auto &s = physics.species[si];
         if (j >= counts[ci][si])
           continue;
-        particles[next++] = create_particle(static_cast<int>(ci), static_cast<int>(si), x,
+        loaded[next++] = create_particle(static_cast<int>(ci), static_cast<int>(si), x,
                                             maxwell_velocity(s, rng), physics.equal_weight
                                                 ? s.macro_weight : s.density * c.volume / s.ppc);
       }
     }
   });
+  particles.assign(loaded);
 }
 double ParticleSet::surface_transfer(int ci, int face, const V3 &x, double carried) {
   const auto &c = mesh.cells.at(ci);
@@ -291,13 +292,13 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
       }
     }
   }, 16);
-  std::vector<std::size_t> offsets(source_faces.size() + 1, particles.size());
+  std::vector<std::size_t> offsets(source_faces.size() + 1, born.size());
   for (std::size_t i = 0; i < source_faces.size(); ++i) {
     require(births[i].size() <= std::numeric_limits<std::size_t>::max() - offsets[i],
             "Source particle count overflow");
     offsets[i + 1] = offsets[i] + births[i].size();
   }
-  particles.resize(offsets.back());
+  born.resize(offsets.back());
   // One worker owns all faces of a cell: ID counters and sheet/face ledgers
   // are disjoint. Destination prefixes preserve canonical particle order.
   parallel_for(source_cells.size() - 1, [&](std::size_t k) {
@@ -313,7 +314,7 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
           surface_transfer(source.cell, source.face, birth.x, -charge(p) * p.weight);
         observables.record(mesh.cells[source.cell], source.face, birth.species, birth.kind, charge(p) * p.weight);
         prepare_birth(p, &field, physics.magnetic, charge_mass(p), birth.remaining);
-        particles[next++] = p;
+        born[next++] = {p, field.electric[source.cell]};
       }
     }
   });
@@ -340,30 +341,23 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
     }
   }
 }
-void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) { advance(field, dt, step, {}); }
 void ParticleSet::advance_and_deposit(Field &field, double dt, std::uint64_t step, std::vector<double> *moments) {
   begin_deposit(field, moments);
-  std::size_t deposited = 0;
-  const auto deposit_new = [&]() {
-    add_deposit(field, deposited, moments);
-    deposited = particles.size();
-  };
   // The control of the weights still changes the particles after the drift.
-  if (physics.weights.due(step)) advance(field, dt, step, {});
-  else advance(field, dt, step, deposit_new);
-  deposit_new();
+  const bool controlled = physics.weights.due(step);
+  advance(field, dt, step, controlled ? nullptr : &field, controlled ? nullptr : moments);
+  if (controlled) add_deposit(field, 0, moments);
   end_deposit(field);
 }
-void ParticleSet::advance(const Field &field, double dt, std::uint64_t step, const std::function<void()> &at_rest) {
+void ParticleSet::advance(const Field &field, double dt, std::uint64_t step, Field *loaded, std::vector<double> *moments) {
   require(is_finite(dt) && dt > 0, "Invalid timestep");
-  const auto kick_count = particles.size();
   update_reservoirs(dt);
   observables.begin_step();
   {
     const PhaseScope scope(Phase::sources);
     inject_sources(field, dt, step);
   }
-  drift(dt, true, &field, kick_count, at_rest);
+  drift(dt, &field, loaded, moments);
   const PhaseScope scope(Phase::weights);
   control_weights(field, dt, step);
 }
@@ -374,35 +368,26 @@ std::array<double, 2> ParticleSet::finish_step(const Field &field) {
 }
 std::array<double, 2> ParticleSet::finish_step_share(const Field &field) {
   const PhaseScope scope(Phase::kick);
-  // Fixed blocks give the same reduction tree at every thread count. Return
-  // values explicitly so callers cannot accidentally consume a stale cache
-  // after loading a checkpoint, editing particles or repartitioning.
-  constexpr std::size_t block_size = 2048;
-  std::vector<std::array<double, 2>> sums((particles.size() + block_size - 1) / block_size);
-  const bool vector = vector_kernels() && physics.species.size() <= 8 &&
-                      dot(physics.magnetic, physics.magnetic) == 0;
+  std::vector<std::array<double, 2>> sums((particles.size() + sum_block - 1) / sum_block);
   parallel_for(sums.size(), [&](std::size_t block) {
-    auto &sum = sums[block];
-    const auto end = std::min(particles.size(), (block + 1) * block_size);
-    if (vector) {
-      finish_particles(&particles[block * block_size], end - block * block_size, field.electric, physics.species, sum);
-      return;
-    }
-    for (auto i = block * block_size; i < end; ++i) {
-      auto &p = particles[i];
-      require(p.remaining == 0, "Cannot finish a particle still in flight");
-      p.v = boris_velocity(p.v, field.electric.at(p.cell), physics.magnetic, charge_mass(p),
-                           p.end_kick);
-      p.end_kick = 0;
-      p.wall_state = -1;
-      require(is_finite(dot(p.v, p.v)), "Nonfinite particle velocity");
-      sum[0] += p.weight * charge(p);
-      sum[1] += .5 * mass(p) * p.weight * dot(p.v, p.v);
+    const auto end = std::min(particles.size(), (block + 1) * sum_block);
+    for (auto i = block * sum_block; i < end; ++i) {
+      auto &tag = particles.tag[i];
+      const auto &s = physics.species.at(particles.species(i));
+      auto v = particles.velocity(i);
+      if (unfinished) v = boris_velocity(v, field.electric.at(particles.cell(i)), physics.magnetic, s.charge / s.mass, particles.kick_of(tag));
+      require(is_finite(dot(v, v)), "Nonfinite particle velocity");
+      particles.set_velocity(i, v);
+      tag &= ~ParticleStore::own_kick;
+      sums[block][0] += particles.weight[i] * s.charge;
+      sums[block][1] += .5 * s.mass * particles.weight[i] * dot(v, v);
     }
   }, 0);
-  std::array<double, 2> result{};
+  particles.end_kick = 0;
+  unfinished = false;
+  finished = {};
   for (const auto &sum : sums)
-    for (int i = 0; i < 2; ++i) result[i] += sum[i];
-  return result;
+    for (int i = 0; i < 2; ++i) finished[i] += sum[i];
+  return finished;
 }
 } // namespace ps

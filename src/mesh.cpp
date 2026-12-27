@@ -663,7 +663,9 @@ void Mesh::find_flight_neighbors() {
   }
 }
 void Mesh::link_walk_cells() {
-  for (auto &c : walk_cells) {
+  walk_links.resize(walk_cells.size());
+  for (std::size_t i = 0; i < walk_cells.size(); ++i) {
+    auto &c = walk_cells[i];
     // Zero leaves a flight that starts here to the checks of the scalar walk.
     if (c.material != 1) c.walk_error_scale = 0;
     for (int f = 0; f < 4; ++f) {
@@ -671,7 +673,7 @@ void Mesh::link_walk_cells() {
       const bool plain = passes(c, f) &&
                          c.neighbor_shift[f] == V3{} && c.neighbor_rank[f] == rank && next >= 0 &&
                          static_cast<std::size_t>(next) < walk_cells.size() && walk_cells[next].material == 1;
-      c.link[f] = plain ? next : -1;
+      walk_links[i][f] = plain ? next : -1;
     }
   }
 }

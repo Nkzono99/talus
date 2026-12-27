@@ -7,9 +7,6 @@
 
 namespace ps {
 namespace {
-double particle_work(const Particle &p, const BalanceOptions &options) {
-  return options.particle_weight * (1 + options.walk_weight * std::max(0, p.crossings - 1));
-}
 int owner(const std::vector<PetscInt> &cuts, PetscInt order) {
   require(order >= 0 && order < cuts.back(), "Invalid Morton cell index");
   return static_cast<int>(std::upper_bound(cuts.begin(), cuts.end(), order) - cuts.begin()) - 1;
@@ -37,9 +34,9 @@ LoadStats collect_loads(const Mesh &mesh, double work, std::size_t particles) {
   return stats;
 }
 double estimated_work(const Mesh &mesh, const ParticleSet &particles, const BalanceOptions &options) {
-  double work = options.cell_weight * mesh.cells.size();
-  for (const auto &p : particles.particles) work += particle_work(p, options);
-  return work;
+  const auto crossings = std::accumulate(particles.crossings.begin(), particles.crossings.end(), std::int64_t{0});
+  return options.cell_weight * mesh.cells.size() +
+         options.particle_weight * (particles.particles.size() + options.walk_weight * crossings);
 }
 // Where to cut the sequence of the cells into one piece for every rank, so that the busiest rank has
 // the least work. Rank 0 holds the weights of all cells for a moment.
@@ -84,6 +81,7 @@ struct CellPacket {
   CellSurface surface;
   std::uint64_t birth_counter;
   std::array<double, 4> plasma_load;
+  int crossings = 0;
   unsigned char weight_selected = 0;
 };
 } // namespace
@@ -151,10 +149,10 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
                                                         mesh.cell_offsets[mesh.rank]),
           "Invalid local Morton interval");
   std::vector<double> weights(mesh.cells.size(), rate * options.cell_weight);
-  for (const auto &p : particles.particles) {
-    require(p.remaining == 0, "Cannot rebalance during a particle drift");
-    weights.at(p.cell) += rate * particle_work(p, options);
-  }
+  for (std::size_t i = 0; i < particles.particles.size(); ++i)
+    weights.at(particles.particles.cell(i)) += rate * options.particle_weight;
+  for (std::size_t i = 0; i < particles.crossings.size(); ++i)
+    weights.at(i) += rate * options.particle_weight * options.walk_weight * particles.crossings[i];
   const auto cuts = weighted_cuts(mesh, weights);
   if (cuts == mesh.cell_offsets)
     return finish();
@@ -167,12 +165,15 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   if (peak >= result.before.max_work * (1 - options.min_improvement))
     return finish();
 
+  if (particles.unfinished) particles.finish_step_share(field); // the field of a cell stays behind
+  particles.crossings.resize(mesh.cells.size());
   std::vector<std::vector<CellPacket>> outgoing_cells(mesh.size);
   std::vector<CellPacket> retained_cells;
   for (std::size_t i = 0; i < mesh.cells.size(); ++i) {
     const int destination = owner(cuts, mesh.cells[i].order);
     CellPacket packet{mesh.cells[i], particles.surface.at(i), particles.birth_counter.at(i),
-                      field.plasma_load.at(i), particles.weight_selected.empty() ?
+                      field.plasma_load.at(i), particles.crossings.at(i),
+                      particles.weight_selected.empty() ?
                           static_cast<unsigned char>(0) : particles.weight_selected.at(i)};
     if (destination == mesh.rank)
       retained_cells.push_back(packet);
@@ -183,7 +184,7 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   }
   std::vector<std::vector<Particle>> outgoing_particles(mesh.size);
   std::vector<Particle> retained_particles;
-  for (auto p : particles.particles) {
+  for (auto p : particles.particles.list()) {
     const auto order = mesh.cells.at(p.cell).order;
     const int destination = owner(cuts, order);
     p.cell = static_cast<int>(order - cuts[destination]);
@@ -207,6 +208,7 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   mesh.cells.resize(retained_cells.size());
   particles.surface.resize(retained_cells.size());
   particles.birth_counter.resize(retained_cells.size());
+  particles.crossings.resize(retained_cells.size());
   if (!particles.weight_selected.empty()) particles.weight_selected.resize(retained_cells.size());
   field.plasma_load.resize(retained_cells.size());
   particles.observables.redistribute(mesh, cuts);
@@ -225,11 +227,12 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
     mesh.cells[i] = packet.cell;
     particles.surface[i] = packet.surface;
     particles.birth_counter[i] = packet.birth_counter;
+    particles.crossings[i] = packet.crossings;
     if (!particles.weight_selected.empty()) particles.weight_selected[i] = packet.weight_selected;
     field.plasma_load[i] = packet.plasma_load;
   }
   mesh.cell_offsets = cuts;
-  particles.particles = std::move(retained_particles);
+  particles.particles.assign(retained_particles);
   mesh.refresh_local_nodes();
   field.refresh_mesh();
   particles.refresh_mesh();

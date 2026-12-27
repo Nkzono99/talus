@@ -343,7 +343,7 @@ void Physics::validate() const {
           "-surface_charging_factor must be positive");
   require(photo_shadow_samples >= 1 && photo_shadow_samples <= 1048577,
           "-photo_shadow_samples must be in [1,1048577]");
-  require(!species.empty() && species.size() <= 1024, "nspecies must be in [1,1024]");
+  require(!species.empty() && species.size() <= 64, "nspecies must be in [1,64]"); // ParticleStore::species_bits
   std::set<std::string> names;
   for (const auto &s : species) {
     s.validate();

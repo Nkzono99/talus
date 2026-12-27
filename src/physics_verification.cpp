@@ -248,7 +248,7 @@ void births(MPI_Comm comm) {
   p.configure(model);
   p.inject_sources(f, dt, 1);
   double mean = 0, second = 0, face_second = 0;
-  for (const auto &a : p.particles) {
+  for (const auto &a : p.born) {
     const double u = a.remaining / dt;
     mean += u;
     second += u * u;
@@ -262,7 +262,7 @@ void births(MPI_Comm comm) {
         "uniform_birth_times", comm);
   check(std::abs(global_sum(face_second, comm) / n - .5) < .015,
         "uniform_face_barycentric_second_moment", comm);
-  p.drift(dt, true, &f);
+  p.drift(dt, &f);
   p.finish_step(f);
   double closure = 0, vz = 0;
   for (const auto &a : p.particles) {
@@ -349,7 +349,7 @@ void reservoir_timing_and_temperature(MPI_Comm comm) {
   // and compare births/trajectories to advance(), which must update BEFORE injection.
   expected.reservoir_feedback.at({11, 0}).log_scale = .1;
   expected.inject_sources(f, .05, 1);
-  expected.drift(.05, true, &f);
+  expected.drift(.05, &f);
   expected.finish_step(f);
   actual.advance(f, .05, 1);
   actual.finish_step(f);
@@ -382,7 +382,7 @@ void reservoir_timing_and_temperature(MPI_Comm comm) {
   for (int k = 0; k < 2; ++k) {
     double n = 0;
     V3 second{};
-    for (const auto &a : warm.particles) if (a.species == k) {
+    for (const auto &a : warm.born) if (a.species == k) {
       ++n;
       for (int d = 0; d < 3; ++d) second[d] += a.v[d] * a.v[d];
     }

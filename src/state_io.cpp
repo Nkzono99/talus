@@ -535,16 +535,17 @@ void read_nodes(StateFile &f, const Rows &rows, Field &field, ParticleSet &p) {
 }
 void write_particles(StateFile &f, const Rows &rows, const ParticleSet &p) {
   const auto &particles = p.particles;
-  f.write<std::uint64_t>("/particles/id", rows, [&](auto i) { return particles[i].id; });
-  f.write<std::uint64_t>("/particles/random_state", rows, 2,
-                         [&](auto i, auto j) { return particles[i].random_state[j]; });
-  f.write<std::int64_t>("/particles/cell", rows, [&](auto i) { return p.mesh.cells[particles[i].cell].order; });
-  f.write<int>("/particles/species", rows, [&](auto i) { return particles[i].species; });
-  f.write<double>("/particles/position", rows, 3, [&](auto i, auto j) { return particles[i].x[j]; });
-  f.write<double>("/particles/velocity", rows, 3, [&](auto i, auto j) { return particles[i].v[j]; });
-  f.write<double>("/particles/weight", rows, [&](auto i) { return particles[i].weight; });
-  f.write<double>("/particles/charge", rows, [&](auto i) { return p.charge(particles[i]); });
-  f.write<double>("/particles/mass", rows, [&](auto i) { return p.mass(particles[i]); });
+  const auto record = [&](auto i) -> const auto & { return particles.record(particles.tag[i]); };
+  const auto species = [&](auto i) -> const auto & { return p.physics.species[particles.species(i)]; };
+  f.write<std::uint64_t>("/particles/id", rows, [&](auto i) { return record(i).id; });
+  f.write<std::uint64_t>("/particles/random_state", rows, 2, [&](auto i, auto j) { return record(i).random_state[j]; });
+  f.write<std::int64_t>("/particles/cell", rows, [&](auto i) { return p.mesh.cells[particles.cell(i)].order; });
+  f.write<int>("/particles/species", rows, [&](auto i) { return particles.species(i); });
+  f.write<double>("/particles/position", rows, 3, [&](auto i, auto j) { return particles.x[j][i]; });
+  f.write<double>("/particles/velocity", rows, 3, [&](auto i, auto j) { return particles.v[j][i]; });
+  f.write<double>("/particles/weight", rows, [&](auto i) { return particles.weight[i]; });
+  f.write<double>("/particles/charge", rows, [&](auto i) { return species(i).charge; });
+  f.write<double>("/particles/mass", rows, [&](auto i) { return species(i).mass; });
 }
 // This rank's rows of the file, sorted by the rank that now owns their cells. The decoded columns
 // are released on return, before the exchange allocates its buffers.
@@ -861,9 +862,7 @@ RunState read_run_state(const std::string &path, MPI_Comm comm) try {
 void write_state(const Mesh &m, const Field &field, const ParticleSet &p, const RunState &run,
                  const std::string &path) try {
   collective_local(m.comm, [&] {
-    for (const auto &particle : p.particles)
-      require(particle.remaining == 0 && particle.end_kick == 0,
-              "Checkpoint requires a completed particle step");
+    require(!p.unfinished, "Checkpoint requires a completed particle step");
     if (m.rank == 0) {
       const auto parent = std::filesystem::path(path).parent_path();
       if (!parent.empty())
@@ -1029,7 +1028,7 @@ void restore_state(const std::string &path, ParticleSet &p, Field &field) try {
   read_nodes(f, nodes, field, p);
   read_exterior(f, field);
   read_floating(f, field, p);
-  p.particles = exchange_records(read_particles(f, p), m.comm);
+  p.particles.assign(exchange_records(read_particles(f, p), m.comm));
   require_particles_in_cells(p);
   read_ledgers(f, p);
   read_charge_parts(f, p);

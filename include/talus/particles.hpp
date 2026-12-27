@@ -5,19 +5,9 @@
 #include "averages.hpp"
 #include "distributed.hpp"
 #include "outer_sheath.hpp"
+#include "particle_store.hpp"
 
 namespace ps {
-struct Particle {
-  std::uint64_t id = 0;
-  RandomState random_state{};
-  V3 x{}, v{};
-  double weight = 1, remaining = 0;
-  double end_kick = 0;
-  // Charge and mass follow from the species: ParticleSet::charge() and mass().
-  int cell = 0, species = 0, crossings = 0;
-  // Index into drift's sparse transient wall records; occupies former padding.
-  int wall_state = -1;
-};
 // A particle between two surface events or ranks also carries the electric field
 // of the cell where its segment began, which its end velocity depends on.
 struct Flight : Particle {
@@ -33,6 +23,23 @@ struct ParticleWallState {
 };
 using FaceLoad = std::array<double, 4>;
 using CellSurface = std::array<FaceLoad, 4>;
+// The shares of the four nodes in the charge of a particle at x, which must lie in the cell.
+inline FaceLoad node_shares(const WalkCell &cell, const V3 &x) {
+  const auto w = cell.barycentric(x);
+  // The tolerance is at least 1e-9; evaluate it only when that is exceeded.
+  if (!(std::min({w[0], w[1], w[2], w[3]}) >= -1e-9))
+    require(*std::min_element(w.begin(), w.end()) >= -cell.barycentric_tolerance(x, 1e-9),
+            "Particle outside its owning cell during deposition");
+  return w;
+}
+// n, n v and n v^2 of the particles of a species in a cell.
+inline void add_moments(double weight, const V3 &v, double *m) {
+  m[0] += weight;
+  for (int d = 0; d < 3; ++d) {
+    m[1 + d] += weight * v[d];
+    m[4 + d] += weight * v[d] * v[d];
+  }
+}
 void verify_defects(MPI_Comm);
 struct ReservoirFeedback {
   double log_scale = 0, measured_density = 0;
@@ -61,9 +68,14 @@ struct OpenPlane {
 OpenPlane open_plane(const Mesh &, int tag, const std::string &purpose);
 struct ParticleSet {
   const Mesh &mesh;
-  std::vector<Particle> particles;
-  // Reused by stable parallel drift compaction; transient, never checkpointed.
-  std::vector<Particle> drift_buffer;
+  ParticleStore particles;
+  std::vector<Flight> born; // by the sources of this step; drift moves them and leaves none
+  // The velocities still lack the closing half kick of the last step.
+  bool unfinished = false;
+  // This rank's shares of the plasma charge and the kinetic energy after the last closing kick.
+  std::array<double, 2> finished{};
+  // By cell: the other cells that the particles now in it crossed in the last step.
+  std::vector<int> crossings;
   // Migrants queued in drift, each followed by its wall state if it has one; empty outside it.
   NeighborExchange<Flight> outgoing;
   std::vector<CellSurface> surface;
@@ -123,39 +135,44 @@ struct ParticleSet {
   void update_reservoirs(double dt);
   void configure_weights();
   void control_weights(const Field &, double dt, std::uint64_t step);
-  void advance(const Field &, double dt, std::uint64_t step);
-  // advance and deposit in one, to the same bits: what has come to rest is deposited while
-  // the messages between the ranks are under way.
+  // Velocity Verlet up to the new positions. The closing half kick of the step is due with the field that is
+  // solved for next; the following advance performs it on its way, unless finish_step does so before.
+  void advance(const Field &field, double dt, std::uint64_t step) { advance(field, dt, step, nullptr, nullptr); }
+  // advance and deposit in one, to the same bits.
   void advance_and_deposit(Field &, double dt, std::uint64_t step, std::vector<double> *moments = nullptr);
-  // Returns {plasma charge, final kinetic energy}, computed with the kick: this rank's shares, or the global sums.
+  // The closing half kick now, if it is still due. Returns the plasma charge and the kinetic energy after it:
+  // this rank's shares, or the global sums.
   std::array<double, 2> finish_step_share(const Field &);
   std::array<double, 2> finish_step(const Field &);
   void deposit(Field &field, std::vector<double> *moments = nullptr) const;
   // Leakage through and along the dielectrics during the step that field was just solved for.
   void conduct(Field &field);
   void sort_by_cell();
-  // Velocity Verlet: kick half step, trace drift and migrate, solve, kick half.
   void kick(const Field &field, double dt);
-  // While messages are under way, drift calls at_rest: all particles then in the set have ended their
-  // step, and later ones are appended.
-  void drift(double dt, bool prepared = false, const Field *field = nullptr, std::size_t kick_count = 0,
-             const std::function<void()> &at_rest = {});
+  // Move all particles by dt and exchange them between the ranks. With a field, the closing kick of the last
+  // step and the first half kick of this one go before. The charge that has come to rest is added to the
+  // plasma load of loaded and its moments to moments, where these are given.
+  void drift(double dt, const Field *field = nullptr, Field *loaded = nullptr, std::vector<double> *moments = nullptr);
   double charge(const Particle &p) const { return physics.species[p.species].charge; }
   double mass(const Particle &p) const { return physics.species[p.species].mass; }
   double charge_mass(const Particle &p) const { return charge(p) / mass(p); }
+  // Sums over particles run over blocks of so many, the same reduction tree for every number of threads.
+  static constexpr std::size_t sum_block = 2048;
+  // These three are global and include the births that wait for drift.
   double plasma_charge() const;
+  double kinetic_energy() const;
+  std::uint64_t count() const;
   double surface_charge() const;
   double surface_charge_share() const; // of this rank
   std::map<int, double> body_charges() const;
-  double kinetic_energy() const;
-  std::uint64_t count() const;
 private:
   // A deposition in parts: the first clears the loads, the last assembles them. In between, add the
   // particles from first on; the order within each cell is that of the storage.
   void begin_deposit(Field &field, std::vector<double> *moments) const;
   void add_deposit(Field &field, std::size_t first, std::vector<double> *moments) const;
   void end_deposit(Field &field) const;
-  void advance(const Field &, double dt, std::uint64_t step, const std::function<void()> &at_rest);
+  void advance(const Field &, double dt, std::uint64_t step, Field *loaded, std::vector<double> *moments);
+  void come_to_rest(const Particle &);
 };
 void verify_weights(MPI_Comm, const std::string &directory);
 } // namespace ps

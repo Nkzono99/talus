@@ -12,7 +12,7 @@ ctest --output-on-failure             # 全部（slow を含む）
 
 | 名前 | 確かめること |
 |---|---|
-| `verification_serial`、`_mpi2`、`_mpi4` | 電位と電場の解析解、粒子の追跡、負荷分散、プラズマ振動、AVX-512 と通常の処理の一致 |
+| `verification_serial`、`_mpi2`、`_mpi4` | 電位と電場の解析解、粒子の追跡と配列、負荷分散、プラズマ振動、AVX-512 と通常の処理の一致 |
 | `node_solver_rank1`、`2`、`4`、`7` | 組込の Poisson の解法。行列の積、粗い格子、共有メモリの上の和、既知の解との差、反復の回数、薄い層、電極に触れない高伝導の物体 |
 | `physics_analytic` | 当たるときのエネルギー、反射、放出、二次電子、流入 |
 | `extensions_serial`、`_mpi4` | 流入、影、表面の平均、重み、磁場、周期、自由空間、再開 |
@@ -46,7 +46,7 @@ CMake に `-DPython3_EXECUTABLE=... -DTALUS_PYTHON_FIXTURES=...` で渡す。見
 
 ## 変異テスト
 
-試験が誤りを見つけられるかを、わざと壊したコードで確かめる。`tests/physics_mutants.py` に、符号の取り違えや項の抜けなど 170 か所を定義してある。
+試験が誤りを見つけられるかを、わざと壊したコードで確かめる。`tests/physics_mutants.py` に、符号の取り違えや項の抜けなど 175 か所を定義してある。
 
 ```bash
 python3 -B tests/mutation_campaign.py --check              # 置き換える場所が今のコードに 1 つずつあるか（数秒）
@@ -58,7 +58,7 @@ python tests/mutation_campaign.py --work DIR --sheath-model /path/to/sheath-mode
 - コードの写しに 1 つずつ変異を入れ、build して試験を流す。どの試験も落ちなければ、その誤りは見逃される
 - build の失敗や時間切れは、見つけたことに数えない
 - コードを変えて `--check` が落ちたら、`physics_mutants.py` の置き換えを今のコードに合わせる。新しい物理の処理には、変異も足す
-- AVX-512 の無い計算機では、`V01`〜`V04` は見つけられない
+- AVX-512 の無い計算機では、`V01`〜`V09` は見つけられない
 
 ## KUDPC での全検証
 

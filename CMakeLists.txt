@@ -65,6 +65,7 @@ add_library(talus_core
   src/outer_sheath.cpp
   src/output.cpp
   src/particle_kernels.cpp
+  src/particle_store.cpp
   src/particles.cpp
   src/reservoir.cpp
   src/shadow.cpp

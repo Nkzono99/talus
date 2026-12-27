@@ -286,7 +286,7 @@ void write_summary(const Run &run) {
   summary << std::setprecision(17) << "ranks=" << mesh.size << "\ncells=" << mesh.global_cells
           << "\nthreads=" << thread_count() << "\nmpi_thread_level=" << run.mpi_thread_level
           << "\nmax_rank_peak_rss_bytes=" << max_peak << "\nsum_rank_peak_rss_bytes=" << sum_peak
-          << "\nnodes=" << mesh.global_nodes << "\nparticle_record_bytes=" << sizeof(Particle)
+          << "\nnodes=" << mesh.global_nodes << "\nparticle_record_bytes=" << ParticleStore::bytes
           << "\nwall_record_bytes=" << sizeof(ParticleWallState)
           << "\nmax_rank_wall_record_capacity=" << max_wall_records << "\nmax_halo_cells=" << max_halo
           << "\nmax_local_cells=" << max_cells << "\nmax_local_nodes=" << max_nodes

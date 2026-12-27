@@ -251,7 +251,7 @@ void surface_models(MPI_Comm comm) {
     p.configure(model);
     place(p, {.1, .5, .8}, {-1, .2, .3}, 0, 1e-4);
     if (!p.particles.empty()) {
-      const auto original = p.particles.front();
+      const auto original = p.particles[0];
       p.particles.clear();
       for (int i = 0; i < 10000; ++i)
         p.particles.push_back(p.create_particle(original.cell, 0, original.x, original.v, 1e-4));

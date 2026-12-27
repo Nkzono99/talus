@@ -190,7 +190,7 @@ void distributed(MPI_Comm comm) {
   Field field(m);
   p.inject_sources(field, .001, 1);
   std::uint64_t births = 0;
-  for (const auto &a : p.particles) births ^= a.id * 0x9e3779b97f4a7c15ULL ^ a.random_state[0];
+  for (const auto &a : p.born) births ^= a.id * 0x9e3779b97f4a7c15ULL ^ a.random_state[0];
   MPI_Allreduce(MPI_IN_PLACE,&births,1,MPI_UINT64_T,MPI_BXOR,comm);
   const auto count = p.count();
   check(count > 0, "photoelectron births exercise shadowed emission",comm);
@@ -253,9 +253,9 @@ void sphere_emission(MPI_Comm comm) {
                         (dot(c.outward(f),law.light_direction)>0 ? 1. : 0.);
   Field field(m);
   shaded.inject_sources(field,.01,1); old.inject_sources(field,.01,1);
-  good = good && shaded.particles.size()==old.particles.size();
-  for (std::size_t i=0; good && i<shaded.particles.size(); ++i) {
-    const auto &a=shaded.particles[i], &b=old.particles[i];
+  good = good && shaded.born.size()==old.born.size();
+  for (std::size_t i=0; good && i<shaded.born.size(); ++i) {
+    const auto &a=shaded.born[i], &b=old.born[i];
     good = a.id==b.id && a.random_state==b.random_state && a.x==b.x && a.v==b.v;
   }
   check(good,"sphere cosine-only and shadowed births are identical",comm);

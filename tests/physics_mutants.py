@@ -8,6 +8,7 @@ MUTANTS = {}
 
 
 def one(mid, description, file, old, new, suite="physics", control=False):
+    assert mid not in MUTANTS, mid
     MUTANTS[mid] = dict(description=description, edits=[(file, old, new)], suite=suite, control=control)
 
 
@@ -20,14 +21,14 @@ one("M06", "SEE yield doubled", "src/models.cpp", "return yield_max * x * std::e
 one("M07", "photo cosine sign reversed", "src/sources.cpp", ": std::max(0., dot(c.outward(face), incident));", ": std::max(0., -dot(c.outward(face), incident));")
 one("M08", "inflow flux doubled", "src/sources.cpp", "stochastic_count(scale * flux", "stochastic_count(2 * scale * flux")
 one("M09", "birth full kick instead of half", "src/sources.cpp", "charge_mass, p.end_kick);", "charge_mass, remaining);")
-one("M10", "finish kick omits the field", "src/sources.cpp", "p.v = boris_velocity(p.v, field.electric.at(p.cell), physics.magnetic", "p.v = boris_velocity(p.v, {}, physics.magnetic", "verify")
+one("M10", "finish kick omits the field", "src/sources.cpp", "v = boris_velocity(v, field.electric.at(particles.cell(i)), physics.magnetic", "v = boris_velocity(v, {}, physics.magnetic", "verify")
 one("M11", "uniform rather than Lambert cosine", "src/models.cpp", "const double mu = std::sqrt(rng.uniform()), angle", "const double mu = rng.uniform(), angle")
 one("M12", "diffuse and backscatter swapped", "src/particles.cpp", "velocity = norm(hit_velocity) * cosine_direction(-1. * normal, rng);\n      else\n        velocity = -1. * hit_velocity;", "velocity = -1. * hit_velocity;\n      else\n        velocity = norm(hit_velocity) * cosine_direction(-1. * normal, rng);")
 one("M13", "constant SEE yield", "src/models.cpp", "return yield_max * x * std::exp(1 - x);", "return yield_max + 0 * x;")
 one("M14", "SEE threshold not subtracted", "src/models.cpp", "const double x = (energy - yield_threshold) / yield_peak_energy;", "const double x = energy / yield_peak_energy;")
 one("M15", "hit time correction sign reversed", "src/particles.cpp", "charge_mass(p), p.end_kick - p.remaining)", "charge_mass(p), p.remaining - p.end_kick)")
 one("M16", "inflow flux ten percent too large", "src/sources.cpp", "stochastic_count(scale * flux", "stochastic_count(1.1 * scale * flux")
-one("M17", "particle charge deposited without shape weights", "src/particles.cpp", "sum[i] += q * w[i];", "sum[i] += q * .25;", "verify")
+one("M17", "particle charge deposited without shape weights", "src/particles.cpp", "sum[k] += q * w[k];", "sum[k] += q * .25;", "verify")
 one("M18", "all inflow births at start of step", "src/sources.cpp", "births[i].push_back({x, v, dt * rng.uniform(), static_cast<int>(si), injected_event});", "births[i].push_back({x, v, dt + 0 * rng.uniform(), static_cast<int>(si), injected_event});")
 one("M19", "photo and thermal temperatures swapped", "src/sources.cpp", "temperature{law.photo_temperature, law.thermal_temperature};", "temperature{law.thermal_temperature, law.photo_temperature};")
 one("M20", "CONTROL: electric field sign reversed", "src/field.cpp", "electric[c] = electric[c] - potential[cell.node[i]] * cell.grad[i];", "electric[c] = electric[c] + potential[cell.node[i]] * cell.grad[i];", "verify", True)
@@ -51,7 +52,7 @@ one("N13", "F2 collected body charge sign reversed", "src/sources.cpp", "body->s
 one("N14", "F2 reduced row body charge sign reversed", "src/field.cpp", "values[body.second - first] += floating_charge.at(body.first);", "values[body.second - first] -= floating_charge.at(body.first);", "floating")
 one("N15", "F2 reduced RHS loses plasma and sheet load", "src/field.cpp", "PS_PETSC(MatMultTranspose(prolongation, load, rhs));", "PS_PETSC(VecSet(rhs, 0.));", "floating")
 one("N16", "F5 reservoir flux scale applied one step late", "src/sources.cpp", "  update_reservoirs(dt);", "  /* delayed feedback */")
-MUTANTS["N16"]["edits"].append(("src/sources.cpp", "  drift(dt, true, &field, kick_count, at_rest);", "  drift(dt, true, &field, kick_count, at_rest);\n  update_reservoirs(dt);"))
+MUTANTS["N16"]["edits"].append(("src/sources.cpp", "  drift(dt, &field, loaded, moments);", "  drift(dt, &field, loaded, moments);\n  update_reservoirs(dt);"))
 one("N17", "F5 inflow species temperatures swapped", "src/sources.cpp", "for (const auto &s : physics.species) inflow.push_back(s.inflow());", "for (const auto &s : physics.species) inflow.push_back(s.inflow());\n  if (inflow.size() > 1) std::swap(inflow[0].temperature, inflow[1].temperature);")
 one("N18", "F4 split changes momentum and energy", "src/weights.cpp", "create_particle(ci, si, parent.x, parent.v, parent.weight / number)", "create_particle(ci, si, parent.x, 1.01 * parent.v, parent.weight / number)", "weights")
 one("N19", "F4 merge mean ignores weights", "src/weights.cpp", "v[d] += static_cast<long double>(p.weight) * p.v[d];", "v[d] += p.v[d];", "weights")
@@ -69,9 +70,9 @@ one("E01", "EMA linear instead of exponential alpha", "src/averages.cpp", "retur
 one("E02", "EMA missing decay of past samples", "src/averages.cpp", "sum = (1 - a) * sum + a * input;", "sum = sum + a * input;", "averages")
 one("E03", "EMA bias correction omitted", "include/talus/averages.hpp", "weight > 0 ? sum / weight : 0", "weight > 0 ? sum : 0", "averages")
 one("E04", "EMA ignores update interval in alpha", "src/averages.cpp", "alpha(options.every * dt, options.tau)", "alpha(dt, options.tau)", "averages")
-one("E05", "EMA density loses macro weight", "src/particles.cpp", "m[0] += p.weight;", "m[0] += 1;", "averages")
-one("E06", "EMA velocity loses macro weight", "src/particles.cpp", "m[1 + d] += p.weight * p.v[d];", "m[1 + d] += p.v[d];", "averages")
-one("E07", "EMA second moment loses macro weight", "src/particles.cpp", "m[4 + d] += p.weight * p.v[d] * p.v[d];", "m[4 + d] += p.v[d] * p.v[d];", "averages")
+one("E05", "EMA density loses macro weight", "include/talus/particles.hpp", "m[0] += weight;", "m[0] += 1;", "averages")
+one("E06", "EMA velocity loses macro weight", "include/talus/particles.hpp", "m[1 + d] += weight * v[d];", "m[1 + d] += v[d];", "averages")
+one("E07", "EMA second moment loses macro weight", "include/talus/particles.hpp", "m[4 + d] += weight * v[d] * v[d];", "m[4 + d] += v[d] * v[d];", "averages")
 one("E08", "EMA temperature fails to subtract mean squared", "src/averages.cpp", "m[4 + d] / m[0] - u * u", "m[4 + d] / m[0] + 0 * u", "averages")
 one("E09", "EMA temperature omits mass", "src/averages.cpp", "mass * std::max(0.,", "1 * std::max(0.,", "averages")
 one("E10", "EMA current uses one step duration", "src/averages.cpp", "pending_time * field.mesh.cells[ci].area(face)", "dt * field.mesh.cells[ci].area(face)", "averages")
@@ -106,20 +107,21 @@ MUTANTS["P202"]["edits"].append(("src/field.cpp",
     "VecScatterEnd(scatter, local_load, nodal, ADD_VALUES, SCATTER_REVERSE)",
     "VecScatterEnd(scatter, local_load, nodal, INSERT_VALUES, SCATTER_REVERSE)"))
 one("P203", "P2 stable index duplicates the block's first particle", "src/particles.cpp",
-    "indices[next[particles[i].cell]++] = i;", "indices[next[particles[i].cell]++] = begin;", "hybrid")
+    "indices[next[ParticleStore::cell_of(tag[i])]++] = static_cast<std::uint32_t>(i);",
+    "indices[next[ParticleStore::cell_of(tag[i])]++] = static_cast<std::uint32_t>(begin);", "hybrid")
 one("P204", "P2 fused kinetic diagnostic loses the final velocity", "src/sources.cpp",
-    "sum[1] += .5 * mass(p) * p.weight * dot(p.v, p.v);",
-    "sum[1] += .5 * mass(p) * p.weight;", "verify")
+    "sums[block][1] += .5 * s.mass * particles.weight[i] * dot(v, v);",
+    "sums[block][1] += .5 * s.mass * particles.weight[i];", "verify")
 one("P205", "P2 fused charge diagnostic ignores macro weight", "src/sources.cpp",
-    "sum[0] += p.weight * charge(p);", "sum[0] += charge(p);", "verify")
-one("P206", "P2 first-walk kick omitted for resident particles", "src/particles.cpp",
-    "if (i < kick_count) {", "if (false && i < kick_count) {", "verify")
+    "sums[block][0] += particles.weight[i] * s.charge;", "sums[block][0] += s.charge;", "verify")
+one("P206", "P2 first-walk kick omitted for resident particles", "src/particle_kernels.cpp",
+    "if (push.electric) v = boris_velocity(", "if (false) v = boris_velocity(", "verify")
 one("P207", "P2 source finalization discards the birth flight time", "src/sources.cpp",
     "prepare_birth(p, &field, physics.magnetic, charge_mass(p), birth.remaining);",
     "prepare_birth(p, &field, physics.magnetic, charge_mass(p), 0.);", "physics")
 one("P208", "P2 parallel migration bucket copies the wrong particle", "src/particles.cpp",
-    "queue.push(flight(), face - 4);",
-    "{ auto wrong = flight(); static_cast<Particle &>(wrong) = input[0]; queue.push(wrong, face - 4); }", "hybrid")
+    "chunk.migrants.emplace_back(p, face - 4);",
+    "chunk.migrants.emplace_back(chunk.migrants.empty() ? p : chunk.migrants[0].first, face - 4);", "hybrid")
 one("P209", "P2 source finalization reverses external charge", "src/sources.cpp",
     "external_charge += birth.charge;", "external_charge -= birth.charge;", "hybrid")
 one("P210", "P2 source finalization reverses floating emission charge", "src/sources.cpp",
@@ -168,10 +170,15 @@ one("W03", "secondaries born while the particle still leaves the wall", "src/par
 one("W02", "reflection into the other wall of an edge repeated", "src/particles.cpp", "if (wall.zero_elapsed_hits >= 8 && dot(velocity, previous_normal) > 0)", "if (false)", "defects")
 # The vector kernels run by default where the CPU has AVX-512; elsewhere these survive.
 one("V01", "vector walk overshoots a crossed face", "src/particle_kernels.cpp", "const __m512d part = _mm512_mul_pd(_mm512_min_pd(fraction, one), f.remaining);", "const __m512d part = f.remaining;", "verify")
-one("V02", "vector deposition without shape weights", "src/particle_kernels.cpp", "w[i] = _mm512_mul_pd(q, w[i]);", "w[i] = _mm512_mul_pd(q, _mm512_set1_pd(.25));", "verify")
-one("V03", "vector finish kick omits the field", "src/particle_kernels.cpp", "v[d] = _mm512_add_pd(v[d], _mm512_mul_pd(scale, e[d]));", ";", "verify")
-one("V04", "vector deposition accepts an unknown species", "src/particle_kernels.cpp", 'require(within(integers.species, charge.size()), "Invalid particle species");', "", "verify")
+one("V02", "vector deposition without shape weights", "src/particle_kernels.cpp", "table.data()));\n    for (int i = 0; i < 4; ++i) w[i] = _mm512_mul_pd(q, w[i]);", "table.data()));\n    for (int i = 0; i < 4; ++i) w[i] = _mm512_mul_pd(q, _mm512_set1_pd(.25));", "verify")
+one("V03", "vector kicks omit the field", "src/particle_kernels.cpp", "v[d] = _mm512_add_pd(v[d], _mm512_mul_pd(k.factor, electric[d]));", ";", "verify")
+one("V04", "vector deposition accepts an unknown species", "src/particle_kernels.cpp", 'require(within(tags.species, charge.size()), "Invalid particle species");', "", "verify")
 one("V05", "vector walk links periodic faces without the shift", "src/mesh.cpp", "c.neighbor_shift[f] == V3{} && ", "", "verify")
+one("V06", "vector deposition on the way without shape weights", "src/particle_kernels.cpp", "margin, _CMP_GT_OQ);\n    for (int i = 0; i < 4; ++i) w[i] = _mm512_mul_pd(q, w[i]);", "margin, _CMP_GT_OQ);\n    for (int i = 0; i < 4; ++i) w[i] = _mm512_mul_pd(q, _mm512_set1_pd(.25));", "verify")
+one("V07", "closing kick on the way with that of the others", "src/particle_kernels.cpp", "tags.own_kick ? own_kicks(tags.word, push) : by_species(tags.species, push.closing, push.rotates)", "by_species(tags.species, push.closing, push.rotates)", "verify")
+one("V08", "closing kick on the way omitted", "src/particle_kernels.cpp", "if (push.closes) v = boris_velocity(", "if (false) v = boris_velocity(", "verify")
+one("V09", "a particle that ends beside a face stays without the walk", "src/particle_kernels.cpp", "margin, _CMP_GT_OQ);\n", "_mm512_set1_pd(-.1), _CMP_GT_OQ);\n", "verify")
+one("V10", "records of lost particles not used again", "include/talus/particle_store.hpp", "{ unused_.push_back(record_of(tag)); }", "{ static_cast<void>(tag); }", "verify")
 one("L01", "conduction left out of the solve", "src/field.cpp", "options.conduction_step * conductance(c, c.grad[i], c.grad[j]);", "0 * conductance(c, c.grad[i], c.grad[j]);", "conduction")
 one("L02", "sheet current follows the normal field too", "src/field.cpp", "(dot(a, b) - dot(a, n) * dot(b, n))", "dot(a, b)", "conduction")
 one("L03", "sheet conductivity on every face of a dielectric cell", "src/field.cpp", "if (c.boundary[f] == 30) {", "if (true) {", "conduction")
@@ -199,7 +206,7 @@ one("B02", "a move that did not help is tried again and again", "src/balance.cpp
 one("B03", "price of a move ignored", "src/balance.cpp", "|| lost <= patience * price)", "|| lost <= 0)", "ranks")
 one("B04", "waiting for the solver counts as work", "include/talus/phases.hpp", "Phase::kick, Phase::sample, Phase::diagnostics}", "Phase::kick, Phase::sample, Phase::diagnostics, Phase::poisson}", "ranks")
 one("B05", "cuts for a load that is higher than necessary", "src/balance.cpp", "    fill(high);", "    fill(mean + heaviest);", "ranks")
-one("B06", "particles that arrive from other ranks leave no charge", "src/sources.cpp", "  deposit_new();\n  end_deposit(field);", "  end_deposit(field);", "hybrid")
+one("B06", "particles that arrive from other ranks leave no charge", "src/particles.cpp", "    settle();\n  }\n  deposit_rest();\n}", "    settle();\n  }\n}", "hybrid")
 one("D01", "every rank reports the field energy of all ranks", "src/run_report.cpp", "sums.field_energy = field.energy_share();", "sums.field_energy = field.energy();", "ranks")
 one("D02", "the shares of a surface node are not added up", "src/surface.cpp", "  field.add_shares(sum);\n", "")
 one("G01", "residual norm of the solver from its own last value", "src/node_solver.cpp", "dots[2] - 2 * step * products[1]", "size * size - 2 * step * products[1]", "solver")
