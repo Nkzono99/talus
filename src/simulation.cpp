@@ -115,9 +115,10 @@ void advance(Run &run, RunLogs &logs, int step, StepRecord &now) {
   const double dt = options.state.dt, time = run.time(step);
   const auto seconds_since = [](double start) { return MPI_Wtime() - start; };
   const double step_start = MPI_Wtime();
-  particles.advance(field, dt, static_cast<std::uint64_t>(step));
-  const auto &weights = options.physics.weights;
-  if (weights.mode != "none" && step % weights.every == 0) {
+  const bool ema_update = particles.averages.due(step, time);
+  particles.advance_and_deposit(field, dt, static_cast<std::uint64_t>(step),
+                                ema_update ? &particles.averages.deposition : nullptr);
+  if (options.physics.weights.due(static_cast<std::uint64_t>(step))) {
     now.seconds.weight_control = particles.weight_control_seconds;
     ++totals.weight_control_steps;
   }
@@ -128,8 +129,6 @@ void advance(Run &run, RunLogs &logs, int step, StepRecord &now) {
   }
   now.seconds.drift = seconds_since(step_start);
   const double solve_start = MPI_Wtime();
-  const bool ema_update = particles.averages.due(step, time);
-  particles.deposit(field, ema_update ? &particles.averages.deposition : nullptr);
   field.solve();
   particles.conduct(field);
   now.seconds.solve = seconds_since(solve_start);

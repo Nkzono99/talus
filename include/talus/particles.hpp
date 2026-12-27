@@ -64,7 +64,8 @@ struct ParticleSet {
   std::vector<Particle> particles;
   // Reused by stable parallel drift compaction; transient, never checkpointed.
   std::vector<Particle> drift_buffer;
-  RecordExchange<Flight> outgoing; // migrants queued in drift; empty outside it
+  // Migrants queued in drift, each followed by its wall state if it has one; empty outside it.
+  NeighborExchange<Flight> outgoing;
   std::vector<CellSurface> surface;
   std::vector<std::uint64_t> birth_counter;
   std::vector<unsigned char> weight_selected;
@@ -96,7 +97,7 @@ struct ParticleSet {
   std::uint64_t dielectric_hits = 0, electrode_hits = 0, migrations = 0;
   std::uint64_t injected = 0, emitted = 0, escaped = 0, reflected = 0;
   std::uint64_t surface_hops = 0, surface_slides = 0;
-  std::uint64_t exchange_rounds = 0; // collective migration rounds of this run, not restart state
+  std::uint64_t exchange_rounds = 0; // migration rounds of this run, not restart state
   std::size_t peak_wall_records = 0; // transient capacity high-water mark, not restart state
   explicit ParticleSet(const Mesh &m)
       : mesh(m), surface(m.cells.size()), birth_counter(m.cells.size()) {
@@ -123,6 +124,9 @@ struct ParticleSet {
   void configure_weights();
   void control_weights(const Field &, double dt, std::uint64_t step);
   void advance(const Field &, double dt, std::uint64_t step);
+  // advance and deposit in one, to the same bits: what has come to rest is deposited while
+  // the messages between the ranks are under way.
+  void advance_and_deposit(Field &, double dt, std::uint64_t step, std::vector<double> *moments = nullptr);
   // Returns {plasma charge, final kinetic energy}, computed with the kick: this rank's shares, or the global sums.
   std::array<double, 2> finish_step_share(const Field &);
   std::array<double, 2> finish_step(const Field &);
@@ -132,7 +136,10 @@ struct ParticleSet {
   void sort_by_cell();
   // Velocity Verlet: kick half step, trace drift and migrate, solve, kick half.
   void kick(const Field &field, double dt);
-  void drift(double dt, bool prepared = false, const Field *field = nullptr, std::size_t kick_count = 0);
+  // While messages are under way, drift calls at_rest: all particles then in the set have ended their
+  // step, and later ones are appended.
+  void drift(double dt, bool prepared = false, const Field *field = nullptr, std::size_t kick_count = 0,
+             const std::function<void()> &at_rest = {});
   double charge(const Particle &p) const { return physics.species[p.species].charge; }
   double mass(const Particle &p) const { return physics.species[p.species].mass; }
   double charge_mass(const Particle &p) const { return charge(p) / mass(p); }
@@ -142,6 +149,13 @@ struct ParticleSet {
   std::map<int, double> body_charges() const;
   double kinetic_energy() const;
   std::uint64_t count() const;
+private:
+  // A deposition in parts: the first clears the loads, the last assembles them. In between, add the
+  // particles from first on; the order within each cell is that of the storage.
+  void begin_deposit(Field &field, std::vector<double> *moments) const;
+  void add_deposit(Field &field, std::size_t first, std::vector<double> *moments) const;
+  void end_deposit(Field &field) const;
+  void advance(const Field &, double dt, std::uint64_t step, const std::function<void()> &at_rest);
 };
 void verify_weights(MPI_Comm, const std::string &directory);
 } // namespace ps

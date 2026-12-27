@@ -566,13 +566,22 @@ void Mesh::refresh_local_nodes() {
     for (int i = 0; i < 4; ++i)
       c.node[i] = index.at(c.vertex[i]);
 }
+namespace {
+// Flights pass this face of a cell, into another cell or through a periodic boundary.
+bool passes(const WalkCell &c, int face) {
+  return c.material == 1 && (c.boundary[face] <= 0 || c.boundary[face] == 40);
+}
+} // namespace
 void Mesh::refresh_walk_cells() {
   walk_cells.clear();
   halo_home.clear();
   walk_cells.reserve(cells.size());
   for (const auto &c : cells) walk_cells.emplace_back(c);
   require(halo_layers >= 0, "halo_layers must be nonnegative");
-  if (size == 1 || halo_layers == 0) return link_walk_cells();
+  if (size == 1 || halo_layers == 0) {
+    link_walk_cells();
+    return find_flight_neighbors();
+  }
   require(cell_offsets.size() == static_cast<std::size_t>(size + 1) &&
               cell_offsets[rank + 1] - cell_offsets[rank] == static_cast<PetscInt>(cells.size()),
           "Halo cells need the current cell offsets");
@@ -581,9 +590,6 @@ void Mesh::refresh_walk_cells() {
         std::upper_bound(cell_offsets.begin(), cell_offsets.end(), order) - cell_offsets.begin()) - 1;
     require(owner >= 0 && owner < size, "Invalid neighbor order");
     return CellHome{owner, static_cast<int>(order - cell_offsets[owner])};
-  };
-  const auto passes = [](const WalkCell &c, int face) {
-    return c.material == 1 && (c.boundary[face] <= 0 || c.boundary[face] == 40);
   };
   struct Request { int rank, cell; };
   struct Reply {
@@ -638,6 +644,23 @@ void Mesh::refresh_walk_cells() {
       walk_cells[i].neighbor_cell[f] = owner.cell;
     }
   link_walk_cells();
+  find_flight_neighbors();
+}
+void Mesh::find_flight_neighbors() {
+  flight_targets.clear();
+  flight_sources.clear();
+  if (size == 1) return;
+  std::vector<int> sends(size), receives(size);
+  for (const auto &home : halo_home) sends.at(home.rank) = 1;
+  for (const auto &c : walk_cells)
+    for (int f = 0; f < 4; ++f)
+      if (passes(c, f) && c.neighbor_rank[f] >= 0) sends.at(c.neighbor_rank[f]) = 1;
+  sends[rank] = 0;
+  MPI_Alltoall(sends.data(), 1, MPI_INT, receives.data(), 1, MPI_INT, comm);
+  for (int r = 0; r < size; ++r) {
+    if (sends[r]) flight_targets.push_back(r);
+    if (receives[r]) flight_sources.push_back(r);
+  }
 }
 void Mesh::link_walk_cells() {
   for (auto &c : walk_cells) {
@@ -645,7 +668,7 @@ void Mesh::link_walk_cells() {
     if (c.material != 1) c.walk_error_scale = 0;
     for (int f = 0; f < 4; ++f) {
       const auto next = c.neighbor_cell[f];
-      const bool plain = c.material == 1 && (c.boundary[f] <= 0 || c.boundary[f] == 40) &&
+      const bool plain = passes(c, f) &&
                          c.neighbor_shift[f] == V3{} && c.neighbor_rank[f] == rank && next >= 0 &&
                          static_cast<std::size_t>(next) < walk_cells.size() && walk_cells[next].material == 1;
       c.link[f] = plain ? next : -1;

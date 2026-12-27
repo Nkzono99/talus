@@ -340,7 +340,21 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
     }
   }
 }
-void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) {
+void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) { advance(field, dt, step, {}); }
+void ParticleSet::advance_and_deposit(Field &field, double dt, std::uint64_t step, std::vector<double> *moments) {
+  begin_deposit(field, moments);
+  std::size_t deposited = 0;
+  const auto deposit_new = [&]() {
+    add_deposit(field, deposited, moments);
+    deposited = particles.size();
+  };
+  // The control of the weights still changes the particles after the drift.
+  if (physics.weights.due(step)) advance(field, dt, step, {});
+  else advance(field, dt, step, deposit_new);
+  deposit_new();
+  end_deposit(field);
+}
+void ParticleSet::advance(const Field &field, double dt, std::uint64_t step, const std::function<void()> &at_rest) {
   require(is_finite(dt) && dt > 0, "Invalid timestep");
   const auto kick_count = particles.size();
   update_reservoirs(dt);
@@ -349,7 +363,7 @@ void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) {
     const PhaseScope scope(Phase::sources);
     inject_sources(field, dt, step);
   }
-  drift(dt, true, &field, kick_count);
+  drift(dt, true, &field, kick_count, at_rest);
   const PhaseScope scope(Phase::weights);
   control_weights(field, dt, step);
 }

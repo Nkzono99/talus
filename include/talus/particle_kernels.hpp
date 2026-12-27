@@ -29,7 +29,7 @@ struct Launch {
 void trace_flights(Particle *first, std::size_t stride, int count, const Mesh &mesh,
                    const Launch *launch, int *terminal);
 // load[cell][node] += weight charge[species] barycentric[node], in storage order.
-void deposit_particles(const std::vector<Particle> &particles, const Mesh &mesh,
+void deposit_particles(const Particle *first, std::size_t count, const Mesh &mesh,
                        const std::vector<double> &charge, std::vector<FaceLoad> &load);
 // The closing half kick without a magnetic field; adds {charge, kinetic energy} to sum.
 void finish_particles(Particle *first, std::size_t count, const std::vector<V3> &electric,

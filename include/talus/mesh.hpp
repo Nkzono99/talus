@@ -144,6 +144,8 @@ struct Mesh {
   struct CellHome { int rank, cell; };
   std::vector<CellHome> halo_home; // owner of walk_cells[cells.size() + i]
   int halo_layers = 4;
+  // The other ranks that a flight of this rank can be sent to, and those that can send one here.
+  std::vector<int> flight_targets, flight_sources;
   std::vector<Node> nodes;
   // Algebraic ownership stays fixed when cells/particles are rebalanced.
   std::vector<Node> field_nodes;
@@ -157,6 +159,7 @@ struct Mesh {
   void refresh_walk_cells();
 private:
   void link_walk_cells();
+  void find_flight_neighbors();
 };
 RawMesh make_slab(int n, double amplitude = 0, double grading = 1, bool dielectric = true);
 namespace detail {

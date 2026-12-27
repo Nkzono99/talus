@@ -202,8 +202,7 @@ void ParticleSet::configure_weights() {
 void ParticleSet::control_weights(const Field &field, double dt, std::uint64_t step) {
   weight_control_seconds = 0;
   const auto &w = physics.weights;
-  if (w.mode == "none" || step % w.every)
-    return;
+  if (!w.due(step)) return;
   const double start = MPI_Wtime();
   require(weight_selected.size() == mesh.cells.size(), "Unconfigured weight-control cell mask");
   // Stable counting buckets, as in sort_by_cell(), but store indices only for
