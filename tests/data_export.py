@@ -463,6 +463,29 @@ class InputTests(Job):
         self.accept(2, "-case", "zero.toml", "-output", "zero")
         self.assert_same_state("zero/state_00000006.h5", "plain/state_00000006.h5")
 
+    def test_components(self):
+        """A program may give some components of a vector; the others stay at zero. Also on ranks without nodes."""
+        self.write_case("", "magnetic.toml", case=DIELECTRIC + "[fields]\nmagnetic = [0.0, 0.0, -0.4]\n")
+        directory = self.write_case(given("b0", more="selection = {axis_0 = -1}\n"), "b0.toml", receiver=" steady",
+                                    case=DIELECTRIC)
+        schema_check(self.directory / "b0.toml")
+        self.accept(1, "-case", "magnetic.toml", "-output", "magnetic")
+        self.accept(2, "-case", "b0.toml", "-output", "b0")
+        self.assert_same_state("b0/state_00000006.h5", "magnetic/state_00000006.h5")
+        self.assertEqual({(entry["dimensions"], entry["size"]) for entry in Received(directory).questions}, {(1, 1)})
+        self.write_case(given("b0", more="selection = {axis_0 = 2}\n"), "rest.toml", receiver=" steady",
+                        case='[run]\nrestart = "b0/state_00000004.h5"\nsteps = 6\n')
+        self.accept(2, "-case", "rest.toml", "-output", "rest", "-ksp_rtol", "1e-9")
+        self.assert_same_state("rest/state_00000006.h5", "b0/state_00000006.h5")
+        directory = self.write_case(given("e0", more="selection = {axis_0 = [0, 1]}\nevery = 3\nahead = 2\n"), "e0.toml",
+                                    receiver=" wave", case=EMPTY)
+        self.accept(16, "-case", "e0.toml", "-output", "e0")
+        self.assertEqual({(entry["dimensions"], entry["size"]) for entry in Received(directory).questions}, {(1, 2)})
+        for step in range(8):
+            electric = self.state("e0", step)["cells/electric"]
+            np.testing.assert_allclose(electric, np.broadcast_to(
+                wave(.02 * (step // 3 * 3))[0] * [1, 1, 0], electric.shape), rtol=0, atol=1e-9)
+
     def test_field_of_each_step(self):
         """Without charge the field of a state is the one that was given for its step, or for the last multiple of
         every; ahead asks earlier."""
@@ -538,6 +561,12 @@ reduce = "max"
                         "-case", "case.toml", "-output", "no", *more)
         self.write_case(given("e0").replace('to = "e0"', 'to = "talus.e0"'), "prefix.toml", receiver=" steady")
         self.refuse("floating conductors cannot respond", 1, "-case", "prefix.toml", "-output", "no", "-check_case")
+        self.write_case(given("potential", more="selection = {node = [0, 9]}\n"), "part.toml", receiver=" steady")
+        self.refuse("give the potential of every node", 1, "-case", "part.toml", "-output", "no", "-check_case")
+        for name, part, message in (("outside", "axis_0 = 3", "the components are 0 .x., 1 .y. and 2 .z., not 3"),
+                                    ("range", "axis_0 = [1, 3]", "not 3"), ("axis", "z = 0", "axis_0")):
+            self.write_case(given("b0", more=f"selection = {{{part}}}\n"), name + ".toml", receiver=" steady")
+            self.refuse(message, 1, "-case", name + ".toml", "-output", "no", "-check_case")
         self.write_case(given("b0"), "broken.toml", receiver=" broken")
         done = self.run_program(3, "-case", "broken.toml", "-output", "run")
         self.assertNotEqual(done.returncode, 0, done.stdout)

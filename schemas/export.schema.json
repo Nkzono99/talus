@@ -365,6 +365,17 @@
           "maximum": 4000,
           "default": 0,
           "description": "Ask for a value this many steps before it is used, so that the simulation need not wait. The program then decides with the data up to that step."
+        },
+        "selection": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/export_name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/export_points"
+          },
+          "maxProperties": 3,
+          "description": "Part of the grid that the program gives; nothing is sent for the rest. Points of an axis, from 0, or from the end if negative; a single point removes the axis. Default: all of it."
         }
       }
     },
@@ -398,6 +409,22 @@
         "minimum": 0
       },
       "description": "Position in grid units, one number for each axis."
+    },
+    "export_points": {
+      "description": "A grid point or [low, high], with both ends included.",
+      "oneOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer"
+          }
+        }
+      ]
     },
     "export_range": {
       "description": "A value, [low, high] or [low, high, stride], with both ends included. A stride is for grids.",

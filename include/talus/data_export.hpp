@@ -9,6 +9,10 @@ struct Mesh;
 struct ParticleSet;
 // Throws if the [export] table of a case, given as JSON, is not valid. Makes no MPI call.
 void check_export_settings(const std::string &settings);
+// Why the connection of an external potential has no selection: the only axis is the number of the node.
+inline constexpr const char *whole_potential =
+    "[export] potential: a selection would take numbers of nodes, which say nothing about places and change with the "
+    "number of ranks; leave it out and give the potential of every node";
 // Sends quantities of the running simulation to other programs of the same job, and takes fields from them, as
 // [export] in the case says. The simulation registers what it can provide and what it can take; the library CoToCoA
 // extracts what the connections ask for and sends it between the ranks that own it. Without [export] every call
