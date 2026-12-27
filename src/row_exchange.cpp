@@ -8,7 +8,7 @@
 namespace ps {
 namespace {
 enum { shares_tag = 3, solution_tag = 4, rows_tag = 5 };
-constexpr std::size_t line = 64, page = 4096;
+constexpr std::size_t line = 64;
 // What a rank has for a row. Without a row, it is there to let the other rank wait for this one.
 struct Entry {
   int place, at; // in the box of this rank
@@ -158,7 +158,7 @@ void RowExchange::connect(const std::vector<PetscInt> &rows, int often) {
         MPI_Get_count(&status, MPI_INT, &length);
         letter_numbers_.resize(begin + length);
         MPI_Recv(letter_numbers_.data() + begin, length, MPI_INT, rank, rows_tag, comm_, MPI_STATUS_IGNORE);
-        if (length > 0 || place == 0) letters_.push_back({rank, begin, length});
+        if (length > 0 || place == 0) letters_.push_back({rank, begin, length, 0});
         if (length == 0 && place == 0) passed[any].push_back({me, 0, -1, 0});
         for (int i = begin; i < begin + length; ++i)
           passed[part_with(part_, letter_numbers_[i])].push_back({me, i, letter_numbers_[i], 0});
@@ -172,7 +172,13 @@ void RowExchange::connect(const std::vector<PetscInt> &rows, int often) {
     MPI_Send(slice_.data(), mpi_count(slice_.size()), MPI_INT, partner, rows_tag, comm_);
     if (!slice_.empty() || me == 0) partner_ = partner;
   }
-  out_.resize(letter_numbers_.size() + letters_.size() * heading_);
+  std::size_t end = 0;
+  for (auto &l : letters_) { // each begins a page
+    constexpr std::size_t page = page_size / sizeof(double);
+    l.out = end;
+    end += (heading_ + l.count + page - 1) / page * page;
+  }
+  out_.resize(end);
   in_.resize(heading_ + slice_.size());
   provide_boxes(count, mpi_count(letter_numbers_.size()));
 }
@@ -187,10 +193,10 @@ void RowExchange::provide_boxes(int shares, int letters) {
   const auto lines = [](std::size_t count) { return (count * sizeof(double) + line - 1) / line * line; };
   const std::size_t to_shares = 3 * line + lines(heading_), to_letters = to_shares + lines(capacity_[0]);
   // Each box begins a page, which comes to lie near the rank that writes it.
-  const std::size_t stride = (to_letters + lines(capacity_[1]) + page - 1) / page * page;
-  std::size_t space = stride * team_->size() + page;
+  const std::size_t stride = (to_letters + lines(capacity_[1]) + page_size - 1) / page_size * page_size;
+  std::size_t space = stride * team_->size() + page_size;
   void *memory = boxes_team_->allocate<char>(space);
-  char *box = static_cast<char *>(std::align(page, stride * team_->size(), memory, space));
+  char *box = static_cast<char *>(std::align(page_size, stride * team_->size(), memory, space));
   boxes_.clear();
   for (int place = 0; place < team_->size(); ++place, box += stride) {
     const auto counter = [&](int i) { return reinterpret_cast<std::atomic<std::uint64_t> *>(box + i * line); };
@@ -244,12 +250,11 @@ void RowExchange::hand_out(const double *solution, const double *heading) {
 }
 void RowExchange::take(double *values, double *heading) {
   for (int place : letter_solvers_) await(*boxes_[place].solved, round_);
-  double *next = out_.data();
   for (const auto &l : letters_) {
-    double *letter = next;
-    next = std::copy_n(boxes_[letter_solvers_.front()].heading, heading_, next);
+    double *letter = out_.data() + l.out;
+    double *next = std::copy_n(boxes_[letter_solvers_.front()].heading, heading_, letter);
     for (int i = l.first; i < l.first + l.count; ++i) *next++ = solution_[letter_numbers_[i]];
-    MPI_Isend(letter, mpi_count(next - letter), MPI_DOUBLE, l.rank, solution_tag, comm_, &sends_.emplace_back());
+    MPI_Isend(letter, heading_ + l.count, MPI_DOUBLE, l.rank, solution_tag, comm_, &sends_.emplace_back());
   }
   if (partner_ >= 0) {
     MPI_Recv(in_.data(), mpi_count(in_.size()), MPI_DOUBLE, partner_, solution_tag, comm_, MPI_STATUS_IGNORE);

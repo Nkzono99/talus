@@ -1,6 +1,7 @@
 #pragma once
 #include "run_options.hpp"
 #include "talus/log_files.hpp"
+#include "talus/message_buffer.hpp"
 #include "talus/phases.hpp"
 #include <optional>
 
@@ -72,11 +73,11 @@ public:
 
 private:
   struct Incoming { // from the ranks of the group, or from the first ranks of the other groups
-    std::vector<double> values;
+    MessageBuffer<double> values;
     std::vector<MPI_Request> requests;
   };
   struct Buffers {
-    std::vector<double> values; // the sums, and behind them the maxima
+    MessageBuffer<double> values; // the sums, and behind them the maxima
     Incoming members, groups;
     std::vector<MPI_Request> sends;
   };

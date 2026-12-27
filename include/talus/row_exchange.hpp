@@ -1,4 +1,5 @@
 #pragma once
+#include "message_buffer.hpp"
 #include "node_team.hpp"
 
 namespace ps {
@@ -42,6 +43,7 @@ private:
   };
   struct Letter { // to and from a rank of another node: entries of this rank's box
     int rank, first, count;
+    std::size_t out; // where the way there begins
   };
   struct Box { // of a rank, in common memory
     std::atomic<std::uint64_t> *given, *arrived, *solved; // the last round
@@ -62,7 +64,7 @@ private:
   std::vector<int> places_, numbers_;
   // The slice of this rank: the sums, on another node only of the rows that somebody has there, and the shares in it.
   std::vector<int> slice_;
-  std::vector<double> sums_;
+  MessageBuffer<double> sums_;
   std::vector<Piece> givers_;
   std::vector<int> entries_;
   int partner_ = -1; // for the slice, on the node that solves; -1: none
@@ -72,7 +74,8 @@ private:
   std::vector<int> letter_numbers_, letter_solvers_;
   std::vector<Piece> arrivals_;
   std::vector<int> arrival_rows_;
-  std::vector<double> out_, in_, own_sums_;
+  MessageBuffer<double> out_, in_;
+  std::vector<double> own_sums_;
   std::vector<MPI_Request> sends_, receives_;
   std::uint64_t round_ = 0;
   void number_rows(PetscInt rows, const std::vector<PetscInt> &solved);

@@ -7,12 +7,13 @@
 namespace ps {
 namespace {
 enum { first_tag = 1, late_tag = 2 };
-// Begins a message from one node to another one. The destinations of the particles follow, and then their records.
+// Begins a message from one node to another one. The records of the particles follow, and then their destinations.
 struct Head {
-  double flights, waiting; // on the whole node
+  double flights, waiting; // on the whole node, in one of its messages
   std::int64_t particles, records;
 };
-constexpr std::size_t page = 4096;
+static_assert(sizeof(Head) % alignof(Parcel) == 0);
+constexpr int most_lanes = 8; // between two nodes
 } // namespace
 
 void FlightExchange::connect(const FlightNeighbors &neighbors, MPI_Comm comm) {
@@ -26,19 +27,25 @@ void FlightExchange::connect(const FlightNeighbors &neighbors, MPI_Comm comm) {
     map_ = std::make_unique<NodeMap>(comm, *team_);
     round_ = turn_ = 0;
     allocate(1024, 256);
-    // Of the messages to and from the other nodes each rank of this node takes about as many.
-    const auto place = [&](int node, int other) {
-      const int others = static_cast<int>(map_->ranks.size()) - 1, size = static_cast<int>(map_->ranks[node].size());
-      const int k = other - (other > node);
-      return others <= size ? k * size / others : k % size;
+    // Every two nodes have a few lanes between them, and the ranks of a node have about as many lanes each.
+    const auto members = [&](int node) { return static_cast<int>(map_->ranks[node].size()); };
+    const int others = static_cast<int>(map_->ranks.size()) - 1;
+    const auto place = [&](int node, int other, int lane, int count) {
+      const int k = (other - (other > node)) * count + lane, all = others * count;
+      return all <= members(node) ? k * members(node) / all : k % members(node);
     };
     relays_.clear();
-    partners_.clear();
-    for (int other = 0; other < static_cast<int>(map_->ranks.size()); ++other) {
+    lanes_.clear();
+    for (int other = 0; other <= others; ++other) {
       if (other == map_->node) continue;
-      const int mine = place(map_->node, other);
-      if (std::find(relays_.begin(), relays_.end(), mine) == relays_.end()) relays_.push_back(mine);
-      if (mine == team_->rank()) partners_.emplace_back(other, map_->ranks[other][place(other, map_->node)]);
+      const int here = team_->size(), count = std::clamp(std::min(here, members(other)) / others, 1, most_lanes);
+      for (int lane = 0; lane < count; ++lane) {
+        const int mine = place(map_->node, other, lane, count);
+        if (std::find(relays_.begin(), relays_.end(), mine) == relays_.end()) relays_.push_back(mine);
+        if (mine == team_->rank())
+          lanes_.push_back({other, map_->ranks[other][place(other, map_->node, lane, count)], lane * here / count,
+                            (lane + 1) * here / count, {}, {}});
+      }
     }
     std::sort(relays_.begin(), relays_.end());
   }
@@ -81,11 +88,11 @@ void FlightExchange::allocate(std::size_t for_first, std::size_t for_others) {
     box.entries = part(box.capacity * sizeof(Entry));
     box.records = part(box.capacity * sizeof(Parcel));
   }
-  stride_ = (stride_ + page - 1) / page * page;
+  stride_ = (stride_ + page_size - 1) / page_size * page_size;
   // Each rank's part begins a page, which comes to lie near this rank with its first use.
-  void *memory = team_->allocate<char>(stride_ * team_->size() + page);
-  std::size_t space = stride_ * team_->size() + page;
-  memory_ = static_cast<char *>(std::align(page, stride_ * team_->size(), memory, space));
+  std::size_t space = stride_ * team_->size() + page_size;
+  void *memory = team_->allocate<char>(space);
+  memory_ = static_cast<char *>(std::align(page_size, stride_ * team_->size(), memory, space));
   for (const auto &box : boxes_)
     for (int reader = 0; reader < readers(); ++reader) new (slips(box, team_->rank()) + reader) Slip{{0}, 0, 0};
   team_->barrier();
@@ -214,58 +221,49 @@ FlightExchange::Left FlightExchange::gather_rest(bool waiting) {
 }
 // Takes the sums over the team, returns those over all ranks and whether the team needs larger boxes.
 void FlightExchange::exchange_between_nodes(std::array<double, 3> &sums) {
-  std::vector<std::vector<char>> messages(partners_.size());
-  std::vector<MPI_Request> sends(partners_.size());
-  std::array<double, 3> others{};
-  for (std::size_t i = 0; i < partners_.size(); ++i) {
-    const auto [node, partner] = partners_[i];
-    Head head{sums[0], sums[1], 0, 0};
-    std::vector<int> destinations;
-    std::vector<Parcel> records;
-    for (int place = 0; sums[0] > 0 && place < team_->size(); ++place) {
-      const auto &slip = slips(late(), place)[team_->size() + node];
-      for (auto j = slip.first; j < slip.first + slip.count; ++j) {
-        const auto &entry = entries(late(), place)[j];
-        const auto *from = parcels(late(), place) + entry.at;
-        destinations.push_back(entry.destination);
-        records.insert(records.end(), from, from + 1 + from->more());
+  std::vector<MPI_Request> sends(lanes_.size());
+  for (std::size_t i = 0; i < lanes_.size(); ++i) {
+    auto &lane = lanes_[i];
+    const bool tells = lane.first == 0;
+    Head head{tells ? sums[0] : 0, tells ? sums[1] : 0, 0, 0};
+    const auto each = [&](auto &&use) {
+      for (int place = lane.first; sums[0] > 0 && place < lane.end; ++place) {
+        const auto &slip = slips(late(), place)[team_->size() + lane.node];
+        const auto *entry = entries(late(), place) + slip.first;
+        for (std::uint32_t j = 0; j < slip.count; ++j) use(parcels(late(), place) + entry[j].at, entry[j].destination);
       }
-    }
-    head.particles = static_cast<std::int64_t>(destinations.size());
-    head.records = static_cast<std::int64_t>(records.size());
-    auto &message = messages[i];
-    message.resize(sizeof(Head) + destinations.size() * sizeof(int) + records.size() * sizeof(Parcel));
-    auto *to = message.data();
-    const auto add = [&](const void *from, std::size_t bytes) {
-      if (bytes > 0) std::memcpy(to, from, bytes);
-      to += bytes;
     };
-    add(&head, sizeof(head));
-    add(destinations.data(), destinations.size() * sizeof(int));
-    add(records.data(), records.size() * sizeof(Parcel));
-    MPI_Isend(message.data(), mpi_count(message.size()), MPI_BYTE, partner, late_tag, comm_, &sends[i]);
+    each([&](const Parcel *from, int) {
+      ++head.particles;
+      head.records += 1 + from->more();
+    });
+    lane.out.resize(sizeof(Head) + head.records * sizeof(Parcel) + head.particles * sizeof(int));
+    std::memcpy(lane.out.data(), &head, sizeof(head));
+    auto *to = reinterpret_cast<Parcel *>(lane.out.data() + sizeof(Head));
+    auto *destination = reinterpret_cast<int *>(to + head.records);
+    each([&](const Parcel *from, int rank) {
+      to = std::copy_n(from, 1 + from->more(), to);
+      *destination++ = rank;
+    });
+    MPI_Isend(lane.out.data(), mpi_count(lane.out.size()), MPI_BYTE, lane.partner, late_tag, comm_, &sends[i]);
   }
-  for (const auto &[node, partner] : partners_) {
-    MPI_Message handle;
+  std::array<double, 3> others{};
+  for (auto &lane : lanes_) {
+    MPI_Message message;
     MPI_Status status;
     int bytes;
-    MPI_Mprobe(partner, late_tag, comm_, &handle, &status);
+    MPI_Mprobe(lane.partner, late_tag, comm_, &message, &status);
     MPI_Get_count(&status, MPI_BYTE, &bytes);
-    std::vector<char> message(bytes);
-    MPI_Mrecv(message.data(), bytes, MPI_BYTE, &handle, MPI_STATUS_IGNORE);
+    lane.in.resize(bytes);
+    MPI_Mrecv(lane.in.data(), bytes, MPI_BYTE, &message, MPI_STATUS_IGNORE);
     Head head;
-    std::memcpy(&head, message.data(), sizeof(head));
+    std::memcpy(&head, lane.in.data(), sizeof(head));
     others[0] += head.flights;
     others[1] += head.waiting;
-    const char *destination = message.data() + sizeof(head), *from = destination + head.particles * sizeof(int);
-    std::vector<Parcel> records(head.records);
-    if (head.records > 0) std::memcpy(static_cast<void *>(records.data()), from, head.records * sizeof(Parcel));
-    for (std::size_t at = 0; at < records.size(); at += 1 + records[at].more(), destination += sizeof(int)) {
-      int rank;
-      std::memcpy(&rank, destination, sizeof(rank));
-      if (!put(boxes_[relay], &records[at], rank))
-        spilled_.push_back({relay, rank, {&records[at], &records[at] + 1 + records[at].more()}});
-    }
+    const auto *from = reinterpret_cast<const Parcel *>(lane.in.data() + sizeof(Head));
+    const auto *destination = reinterpret_cast<const int *>(from + head.records);
+    for (std::int64_t i = 0; i < head.particles; ++i, from += 1 + from->more())
+      if (!put(boxes_[relay], from, destination[i])) spilled_.push_back({relay, destination[i], {from, from + 1 + from->more()}});
   }
   MPI_Waitall(mpi_count(sends.size()), sends.data(), MPI_STATUSES_IGNORE);
   post(boxes_[relay], 0);

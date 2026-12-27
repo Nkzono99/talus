@@ -1,5 +1,6 @@
 #pragma once
 #include "mesh.hpp"
+#include "message_buffer.hpp"
 #include "node_team.hpp"
 #include "particle_store.hpp"
 #include "phases.hpp"
@@ -24,8 +25,8 @@ struct alignas(32) Parcel : ParticleStore::Row {
 //
 // Ranks of one node read the records where the sender has put them, in common memory. In the first exchange a near
 // rank on another node gets a message, empty or not. All the rest is little: what goes to the other ranks there,
-// and everything after the first exchange. It takes a single message from each node to each other one, which also
-// says what is left on that node. No other global step is needed to find the end.
+// and everything after the first exchange. It takes a few messages from each node to each other one, which also
+// say what is left on that node. No other global step is needed to find the end.
 //
 // The records arrive in an order that depends only on the pushes and on which ranks share a node.
 class FlightExchange {
@@ -73,7 +74,7 @@ private:
     std::size_t slips = 0, entries = 0, records = 0; // bytes from the start of a rank's memory
     std::size_t capacity = 0;                        // records
     std::size_t used = 0, wanted = 0;                // by this rank
-    std::vector<std::pair<int, Entry>> letters; // of this rank, with their readers
+    std::vector<std::pair<int, Entry>> letters;      // of this rank, with their readers
   };
   enum { first, turns, relay = turns + 2, box_count }; // two boxes take turns after the first exchange
   // A particle without a place in a box.
@@ -89,15 +90,20 @@ private:
   std::size_t stride_ = 0;
   std::array<Box, box_count> boxes_;
   std::vector<Spilled> spilled_;
-  std::vector<int> relays_;                    // places of the ranks with partners
-  std::vector<std::pair<int, int>> partners_;  // node and rank: what this rank exchanges for its node
+  struct Lane { // to and from another node, for some ranks of this one
+    int node, partner;
+    int first, end; // the places of these ranks
+    MessageBuffer<char> out, in;
+  };
+  std::vector<Lane> lanes_;                    // of this rank
+  std::vector<int> relays_;                    // places of the ranks with lanes
   std::vector<int> way_;                       // by rank, in the first exchange: a queue, or one of these
   static constexpr int beside = -1, afterwards = -2;
   std::vector<int> beside_sources_;            // places
   std::vector<int> message_targets_, message_sources_;
-  std::vector<std::vector<Parcel>> queues_;    // by message target
+  std::vector<MessageBuffer<Parcel>> queues_;  // by message target
   std::vector<MPI_Request> sends_;
-  std::vector<Parcel> received_;
+  MessageBuffer<Parcel> received_;
   std::vector<std::uint32_t> next_;            // of post
   std::uint64_t round_ = 0, turn_ = 0;
   bool started_ = false;
