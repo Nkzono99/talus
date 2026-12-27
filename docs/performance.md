@@ -9,15 +9,18 @@
 
 ## 目安
 
-5 m 角・深さ 20 m の縦穴の帯電（粒子 1090 万個）を、KUDPC の gr10451a の 1 ノード 32 rank で測った 1 step の時間（2026-12-24）。
+5 m 角・深さ 20 m の縦穴の帯電（粒子 1090 万個）を、KUDPC の Xeon Max 9480（1 ノード 112 コア）で測った 1 step の時間（2026-12-27）。
 
-| 四面体 | 1 step |
-|---:|---:|
-| 12 万 | 42 ms |
-| 79 万 | 65 ms |
+| 四面体 | 32 rank | 112 rank（1 ノード） | 448 rank（4 ノード） |
+|---:|---:|---:|---:|
+| 12 万 | 34 ms | 12.0 ms | 4.9 ms |
+| 25 万 | 31 ms | 11.0 ms | 5.1 ms |
+| 79 万 | 48 ms | 15.2 ms | 5.9 ms |
 
-60 step のうち最も速い 20 step の平均で、`cases/production.opts` を使っている。12 万セルでは粒子の飛翔が 17 ms、送り先の振り分けと交換が 7 ms、電荷の割り付けと最後の加速が 10 ms を占める。
-ノードを共有する計算機では、同じ設定でも数割変わる。版や設定を比べるときは、同じ job の中で交互に流す。
+再開から 500 step（32 rank では 300 step）の後半を、20 step ごとの平均の中央値で表した。`cases/production.opts` と `particles.sort_every = 10` を使っている。
+25 万セルの 112 rank では、粒子の飛翔が 4.4 ms、電荷の割り付けと最後の加速が 2.8 ms、移送とその待ちが 1.3 ms、Poisson が 1.1 ms を占める。
+448 rank では 1 rank の粒子が 2.4 万個になり、通信と、最も遅い rank を待つ時間が半分を超える。
+始めの 100 step ほどは、担当の区間がまだ落ち着かず、これより遅い。ノードを共有する計算機では、同じ設定でも数割変わる。版や設定を比べるときは、同じ job の中で交互に流す。
 
 ## rank と thread
 
@@ -30,9 +33,13 @@ OMP_NUM_THREADS=1 srun --mpi=pmi2 talus -case case.toml -options_file cases/prod
 OMP_NUM_THREADS=4 OMP_PLACES=cores OMP_PROC_BIND=close mpiexec -n 2 talus -case case.toml -o runs/hybrid
 ```
 
+rank はコアに固定する（Slurm の `srun` は固定する）。1 コアに 2 つの hardware thread がある CPU では、使っていないほうが深く眠ると、コアがメモリを読む速さが
+3 分の 2 ほどに落ちることがある。計算の間、各 rank の補助の thread が、割り当てられた hardware thread を 0.1 秒ごとに起こして、これを防ぐ。
+
 ## Poisson の設定
 
-既定は相対残差 1e-11 まで解く。長い計算では、次の設定（`cases/production.opts` と同じ）で反復が半分ほどになる。
+2 つ以上の rank では、組込の共役勾配法と多重格子で解く。最初のノードの rank が、共有メモリの上で計算する。1 rank では PETSc の CG と GAMG を使う。
+既定は相対残差 1e-11 まで解く。長い計算では、次の設定（`cases/production.opts` と同じ）で反復が減る。`pc_gamg_*` は 1 rank のときだけ効く。
 
 ```toml
 [solver]
@@ -42,7 +49,7 @@ pc_gamg_threshold = 0.02
 pc_gamg_aggressive_coarsening = 2
 ```
 
-- 79 万セルの例では、反復が 16.9 回から 8.0 回、1 step の Poisson の時間が 18.8 ms から 12.8 ms になる
+- 上の表の 79 万セル・112 rank では、`ksp_rtol` を 1e-11 から 1e-8 にすると、反復が 9.0 回から 5.5 回、1 step の Poisson の時間が 2.1 ms から 1.6 ms になる
 - `ksp_rtol = 1e-8` での電位は、誘電体の例で 1e-11 の解と相対 1e-9 で一致した。形が大きく違う計算では、電位と `charge_defect` を確かめて使う
 - 前の step の解から反復を始める。それより前の解も使う初期推定（`-ksp_guess_type`）は、再開した計算がビット単位で続かなくなるので使わない
 - 自由空間境界の反復は `[solver.exterior]` で別に設定する
@@ -55,16 +62,19 @@ pc_gamg_aggressive_coarsening = 2
 
 ## 負荷分散
 
-各 rank の仕事量を、四面体と粒子の数、粒子が 1 step に越えたセルの数から見積もり、均等になるように担当の区間を切り直す。
-最初と、20 step ごとに調べて、偏りが大きいときだけ移す。
+各 rank の担当は、Morton 順に並べた四面体の連続した区間である。20 step ごとに、待ち時間を除いて各 rank が働いた時間を比べ、偏りがあれば、
+最も忙しい rank の仕事が最も少なくなる位置で区間を切り直す。切り直しには 0.1 秒ほどかかるので、偏りで失った時間が前の切り直しの時間を超えてから行う。
+切り直しても偏りが半分にならなかったときは、次までに待つ量を 2 倍（最大 64 倍）にする。
+1 つの rank の時間は、四面体と粒子の数、粒子が 1 step に越えたセルの数から見積もった仕事量に比例させて、担当の四面体に割り振る。
 
 | キー（`[balance]`） | 既定 | 意味 |
 |---|---:|---|
 | `every` | 20 | 調べる間隔。0 で行わない |
-| `threshold` | 1.15 | 最大 / 平均がこれを超えたら、切り直しを考える |
-| `min_improvement` | 0.05 | 最大の仕事量がこの割合以上減るときだけ移す |
-| `cell_weight`、`particle_weight`、`walk_weight` | 4、1、1 | 四面体 1 つ、粒子 1 個、2 つ目以降に越えたセル 1 つの重み |
-| `initial` | `true` | 始める前にも行う。rank 数を変えた再開でも効く |
+| `measured` | `true` | 働いた時間で決める。`false` では、見積もった仕事量だけで決める |
+| `threshold` | 1.05 | 最大 / 平均がこれを超えたら、切り直しを考える |
+| `min_improvement` | 0.03 | 最大の仕事量がこの割合以上減るときだけ移す |
+| `cell_weight`、`particle_weight`、`walk_weight` | 1、1、0.7 | 見積もりの重み。四面体 1 つ、粒子 1 個、2 つ目以降に越えたセル 1 つ |
+| `initial` | `true` | 始める前にも、見積もった仕事量で行う。rank 数を変えた再開でも効く |
 
 結果は `load_balance.csv` に出る。移しても計算の答えは変わらない（丸めの差は出る）。1 つの四面体の粒子を複数の rank で分けることはできないので、
 狭い所に粒子が集中すると偏りが残る。
@@ -74,7 +84,8 @@ pc_gamg_aggressive_coarsening = 2
 `summary.txt` に、飛翔、移送、割り付け、Poisson などの段階ごとの時間（rank の平均と最大）が出る。`output.phase_every = 100` で、100 step ごとの内訳を `phases.csv` に書く。
 時間だけを測るときは `output.format = "none"` で state の書き出しを省ける。
 
-Poisson の時間は `poisson` の列で見る。`diagnostics.csv` の `solve_seconds` は、電荷の割り付けと rank の待ちも含む。
+通信の待ち時間は、待っていた段階に入る。`exchange` は粒子の移送とその待ち、`assemble` は節点の電荷の足し合わせ、`poisson` は解く時間と電位の受け渡し、
+`other` はどの段階でもない時間である。
 
 ## メモリと大きさの上限
 

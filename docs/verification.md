@@ -12,7 +12,8 @@ ctest --output-on-failure             # 全部（slow を含む）
 
 | 名前 | 確かめること |
 |---|---|
-| `verification_serial`、`_mpi2`、`_mpi4` | 電位と電場の解析解、粒子の追跡、分け直し、プラズマ振動、AVX-512 と通常の処理の一致 |
+| `verification_serial`、`_mpi2`、`_mpi4` | 電位と電場の解析解、粒子の追跡、負荷分散、プラズマ振動、AVX-512 と通常の処理の一致 |
+| `node_solver_rank1`、`2`、`4`、`7` | 組込の Poisson の解法。行列の積、粗い格子、共有メモリの上の和、既知の解との差、反復の回数 |
 | `physics_analytic` | 当たるときのエネルギー、反射、放出、二次電子、流入 |
 | `extensions_serial`、`_mpi4` | 流入、影、表面の平均、重み、磁場、周期、自由空間、再開 |
 | `defects_mpi2_omp4` | 壁に引き戻される粒子、箱の隅に押し付けられる粒子、原点から離れた形、穴のある自由空間 |
@@ -45,7 +46,7 @@ CMake に `-DPython3_EXECUTABLE=... -DTALUS_PYTHON_FIXTURES=...` で渡す。見
 
 ## 変異テスト
 
-試験が誤りを見つけられるかを、わざと壊したコードで確かめる。`tests/physics_mutants.py` に、符号の取り違えや項の抜けなど 149 か所を定義してある。
+試験が誤りを見つけられるかを、わざと壊したコードで確かめる。`tests/physics_mutants.py` に、符号の取り違えや項の抜けなど 162 か所を定義してある。
 
 ```bash
 python3 -B tests/mutation_campaign.py --check              # 置き換える場所が今のコードに 1 つずつあるか（数秒）
