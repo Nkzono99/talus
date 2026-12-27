@@ -40,15 +40,16 @@ template <class T> struct SlicedRows {
   explicit SlicedRows(const SparseRows &rows);
 };
 // Full rows, each with zeros up to a multiple of 16 entries.
-struct DenseRows {
+template <class T> struct DenseRows {
   int rows = 0, stride = 0;
-  LineVector<float> value;
+  LineVector<T> value;
 };
 // The result has room for whole slices, x of the dense product for the stride of the rows. The
 // vector code and the scalar code agree to the last bit.
 template <class T> void multiply(const SlicedRows<T> &a, const T *x, T *y);         // y = A x
 template <class T> void subtract_product(const SlicedRows<T> &a, const T *x, T *y); // y -= A x
-void multiply(const DenseRows &a, const float *x, float *y);
+void multiply(const DenseRows<float> &a, const float *x, float *y);
+void multiply(const DenseRows<double> &a, const double *x, double *y);
 // Of a multiple of 8 entries.
 double dot_product(const double *a, const double *b, int count);
 void subtract_multiple(double factor, const double *x, double *y, int count); // y -= factor x

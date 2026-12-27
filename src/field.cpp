@@ -604,17 +604,30 @@ void Field::setup_solver() {
   PS_PETSC(KSPGetPC(ksp, &pc));
   PS_PETSC(PetscObjectTypeCompare(reinterpret_cast<PetscObject>(ksp), KSPCG, &cg));
   PS_PETSC(PetscObjectTypeCompare(reinterpret_cast<PetscObject>(pc), PCGAMG, &gamg));
-  if (mesh.size > 1 && shared && cg && gamg && !singular)
-    node_solver = std::make_unique<NodeSolver>(system, preconditioner ? preconditioner : system, points);
-  else
+  if (mesh.size == 1 || !shared || !cg || !gamg || singular) {
     PS_PETSC(KSPSetUp(ksp));
+    return;
+  }
+  node_solver = std::make_unique<NodeSolver>(system, preconditioner ? preconditioner : system, points);
+  // The options for the multigrid of PETSc are fit for a run on one rank with the same case.
+  std::string idle;
+  for (const auto &name : given_options({"-ksp_", "-pc_", "-mg_"})) {
+    static const std::set<std::string> taken{"-ksp_type", "-pc_type", "-ksp_rtol", "-ksp_atol", "-ksp_max_it",
+                                             "-ksp_initial_guess_nonzero"};
+    if (taken.count(name)) continue;
+    idle += ' ' + name;
+    // PETSc knows the names of the first two groups by now, but reads the third one with its own setup.
+    if (name.rfind("-mg_", 0) == 0) accept_option(name);
+  }
+  if (!idle.empty())
+    PS_PETSC(PetscPrintf(mesh.comm, "NOTE: without effect on the built-in Poisson solver of several ranks:%s\n", idle.c_str()));
 }
 std::string Field::solver_name() const {
   if (!node_solver) return "petsc";
   std::string name = "shared_memory ranks=" + std::to_string(node_solver->ranks()) + " rows=";
   for (std::size_t i = 0; i < node_solver->sizes().size(); ++i)
     name += (i ? "," : "") + std::to_string(node_solver->sizes()[i]);
-  return name;
+  return name + (node_solver->single_precision() ? " preconditioner=single" : " preconditioner=double");
 }
 void Field::solve() {
   setup_solver();

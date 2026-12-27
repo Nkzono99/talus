@@ -6,7 +6,7 @@
 #include <numeric>
 
 namespace ps {
-NodeTeam::NodeTeam(MPI_Comm node) {
+NodeTeam::NodeTeam(MPI_Comm node, int group) : group_(group) {
   MPI_Comm_dup(node, &comm_);
   MPI_Comm_rank(comm_, &rank_);
   MPI_Comm_size(comm_, &size_);
@@ -44,7 +44,7 @@ void *NodeTeam::allocate_bytes(std::size_t bytes) {
 void NodeTeam::sum(double *values, int count) {
   ++sum_;
   auto *members = members_[sum_ % 2], *sums = sums_[sum_ % 2];
-  const int first = rank_ - rank_ % group_size, end = std::min(size_, first + group_size);
+  const int first = rank_ - rank_ % group_, end = std::min(size_, first + group_);
   auto &released = released_[first];
   const auto put = [&](Line &line) {
     std::copy(values, values + count, line.value.begin());
@@ -60,11 +60,11 @@ void NodeTeam::sum(double *values, int count) {
     await(members[other].count, sum_);
     for (int i = 0; i < count; ++i) values[i] += members[other].value[i];
   }
-  if (size_ > group_size) {
+  if (size_ > group_) {
     // Two sets of lines: a rank that is already in the next sum leaves the values of this one alone.
     put(sums[first]);
     std::fill(values, values + count, 0.);
-    for (int group = 0; group < size_; group += group_size) {
+    for (int group = 0; group < size_; group += group_) {
       await(sums[group].count, sum_);
       for (int i = 0; i < count; ++i) values[i] += sums[group].value[i];
     }

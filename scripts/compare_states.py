@@ -17,6 +17,8 @@ def manifest(path):
     root = ET.parse(path.with_suffix(".xdmf")).getroot()
     with h5py.File(path, "r") as handle:
         for item in root.findall(".//DataItem"):
+            if ":" not in (item.text or ""):
+                continue  # which part of the next item, or its frame
             filename, dataset = item.text.strip().split(":", 1)
             assert filename == path.name
             assert tuple(map(int, item.attrib["Dimensions"].split())) == handle[dataset].shape

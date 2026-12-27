@@ -19,7 +19,8 @@ struct GridLevel {
 struct GridHierarchy {
   std::vector<double> scale;     // S, a diagonal matrix: the finest level is S A S
   std::vector<GridLevel> levels; // the finest first; none if the matrix is small
-  SparseRows coarsest;           // the matrix of the level that is solved exactly
+  SparseRows coarsest;           // the matrix of the level that is solved exactly; it may have no row
+  double growth = 1;             // of the square of a unit vector of the coarsest level on the finest, at most
 };
 // largest: the most rows that the coarsest level may have.
 GridHierarchy build_hierarchy(SparseRows matrix, int largest);

@@ -488,15 +488,29 @@ void logged_sums(MPI_Comm comm) {
                kinetic = p.kinetic_energy(), absorbed = global_sum(p.absorbed_energy, comm);
   bool good = reduction.finish() == std::nullopt;
   if (m.rank == 0) {
-    double events = 0; // the charge that has reached the surfaces since the start, by tag and species
-    for (std::size_t j = 3; j < all->surface.size(); j += 4) events += all->surface[j];
-    const auto close = [](double a, double b) { return b != 0 && std::abs(a - b) < 1e-12 * (1 + std::abs(b)); };
+    const auto compare = [&](const char *name, double logged, double direct) {
+      const bool same = direct != 0 && std::abs(logged - direct) < 1e-12 * (1 + std::abs(direct));
+      if (!same) std::cout << "logged " << name << '=' << logged << ", not " << direct << '\n';
+      good &= same;
+    };
     const auto &sums = all->sums;
-    good &= sums.particles == count && close(sums.plasma_charge, plasma) && close(sums.surface_charge, surface) &&
-            close(sums.electrode_charge, electrode) && close(sums.deposited_charge, load) &&
-            close(sums.field_energy, energy) && close(sums.kinetic_energy, kinetic) &&
-            close(sums.absorbed_energy, absorbed) && close(events, surface + electrode) &&
-            all->seconds.solve == m.size - 1;
+    double events = 0; // the charge that the surfaces have taken since the start, by tag, species and event
+    for (std::size_t j = 0; j < all->surface.size() / 4; ++j) {
+      const auto event = j % surface_event_count;
+      const bool emitted = event == secondary_event || event == photo_event || event == thermal_event;
+      const double sign = event == absorbed_event ? 1 : emitted ? -1 : 0;
+      events += sign * all->surface[4 * j + 3];
+    }
+    compare("particles", sums.particles, count);
+    compare("plasma charge", sums.plasma_charge, plasma);
+    compare("surface charge", sums.surface_charge, surface);
+    compare("electrode charge", sums.electrode_charge, electrode);
+    compare("deposited charge", sums.deposited_charge, load);
+    compare("field energy", sums.field_energy, energy);
+    compare("kinetic energy", sums.kinetic_energy, kinetic);
+    compare("absorbed energy", sums.absorbed_energy, absorbed);
+    compare("charge of the events", events, surface + electrode);
+    good &= all->seconds.solve == m.size - 1; // the slowest rank
   }
   check(good, "the logs hold the sums over the ranks", comm);
 }

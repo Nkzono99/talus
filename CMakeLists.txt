@@ -236,6 +236,8 @@ ps_check(extensions_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_extensions)
 ps_check(floating_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_floating)
 ps_check(conduction_serial 1 1 TRUE $<TARGET_FILE:talus> -verify_conduction)
 ps_check(conduction_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_conduction)
+# On several ranks PETSc solves only on request.
+ps_check(conduction_petsc_mpi2 2 1 TRUE $<TARGET_FILE:talus> -verify_conduction -shared_memory_solver false)
 ps_check(hybrid_mpi2_omp4 2 4 TRUE $<TARGET_FILE:talus> -verify_hybrid)
 ps_check(defects_mpi2_omp4 2 4 TRUE $<TARGET_FILE:talus> -verify_defects)
 ps_check(io_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_io)
@@ -261,7 +263,7 @@ foreach(kind geometry terrain shapes sheath_reservoir)
   ps_check(python_${kind} 1 1 FALSE "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_SOURCE_DIR}/tests" -p "test_${kind}.py" -v)
 endforeach()
-ps_check(command_line 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/command_line.py"
+ps_check(command_line 2 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/command_line.py"
   --talus $<TARGET_FILE:talus> --mpiexec "${MPIEXEC_EXECUTABLE}")
 # The program itself, over combinations of features: a restart, the scalar code, threads and ranks must agree.
 ps_check(feature_matrix 4 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/feature_matrix.py"

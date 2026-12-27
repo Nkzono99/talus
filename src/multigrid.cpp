@@ -81,54 +81,78 @@ double largest_eigenvalue(const SparseRows &a) {
   }
   return high;
 }
-// Every unknown joins the aggregate of an unknown it is strongly coupled to; -1 for those without any
-// coupling, at a fixed potential. Returns the number of aggregates, which follow the order of the rows.
-int aggregate(const SparseRows &a, std::vector<int> &member) {
-  constexpr double threshold = .05;
-  constexpr int none = -1, waiting = -2;
+// The matrix without its weak couplings, those that are small beside the largest ones of both unknowns, and
+// without the couplings of an unknown that has hardly any. Where cells are flat, or in a thin layer, most
+// couplings are weak: an interpolation along them would fill the matrices of the coarser levels. Their effect
+// on a constant goes to the diagonal. The constant is 1 / scale in the scaled unknowns.
+SparseRows strong_part(const SparseRows &a, const std::vector<double> &scale) {
+  constexpr double weak = .3, uncoupled = .2;
   const int n = a.rows();
-  const auto strong = [&](int k) { return std::abs(a.value[k]) > threshold; };
-  member.assign(n, waiting);
-  std::vector<int> root;
-  for (int i = 0; i < n; ++i) {
-    if (a.offset[i + 1] - a.offset[i] <= 1) member[i] = none;
-    if (member[i] != waiting) continue;
-    bool free = true;
-    for (int k = a.offset[i]; k < a.offset[i + 1] && free; ++k)
-      free = !strong(k) || member[a.column[k]] == waiting;
-    if (!free) continue;
-    for (int k = a.offset[i]; k < a.offset[i + 1]; ++k)
-      if (strong(k)) member[a.column[k]] = static_cast<int>(root.size());
-    root.push_back(i);
-  }
-  // The rest joins the neighbor it is coupled to most, or stays alone.
-  for (bool changed = true; changed;) {
-    changed = false;
-    auto next = member;
-    for (int i = 0; i < n; ++i) {
-      if (member[i] != waiting) continue;
-      double strongest = threshold;
-      for (int k = a.offset[i]; k < a.offset[i + 1]; ++k)
-        if (member[a.column[k]] >= 0 && std::abs(a.value[k]) > strongest) {
-          strongest = std::abs(a.value[k]);
-          next[i] = member[a.column[k]];
-          changed = true;
-        }
-    }
-    member.swap(next);
-  }
+  std::vector<double> largest(n), sum(n);
   for (int i = 0; i < n; ++i)
-    if (member[i] == waiting) {
-      member[i] = static_cast<int>(root.size());
-      root.push_back(i);
+    for (int k = a.offset[i]; k < a.offset[i + 1]; ++k)
+      if (a.column[k] != i) {
+        largest[i] = std::max(largest[i], std::abs(a.value[k]));
+        sum[i] += std::abs(a.value[k]);
+      }
+  SparseRows strong;
+  for (int i = 0; i < n; ++i) {
+    const auto at = strong.value.size();
+    double dropped = 0;
+    std::size_t diagonal = at;
+    for (int k = a.offset[i]; k < a.offset[i + 1]; ++k) {
+      const int j = a.column[k];
+      if (j == i) diagonal = strong.value.size();
+      else if (sum[i] < uncoupled) continue;
+      else if (std::abs(a.value[k]) <= weak * std::min(largest[i], largest[j])) {
+        dropped += a.value[k] * scale[i] / scale[j];
+        continue;
+      }
+      strong.column.push_back(j);
+      strong.value.push_back(a.value[k]);
     }
-  std::vector<int> order(root.size()), number(root.size());
-  std::iota(order.begin(), order.end(), 0);
-  std::sort(order.begin(), order.end(), [&](int x, int y) { return root[x] < root[y]; });
-  for (std::size_t i = 0; i < order.size(); ++i) number[order[i]] = static_cast<int>(i);
-  for (auto &m : member)
-    if (m >= 0) m = number[m];
-  return static_cast<int>(root.size());
+    strong.value[diagonal] += dropped;
+    strong.offset.push_back(mpi_count(strong.column.size()));
+  }
+  return strong;
+}
+// Every unknown joins the aggregate of an unknown it is coupled to; -1 for those that are coupled to no other
+// one that joins an aggregate, which the smoother solves for by itself. Returns the number of aggregates. They
+// follow the order of the rows and have two members at least.
+int aggregate(const SparseRows &strong, std::vector<int> &member) {
+  constexpr int none = -1, waiting = -2;
+  const int n = strong.rows();
+  member.assign(n, waiting);
+  for (int i = 0; i < n; ++i)
+    if (strong.offset[i + 1] - strong.offset[i] <= 1) member[i] = none;
+  int count = 0;
+  for (int i = 0; i < n; ++i) {
+    if (member[i] != waiting) continue;
+    bool free = true, alone = true;
+    for (int k = strong.offset[i]; k < strong.offset[i + 1]; ++k) {
+      const int j = strong.column[k];
+      free = free && member[j] < 0;
+      alone = alone && (j == i || member[j] == none);
+    }
+    if (alone) member[i] = none;
+    if (alone || !free) continue;
+    for (int k = strong.offset[i]; k < strong.offset[i + 1]; ++k)
+      if (auto &other = member[strong.column[k]]; other == waiting) other = count;
+    ++count;
+  }
+  // The rest joins the neighbor it is coupled to most.
+  auto joined = member;
+  for (int i = 0; i < n; ++i) {
+    if (member[i] != waiting) continue;
+    double strongest = 0;
+    for (int k = strong.offset[i]; k < strong.offset[i + 1]; ++k)
+      if (member[strong.column[k]] >= 0 && std::abs(strong.value[k]) > strongest) {
+        strongest = std::abs(strong.value[k]);
+        joined[i] = member[strong.column[k]];
+      }
+  }
+  member.swap(joined);
+  return count;
 }
 } // namespace
 
@@ -200,13 +224,12 @@ GridHierarchy build_hierarchy(SparseRows matrix, int largest) {
   while (matrix.rows() > largest) {
     GridLevel level;
     const int n = matrix.rows();
-    std::vector<int> member;
-    const int count = aggregate(matrix, member);
-    require(count > 0 && count < .8 * n,
-            "The multigrid preconditioner cannot coarsen this matrix; -shared_memory_solver false selects another one");
     level.largest_eigenvalue = largest_eigenvalue(matrix);
+    std::vector<int> member;
+    auto smoother = strong_part(matrix, scale);
+    const int count = aggregate(smoother, member);
     // The interpolation that is constant on every aggregate, smoothed by a step of Jacobi.
-    SparseRows constant, smoother = matrix;
+    SparseRows constant;
     const double weight = 1.4 / level.largest_eigenvalue;
     for (int i = 0; i < n; ++i) {
       if (member[i] >= 0) {
@@ -214,13 +237,22 @@ GridHierarchy build_hierarchy(SparseRows matrix, int largest) {
         constant.value.push_back(1 / scale[i]);
       }
       constant.offset.push_back(mpi_count(constant.column.size()));
-      for (int k = matrix.offset[i]; k < matrix.offset[i + 1]; ++k)
-        smoother.value[k] = (matrix.column[k] == i) - weight * matrix.value[k];
+      // Not below the sum of the couplings: what is left on the diagonal may be small, or negative.
+      double diagonal = 0, sum = 0;
+      for (int k = smoother.offset[i]; k < smoother.offset[i + 1]; ++k)
+        (smoother.column[k] == i ? diagonal : sum) += std::abs(smoother.value[k]) * scale[i] / scale[smoother.column[k]];
+      for (int k = smoother.offset[i]; k < smoother.offset[i + 1]; ++k)
+        smoother.value[k] = (smoother.column[k] == i) - weight * smoother.value[k] / std::max(diagonal, sum);
     }
     auto &interpolate = level.prolongation = product(smoother, constant, count);
     auto coarse = product(transposed(interpolate, count), product(matrix, interpolate, count), count);
     scale = scale_diagonal(coarse);
-    for (std::size_t k = 0; k < interpolate.value.size(); ++k) interpolate.value[k] *= scale[interpolate.column[k]];
+    std::vector<double> size(count);
+    for (std::size_t k = 0; k < interpolate.value.size(); ++k) {
+      interpolate.value[k] *= scale[interpolate.column[k]];
+      size[interpolate.column[k]] += interpolate.value[k] * interpolate.value[k];
+    }
+    if (count > 0) result.growth *= std::max(1., *std::max_element(size.begin(), size.end()));
     level.matrix = std::move(matrix);
     result.levels.push_back(std::move(level));
     matrix = std::move(coarse);

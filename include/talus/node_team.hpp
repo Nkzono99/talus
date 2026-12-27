@@ -23,9 +23,8 @@ class NodeTeam {
     std::atomic<std::uint64_t> count;
     std::array<double, 7> value;
   };
-  static constexpr int group_size = 8; // ranks that one of them collects the sums of
   MPI_Comm comm_ = MPI_COMM_NULL;
-  int rank_ = 0, size_ = 1;
+  int rank_ = 0, size_ = 1, group_; // group_: of ranks, whose sums one of them collects
   std::vector<MPI_Win> windows_;
   std::array<Line *, 2> members_{}, sums_{}; // by rank and by the first rank of a group; the sums alternate
   Line *released_ = nullptr;                 // by the first rank of a group
@@ -34,7 +33,7 @@ class NodeTeam {
   void sum(double *values, int count);
 
 public:
-  explicit NodeTeam(MPI_Comm node); // collective, as is the end of its life
+  explicit NodeTeam(MPI_Comm node, int group = 8); // collective, as is the end of its life
   ~NodeTeam();
   NodeTeam(const NodeTeam &) = delete;
   NodeTeam &operator=(const NodeTeam &) = delete;

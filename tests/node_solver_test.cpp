@@ -2,6 +2,7 @@
 // every number of ranks that the test is started with.
 #include "talus/node_solver.hpp"
 #include "talus/distributed.hpp"
+#include "talus/field.hpp"
 #include "talus/particle_kernels.hpp"
 #include "talus/random.hpp"
 #include <algorithm>
@@ -64,32 +65,36 @@ template <class T> void check_slices(const SparseRows &rows, int columns, Random
           "product of a sparse matrix");
   }
 }
+template <class T> void check_full(int rows, Random &rng) {
+  DenseRows<T> a;
+  a.rows = rows;
+  a.stride = 48;
+  LineVector<T> x(a.stride);
+  for (int i = 0; i < rows * a.stride; ++i) a.value.push_back(static_cast<T>(rng.uniform() - .5));
+  for (auto &v : x) v = static_cast<T>(rng.uniform() - .5);
+  std::array<std::vector<T>, 2> y;
+  for (const bool vector : {false, true}) {
+    allow_vector_kernels(vector);
+    y[vector].assign(rows, 0);
+    multiply(a, x.data(), y[vector].data());
+  }
+  check(same_bits(y[0], y[1]), "vector and scalar products of a full matrix differ");
+  for (int i = 0; i < rows; ++i) {
+    double sum = 0;
+    for (int j = 0; j < a.stride; ++j) sum += double(a.value[i * a.stride + j]) * x[j];
+    check(std::abs(y[0][i] - sum) < 100 * std::numeric_limits<T>::epsilon(), "product of a full matrix");
+  }
+}
 void check_kernels() {
   auto rng = Random::initial_count(1, 0);
-  for (const int rows : {1, 15, 16, 100, 333}) {
+  for (const int rows : {1, 11, 15, 16, 100, 333}) { // the last of 11 rows is empty
     const auto a = random_rows(rows, 400, rng);
     check_slices<double>(a, 400, rng);
     check_slices<float>(a, 400, rng);
   }
   for (const int rows : {1, 4, 7, 50}) {
-    DenseRows a;
-    a.rows = rows;
-    a.stride = 48;
-    LineVector<float> x(a.stride);
-    for (int i = 0; i < rows * a.stride; ++i) a.value.push_back(static_cast<float>(rng.uniform() - .5));
-    for (auto &v : x) v = static_cast<float>(rng.uniform() - .5);
-    std::array<std::vector<float>, 2> y;
-    for (const bool vector : {false, true}) {
-      allow_vector_kernels(vector);
-      y[vector].assign(rows, 0);
-      multiply(a, x.data(), y[vector].data());
-    }
-    check(same_bits(y[0], y[1]), "vector and scalar products of a full matrix differ");
-    for (int i = 0; i < rows; ++i) {
-      double sum = 0;
-      for (int j = 0; j < a.stride; ++j) sum += double(a.value[i * a.stride + j]) * x[j];
-      check(std::abs(y[0][i] - sum) < 1e-5, "product of a full matrix");
-    }
+    check_full<float>(rows, rng);
+    check_full<double>(rows, rng);
   }
   std::vector<double> a(64), b(64);
   for (int i = 0; i < 64; ++i) {
@@ -110,17 +115,19 @@ void check_kernels() {
 
 // Seven-point Poisson matrix of a box with n points along each axis. Two of its faces are at a fixed
 // potential; the permittivity jumps by 100 across the middle. The points of a body, a cube, may be one
-// unknown, the last one, that is coupled to everything around the body.
+// unknown, the last one, that is coupled to everything around the body. Or the coupling within the cube is
+// larger by a factor, as in a body of high conductivity.
 struct Problem {
   SparseRows matrix, block; // block: without the coupling to the body
   std::vector<V3> points;
 };
-Problem box(int n, bool body) {
+Problem box(int n, bool body, double factor = 1) {
   std::vector<int> unknown(n * n * n, -1);
   Problem p;
-  const auto inside = [&](int i, int j, int k) {
-    return body && std::min({i, j, k}) >= n / 4 && std::max({i, j, k}) <= n / 2;
+  const auto in_cube = [&](int i, int j, int k) {
+    return std::min({i, j, k}) >= n / 4 && std::max({i, j, k}) <= n / 2;
   };
+  const auto inside = [&](int i, int j, int k) { return body && in_cube(i, j, k); };
   for (int id = 0; id < n * n * n; ++id) {
     const int i = id % n, j = id / n % n, k = id / n / n;
     if (inside(i, j, k)) continue;
@@ -138,7 +145,8 @@ Problem box(int n, bool body) {
       const int a = unknown[id] < 0 ? rows - 1 : unknown[id], to = unknown[next[0] + n * (next[1] + n * next[2])];
       const int b = to < 0 ? rows - 1 : to;
       if (a == b) continue;
-      const double coupling = std::max(at[2], next[2]) <= n / 2 ? 100 : 1;
+      double coupling = std::max(at[2], next[2]) <= n / 2 ? 100 : 1;
+      if (in_cube(at[0], at[1], at[2]) && in_cube(next[0], next[1], next[2])) coupling *= factor;
       const auto fixed = [&](int z) { return z == 0 || z == n - 1; };
       const bool fixed_a = fixed(at[2]), fixed_b = fixed(next[2]);
       if (!fixed_a) row[a][a] += coupling;
@@ -217,6 +225,43 @@ void check_levels() {
   }
 }
 
+// Without a fixed potential a constant costs no energy. The coarsest level has to keep it, also with couplings
+// that are weak or, as between some corners of flat tetrahedra, have the other sign.
+void check_constant() {
+  auto p = box(12, false);
+  auto &a = p.matrix;
+  auto rng = Random::initial_count(5, 0);
+  std::map<std::pair<int, int>, double> factor;
+  for (int i = 0; i < a.rows(); ++i) {
+    double sum = 0;
+    int diagonal = -1;
+    for (int k = a.offset[i]; k < a.offset[i + 1]; ++k) {
+      const int j = a.column[k];
+      if (j == i) diagonal = k;
+      else {
+        const auto pair = std::make_pair(std::min(i, j), std::max(i, j));
+        if (!factor.count(pair)) {
+          const double kind = p.points[i][0] != p.points[j][0] ? 0 : rng.uniform(); // along x all are strong
+          factor[pair] = kind < .4 ? 1 : kind < .8 ? .05 : -.02;
+        }
+        sum += a.value[k] *= factor[pair];
+      }
+    }
+    if (sum != 0) a.value[diagonal] = -sum; // the rows of fixed potentials have no couplings
+  }
+  const auto hierarchy = build_hierarchy(a, 30);
+  const int n = hierarchy.coarsest.rows();
+  check(n > 1 && hierarchy.levels.size() >= 2, "levels without a fixed potential");
+  auto c = full(hierarchy.coarsest, n);
+  double smallest = 1; // pivot of an elimination
+  for (int k = 0; k < n; ++k) {
+    smallest = std::min(smallest, c[k * n + k]);
+    for (int i = k + 1; i < n; ++i)
+      for (int j = n - 1; j >= k; --j) c[i * n + j] -= c[i * n + k] / c[k * n + k] * c[k * n + j];
+  }
+  check(std::abs(smallest) < 1e-10, "energy of a constant on the coarsest level, " + std::to_string(smallest));
+}
+
 Mat matrix_of(const SparseRows &rows, int begin, int end) {
   std::vector<PetscInt> i, j;
   std::vector<double> value;
@@ -239,11 +284,11 @@ double norm_of(Vec v, NormType type = NORM_2) {
   PS_PETSC(VecNorm(v, type, &value));
   return value;
 }
-void check_solutions(int n, bool body, const NodeSolver::Shape &shape, int levels, int most_iterations) {
+void check_solutions(int n, bool body, const NodeSolver::Shape &shape, int levels, int most_iterations, double factor = 1) {
   int rank, size;
   MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
   MPI_Comm_size(PETSC_COMM_WORLD, &size);
-  const auto p = box(n, body);
+  const auto p = box(n, body, factor);
   const int rows = p.matrix.rows();
   // An uneven distribution, in which a rank may have no row.
   const auto first = [&](int r) { return static_cast<int>(std::int64_t(r) * r * rows / size / size); };
@@ -251,6 +296,7 @@ void check_solutions(int n, bool body, const NodeSolver::Shape &shape, int level
   Mat a = matrix_of(p.matrix, begin, end), block = body ? matrix_of(p.block, begin, end) : a;
   NodeSolver solver(a, block, {p.points.begin() + begin, p.points.begin() + end}, shape);
   check(solver.sizes().front() == rows && static_cast<int>(solver.sizes().size()) >= levels, "levels of the solver");
+  check(solver.single_precision() == (factor < 1e6), "precision of the multigrid");
   Vec exact, b, x, r;
   PS_PETSC(MatCreateVecs(a, &exact, &b));
   PS_PETSC(VecDuplicate(exact, &x));
@@ -282,7 +328,7 @@ void check_solutions(int n, bool body, const NodeSolver::Shape &shape, int level
       check(report.iterations > 0 && report.iterations <= most_iterations,
             "number of iterations, " + std::to_string(report.iterations));
       PS_PETSC(VecAXPY(x, -1, exact));
-      check(norm_of(x, NORM_INFINITY) < 1e4 * limit * scale, "error of a solution");
+      check(norm_of(x, NORM_INFINITY) < 1e4 * factor * limit * scale, "error of a solution");
     }
   }
   // An initial guess within the limits stays as it is, bit for bit; a close one takes fewer iterations.
@@ -319,6 +365,23 @@ void check_solutions(int n, bool body, const NodeSolver::Shape &shape, int level
     }
     check(stopped, "a solver that has not converged goes on");
   }
+  if (factor > 1) {
+    // The potential is the same in all of a body that conducts well. It has to come out right although an error
+    // of it costs next to no energy. The limit is what the rounding of the load allows.
+    for (int i = begin; i < end; ++i) {
+      const auto [low, high] = std::minmax({p.points[i][0], p.points[i][1], p.points[i][2]});
+      const bool inside = low >= n / 4 && high <= n / 2;
+      PS_PETSC(VecSetValue(exact, i, inside ? .7 : std::sin(.3 * p.points[i][0]), INSERT_VALUES));
+    }
+    PS_PETSC(VecAssemblyBegin(exact));
+    PS_PETSC(VecAssemblyEnd(exact));
+    PS_PETSC(MatMult(a, exact, b));
+    PS_PETSC(VecSet(x, 0));
+    solver.solve(b, x, {1e-14 * factor, 0, 100});
+    PS_PETSC(VecAXPY(x, -1, exact));
+    const double error = norm_of(x, NORM_INFINITY);
+    check(error < 1e-17 * factor * norm_of(b), "potential of a body of high conductivity, wrong by " + std::to_string(error));
+  }
   for (Vec *v : {&exact, &b, &x, &r}) PS_PETSC(VecDestroy(v));
   if (body) PS_PETSC(MatDestroy(&block));
   PS_PETSC(MatDestroy(&a));
@@ -328,11 +391,123 @@ void check_solutions(int n, bool body, const NodeSolver::Shape &shape, int level
     std::cout << '\n';
   }
 }
+// Matrices with levels that a multigrid for cells of about the same width in all directions does not find.
+void check_special() {
+  int rank, size;
+  MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+  MPI_Comm_size(PETSC_COMM_WORLD, &size);
+  struct Result {
+    int iterations;
+    std::vector<int> sizes;
+    bool single;
+  };
+  const auto solve = [&](Mat a, const std::vector<V3> &points, double limit, const std::function<double(PetscInt)> &load,
+                         int most = 2000) {
+    NodeSolver solver(a, a, points, {200, most});
+    check(solver.amplification() >= 1, "amplification of a residual with a unit diagonal");
+    Vec b, x, r;
+    PS_PETSC(MatCreateVecs(a, &x, &b));
+    PS_PETSC(VecDuplicate(b, &r));
+    PetscInt begin, end;
+    PS_PETSC(VecGetOwnershipRange(b, &begin, &end));
+    for (PetscInt i = begin; i < end; ++i) PS_PETSC(VecSetValue(b, i, load(i), INSERT_VALUES));
+    PS_PETSC(VecAssemblyBegin(b));
+    PS_PETSC(VecAssemblyEnd(b));
+    PS_PETSC(VecSet(x, 0));
+    const auto report = solver.solve(b, x, {limit, 0, 100});
+    PS_PETSC(MatMult(a, x, r));
+    PS_PETSC(VecAXPY(r, -1, b));
+    check(norm_of(r) <= 1.01 * limit * norm_of(b), "residual of a special matrix");
+    for (Vec *v : {&b, &x, &r}) PS_PETSC(VecDestroy(v));
+    return Result{report.iterations, solver.sizes(), solver.single_precision()};
+  };
+  // With numbers that single precision holds too, the first correction leaves no residual at all. Its
+  // estimate is above the limit.
+  const int rows = 5, first = rows * rank / size, last = rows * (rank + 1) / size;
+  SparseRows diagonal;
+  for (int i = 0; i < rows; ++i) {
+    diagonal.column.push_back(i);
+    diagonal.value.push_back(4);
+    diagonal.offset.push_back(i + 1);
+  }
+  Mat a = matrix_of(diagonal, first, last);
+  check(solve(a, std::vector<V3>(last - first), 1e-12, [](PetscInt i) { return i < 4 ? 2. : 0.; }).iterations == 1,
+        "iterations with a diagonal matrix");
+  const auto noise = [](PetscInt i) { return Random::initial_count(4, i).uniform() - .4; };
+  PS_PETSC(MatDestroy(&a));
+  // A row whose diagonal is much larger than its couplings needs no coarser level.
+  auto p = box(12, false);
+  const int n = p.matrix.rows();
+  for (int i = 0; i < n; ++i)
+    for (int k = p.matrix.offset[i]; k < p.matrix.offset[i + 1]; ++k)
+      if (p.matrix.column[k] == i) p.matrix.value[k] *= 20;
+  const int begin = static_cast<int>(std::int64_t(n) * rank / size), end = static_cast<int>(std::int64_t(n) * (rank + 1) / size);
+  a = matrix_of(p.matrix, begin, end);
+  const std::vector<V3> points(p.points.begin() + begin, p.points.begin() + end);
+  const auto plain = solve(a, points, 1e-10, noise);
+  check(plain.iterations < 12 && plain.sizes == std::vector<int>{n, 0}, "a matrix that is nearly diagonal");
+  PS_PETSC(MatDestroy(&a));
+  // A body of high conductivity that has most of the coarsest level. Each unknown there takes a small part in
+  // the constant that costs next to no energy.
+  p = box(12, false);
+  const auto inside = [&](int i) {
+    const auto [low, high] = std::minmax({p.points[i][0], p.points[i][1], p.points[i][2]});
+    return low >= 2 && high <= 9;
+  };
+  for (int i = 0; i < n; ++i) {
+    double more = 0;
+    for (int k = p.matrix.offset[i]; k < p.matrix.offset[i + 1]; ++k)
+      if (p.matrix.column[k] != i && inside(i) && inside(p.matrix.column[k])) more -= p.matrix.value[k] *= 3e8;
+    for (int k = p.matrix.offset[i]; k < p.matrix.offset[i + 1]; ++k)
+      if (p.matrix.column[k] == i) p.matrix.value[k] += more;
+  }
+  a = matrix_of(p.matrix, begin, end);
+  const auto large = solve(a, points, 1e-5, noise, 90000);
+  check(large.sizes.back() > 100 && !large.single && large.iterations < 15,
+        "a body with most of the coarsest level, " + std::to_string(large.iterations) + " iterations");
+  PS_PETSC(MatDestroy(&a));
+  // Groups of unknowns that next to nothing holds, and no coarser level that solves for them.
+  SparseRows groups;
+  const int members = 9, count = 60 * members;
+  for (int i = 0; i < count; ++i) {
+    for (int j = i / members * members; j < (i / members + 1) * members; ++j) {
+      groups.column.push_back(j);
+      groups.value.push_back(i == j ? members - 1 + 1e-8 : -1);
+    }
+    groups.offset.push_back(mpi_count(groups.column.size()));
+  }
+  const int from = count * rank / size, to = count * (rank + 1) / size;
+  a = matrix_of(groups, from, to);
+  const auto loose = solve(a, std::vector<V3>(to - from), 1e-6, noise);
+  check(!loose.single && loose.iterations < 4, "groups that next to nothing holds");
+  PS_PETSC(MatDestroy(&a));
+  // Layers of flat cells on one electrode: every level has to be much smaller than the last one.
+  for (const auto &[layers, height] : {std::make_pair(4, 1e-4), std::make_pair(8, 1e-2)}) {
+    RawMesh raw;
+    const int cells = 12;
+    if (rank == 0) raw = make_slab(cells, 0, 1, false);
+    for (auto &x : raw.points) {
+      const double plane = std::round(x[2] * cells);
+      x[2] = plane <= layers ? height * plane / layers : height + (1 - height) * (plane - layers) / (cells - layers);
+    }
+    const auto m = distribute(std::move(raw), PETSC_COMM_WORLD, {});
+    Field field(m, 4);
+    std::vector<V3> points(field.algebra_owned);
+    PetscInt start, stop;
+    PS_PETSC(MatGetOwnershipRange(field.system, &start, &stop));
+    for (const auto &node : m.nodes)
+      if (node.gid >= start && node.gid < stop) points[node.gid - start] = node.x;
+    const auto layer = solve(field.system, points, 1e-10, noise);
+    bool shrinks = true;
+    for (std::size_t l = 1; l < layer.sizes.size(); ++l) shrinks = shrinks && layer.sizes[l] < .6 * layer.sizes[l - 1];
+    check(layer.iterations < 20 && shrinks, "levels of a thin layer, " + std::to_string(layer.iterations) + " iterations");
+  }
+}
 void check_sums() {
   MPI_Comm node;
   MPI_Comm_split_type(PETSC_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node);
-  {
-    NodeTeam team(node);
+  for (const int group : {8, 3, 1}) { // of ranks that sum among themselves first
+    NodeTeam team(node, group);
     for (int step = 0; step < 1000; ++step) {
       std::array<double, 3> v{1., team.rank() + .1 * step, 1. / (3 + team.rank())};
       std::array<double, 3> expected{double(team.size()), .5 * team.size() * (team.size() - 1) + .1 * step * team.size(), 0};
@@ -353,6 +528,7 @@ int main(int argc, char **argv) {
   try {
     check_kernels();
     check_levels();
+    check_constant();
     check_sums();
     for (const bool vector : {true, false}) {
       allow_vector_kernels(vector);
@@ -362,6 +538,9 @@ int main(int argc, char **argv) {
     }
     check_solutions(6, false, {1, 100000}, 1, 4); // solved with the inverse alone
     check_solutions(3, false, {1, 100000}, 1, 4); // fewer blocks of rows than ranks
+    check_solutions(14, false, {200, 2000}, 3, 16, 1e4);  // a body of high conductivity
+    check_solutions(14, false, {200, 2000}, 3, 16, 1e10); // beyond single precision
+    check_special();
   } catch (const std::exception &e) {
     int rank;
     MPI_Comm_rank(PETSC_COMM_WORLD, &rank);

@@ -109,6 +109,43 @@ void leaking_layer(MPI_Comm comm) {
   if (m.rank == 0) std::cout << "PASS leaking_layer error=" << error << '\n';
 }
 
+// A leaky body that touches no metal, far beyond its relaxation time, is a floating conductor with the charge
+// that lies on it: the solver has to find its potential, although a change of it costs next to no energy.
+void isolated_body(MPI_Comm comm) {
+  const auto m = make_mesh(plasma_box, 12, [](RawMesh &raw) {
+    for (auto &c : raw.cells) {
+      V3 x{};
+      for (auto v : c.v) x = x + .25 * raw.points[v];
+      if (std::max({std::abs(x[0] - .5), std::abs(x[1] - .5), std::abs(x[2] - .5)}) < .25) c.material = 2;
+    }
+  }, {}, comm);
+  double error = 0, last = 0;
+  for (const double duration : {1e6, 1e10}) {
+    Field f(m, 4, [](const Node &node) { return node.boundary == 11 ? 1. : 0.; }, leaky(1, 0, duration));
+    ParticleSet p(m);
+    charge_interface(p, [](const V3 &x) { return .3 + x[2]; });
+    const double charge = p.surface_charge();
+    step(p, f);
+    double low = 1e300, high = -1e300;
+    for (const auto &c : m.cells)
+      if (c.material == 2)
+        for (int node : c.node) {
+          low = std::min(low, f.potential[node]);
+          high = std::max(high, f.potential[node]);
+        }
+    low = -global_max(-low, comm);
+    high = global_max(high, comm);
+    check(high - low < 10 / duration + 1e-9, "a good conductor has one potential", comm);
+    check(std::abs(interface_charge(f, p, unity) - charge) < 1e-14 * duration, "Gauss' law on a good conductor", comm);
+    error = finite_max(error, std::abs(p.surface_charge() - charge));
+    if (duration > 1e6) check(high > .5 && close(high, last, 1e-5), "potential of an isolated conductor", comm);
+    last = high;
+  }
+  check(global_max(error, comm) < 1e-12, "charge of an isolated conductor", comm);
+  error = global_max(error, comm);
+  if (m.rank == 0) std::cout << "PASS isolated_body potential=" << last << " error=" << error << '\n';
+}
+
 // Two leaky layers between electrodes. Charge gathers on their contact, which is no surface,
 // until the current is the same on both sides.
 void contact_charge(MPI_Comm comm) {
@@ -384,6 +421,7 @@ void verify_conduction(MPI_Comm comm, const std::string &directory) {
   std::cout << std::setprecision(6);
   input_checks(comm);
   leaking_layer(comm);
+  isolated_body(comm);
   contact_charge(comm);
   const double coarse = spreading_wave(8, comm), fine = spreading_wave(16, comm);
   check(fine < .025 && coarse / fine > 3.3, "second-order spreading of a surface charge", comm);

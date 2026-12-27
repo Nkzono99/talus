@@ -22,8 +22,8 @@ template <class T> SlicedRows<T>::SlicedRows(const SparseRows &a) {
     value.resize(at + static_cast<std::size_t>(width) * lanes, 0);
     column.resize(value.size(), 0);
     for (int i = first; i < end; ++i) {
-      const auto *j = &a.column[a.offset[i]];
-      const auto *v = &a.value[a.offset[i]];
+      const auto *j = a.column.data() + a.offset[i];
+      const auto *v = a.value.data() + a.offset[i];
       if (length(i) > long_row)
         long_rows.push_back({i, {j, j + length(i)}, {v, v + length(i)}});
       else
@@ -83,7 +83,7 @@ template <bool subtract> TALUS_VECTOR void vector_product(const SlicedRows<doubl
     _mm512_storeu_pd(y + 8 * s, sum);
   }
 }
-TALUS_VECTOR void vector_product(const DenseRows &a, const float *x, float *y) {
+TALUS_VECTOR void vector_product(const DenseRows<float> &a, const float *x, float *y) {
   constexpr int block = 4; // rows at a time
   alignas(64) float part[block][32];
   for (int row = 0; row < a.rows; row += block) {
@@ -140,7 +140,7 @@ template void multiply(const SlicedRows<float> &, const float *, float *);
 template void multiply(const SlicedRows<double> &, const double *, double *);
 template void subtract_product(const SlicedRows<float> &, const float *, float *);
 template void subtract_product(const SlicedRows<double> &, const double *, double *);
-void multiply(const DenseRows &a, const float *x, float *y) {
+void multiply(const DenseRows<float> &a, const float *x, float *y) {
 #ifdef TALUS_AVX512
   if (vector_kernels()) return vector_product(a, x, y);
 #endif
@@ -150,6 +150,10 @@ void multiply(const DenseRows &a, const float *x, float *y) {
     for (int j = 0; j < a.stride; ++j) part[j % 32] += entry[j] * x[j];
     y[row] = add_up(part);
   }
+}
+void multiply(const DenseRows<double> &a, const double *x, double *y) {
+  for (int row = 0; row < a.rows; ++row)
+    y[row] = dot_product(a.value.data() + static_cast<std::size_t>(row) * a.stride, x, a.stride);
 }
 double dot_product(const double *a, const double *b, int count) {
 #ifdef TALUS_AVX512

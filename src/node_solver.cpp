@@ -121,10 +121,13 @@ std::vector<double> work(const SparseRows &a) {
   return weight;
 }
 // This rank's rows of the inverse of a symmetric positive definite matrix, by Gauss-Jordan elimination.
-DenseRows invert(const SparseRows &a, const std::vector<int> &first, NodeTeam &team) {
+DenseRows<double> invert(const SparseRows &a, const std::vector<int> &first, NodeTeam &team) {
   const int n = a.rows(), begin = first[team.rank()], rows = first[team.rank() + 1] - begin, stride = round_up(n);
-  LineVector<double> part(static_cast<std::size_t>(rows) * stride);
-  const auto row = [&](int i) { return part.data() + static_cast<std::size_t>(i) * stride; };
+  DenseRows<double> inverse;
+  inverse.rows = rows;
+  inverse.stride = stride;
+  inverse.value.resize(static_cast<std::size_t>(rows) * stride);
+  const auto row = [&](int i) { return inverse.value.data() + static_cast<std::size_t>(i) * stride; };
   for (int i = 0; i < rows; ++i)
     for (int k = a.offset[begin + i]; k < a.offset[begin + i + 1]; ++k) row(i)[a.column[k]] = a.value[k];
   double *common = team.allocate<double>(2 * static_cast<std::size_t>(stride));
@@ -145,21 +148,47 @@ DenseRows invert(const SparseRows &a, const std::vector<int> &first, NodeTeam &t
       subtract_multiple(factor, pivot, row(i), stride);
     }
   }
-  DenseRows inverse;
-  inverse.rows = rows;
-  inverse.stride = stride;
-  inverse.value.assign(part.begin(), part.end());
   return inverse;
 }
+// How the team divides the levels, and the inverse of the matrix of the coarsest level. Some of the ranks
+// have parts of the inverse, by whole rows, and of the right-hand side, by whole cache lines. All of them read
+// the whole right-hand side.
+struct Division {
+  std::vector<std::vector<int>> levels; // the first row of every rank, and the end; of the solution on the coarsest
+  std::vector<int> right;
+  std::unique_ptr<NodeTeam> bottom; // null on the other ranks
+  DenseRows<double> inverse;
+};
 } // namespace
 
-struct NodeSolver::Level {
-  int rows = 0;                             // of this rank, rounded up to a multiple of 16
-  SlicedRows<float> matrix, prolongation;
-  SlicedRows<float> restriction;            // of the rows that this rank has on the next level
-  SharedVector<float> change;               // changes of the correction, for the products with the matrix
-  SharedVector<float> residual, coarse;     // for the restriction, and of the next level for the prolongation
-  float start = 0, keep = 0, gain = 0;      // of the two steps of the smoother
+// z = M r, with a symmetric positive definite M that is close to the inverse of the matrix.
+struct NodeSolver::Preconditioner {
+  virtual ~Preconditioner() = default;
+  // size: the norm of r. It keeps the numbers inside near one. Collective for the team.
+  virtual void apply(const LineVector<double> &r, double size, LineVector<double> &z) = 0;
+};
+// A V cycle of the multigrid on the scaled residual, in numbers of type T.
+template <class T> struct NodeSolver::Multigrid : Preconditioner {
+  struct Level {
+    int rows = 0;                         // of this rank, rounded up to a multiple of 16
+    SlicedRows<T> matrix, prolongation;
+    SlicedRows<T> restriction;            // of the rows that this rank has on the next level
+    SharedVector<T> change;               // changes of the correction, for the products with the matrix
+    SharedVector<T> residual, coarse;     // for the restriction, and of the next level for the prolongation
+    T start = 0, keep = 0, gain = 0;      // of the two steps of the smoother
+  };
+  LineVector<double> scale;
+  LineVector<T> correction;
+  std::vector<Level> levels;
+  std::unique_ptr<NodeTeam> bottom;
+  DenseRows<T> inverse;
+  T *right = nullptr; // of the coarsest level, common to the ranks of bottom
+  int right_begin = 0;
+
+  Multigrid(NodeTeam &team, const GridHierarchy &hierarchy, Division division);
+  void apply(const LineVector<double> &r, double size, LineVector<double> &z) override;
+  void cycle(std::size_t level, T *correction);
+  void solve_coarsest(T *solution);
 };
 
 NodeSolver::NodeSolver(Mat matrix, Mat preconditioned, const std::vector<V3> &points, const Shape &shape) {
@@ -213,58 +242,28 @@ NodeSolver::NodeSolver(Mat matrix, Mat preconditioned, const std::vector<V3> &po
   if (team_) {
     auto &team = *team_;
     const int me = team.rank();
-    const auto rows_in = [&](const std::vector<int> &division) { return division[me + 1] - division[me]; };
     hierarchy.levels.resize(depth - 1);
-    std::vector<std::vector<int>> division; // of the rows of the levels
+    Division division;
     for (const auto &level : hierarchy.levels) {
       double entries = static_cast<double>(level.matrix.column.size());
       MPI_Bcast(&entries, 1, MPI_DOUBLE, 0, team.comm());
-      division.push_back(divide(work(level.matrix), division.empty() ? team.size() : workers(entries, team.size()), 1, team));
+      const int parts = division.levels.empty() ? team.size() : workers(entries, team.size());
+      division.levels.push_back(divide(work(level.matrix), parts, 1, team));
     }
     const std::vector<double> even(me == 0 ? sizes_.back() : 0, 1.);
     const int solvers = depth > 1 ? workers(double(sizes_.back()) * sizes_.back(), team.size()) : team.size();
-    const auto right = divide(even, solvers, 16, team);
-    division.push_back(depth > 1 ? divide(even, solvers, 1, team) : right);
+    division.right = divide(even, solvers, 16, team);
+    division.levels.push_back(depth > 1 ? divide(even, solvers, 1, team) : division.right);
 
-    rows_ = round_up(rows_in(division[0]));
-    auto part = hand_out(whole, division[0], team);
-    common_ = SharedVector<double>(team, division[0], part.column, 2);
+    const auto &finest = division.levels[0];
+    rows_ = round_up(finest[me + 1] - finest[me]);
+    auto part = hand_out(whole, finest, team);
+    common_ = SharedVector<double>(team, finest, part.column, 2);
     matrix_ = SlicedRows<double>(part);
-    for (auto *v : {&b_, &r_, &z_, &w_, &scale_}) v->assign(rows_, 0);
-    correction_.assign(rows_, 0);
-    const auto scale = hand_out(hierarchy.scale, division[0], team);
-    std::copy(scale.begin(), scale.end(), scale_.begin());
-    const auto owned = hand_out(order, division[0], team);
+    for (auto *v : {&b_, &r_, &z_, &w_}) v->assign(rows_, 0);
+    const auto owned = hand_out(order, finest, team);
     mine.assign(owned.begin(), owned.end());
 
-    for (int l = 0; l + 1 < depth; ++l) {
-      const auto &from = hierarchy.levels[l];
-      Level level;
-      level.rows = round_up(rows_in(division[l]));
-      part = hand_out(from.matrix, division[l], team);
-      level.change = SharedVector<float>(team, division[l], part.column, 5);
-      level.matrix = SlicedRows<float>(part);
-      part = hand_out(from.prolongation, division[l], team);
-      level.coarse = SharedVector<float>(team, division[l + 1], part.column, 1);
-      level.prolongation = SlicedRows<float>(part);
-      part = hand_out(me == 0 ? transposed(from.prolongation, sizes_[l + 1]) : SparseRows(),
-                      l + 2 < depth ? division[l + 1] : right, team);
-      level.residual = SharedVector<float>(team, division[l], part.column, 1);
-      level.restriction = SlicedRows<float>(part);
-      double eigenvalue = from.largest_eigenvalue;
-      MPI_Bcast(&eigenvalue, 1, MPI_DOUBLE, 0, team.comm());
-      // Chebyshev iteration of the first kind for the eigenvalues from 0.1 to 1.1 of the largest.
-      const double center = .6 * eigenvalue, radius = .5 * eigenvalue;
-      const double second = 1 / (2 * center / radius - radius / center);
-      level.start = static_cast<float>(1 / center);
-      level.keep = static_cast<float>(second * radius / center);
-      level.gain = static_cast<float>(2 * second / radius);
-      levels_.push_back(std::move(level));
-    }
-
-    MPI_Comm part_of_team;
-    const bool member = rows_in(right) > 0 || rows_in(division.back()) > 0;
-    MPI_Comm_split(team.comm(), member ? 0 : MPI_UNDEFINED, me, &part_of_team);
     auto &coarsest = hierarchy.coarsest;
     int entries = mpi_count(coarsest.column.size());
     MPI_Bcast(&entries, 1, MPI_INT, 0, team.comm());
@@ -274,18 +273,33 @@ NodeSolver::NodeSolver(Mat matrix, Mat preconditioned, const std::vector<V3> &po
     MPI_Bcast(coarsest.offset.data(), sizes_.back() + 1, MPI_INT, 0, team.comm());
     MPI_Bcast(coarsest.column.data(), entries, MPI_INT, 0, team.comm());
     MPI_Bcast(coarsest.value.data(), entries, MPI_DOUBLE, 0, team.comm());
+    const auto &last = division.levels.back();
+    const bool member = division.right[me + 1] > division.right[me] || last[me + 1] > last[me];
+    MPI_Comm part_of_team;
+    MPI_Comm_split(team.comm(), member ? 0 : MPI_UNDEFINED, me, &part_of_team);
+    // The largest sum over a row of the inverse bounds what it does to any residual, also to one that all
+    // unknowns of a large body share. It is at least 1 with a unit diagonal, and the level may have no row.
+    double largest = 1;
     if (member) {
-      bottom_ = std::make_unique<NodeTeam>(part_of_team);
+      division.bottom = std::make_unique<NodeTeam>(part_of_team);
       MPI_Comm_free(&part_of_team);
-      std::vector<int> first(bottom_->size() + 1, sizes_.back());
-      MPI_Allgather(&division.back()[me], 1, MPI_INT, first.data(), 1, MPI_INT, bottom_->comm());
-      inverse_ = invert(coarsest, first, *bottom_);
-      right_ = bottom_->allocate<float>(inverse_.stride);
-      right_begin_ = right[me];
-      std::fill(right_ + right_begin_, right_ + right_begin_ + round_up(rows_in(right)), 0.f);
-      bottom_->barrier();
+      std::vector<int> first(division.bottom->size() + 1, sizes_.back());
+      MPI_Allgather(&last[me], 1, MPI_INT, first.data(), 1, MPI_INT, division.bottom->comm());
+      division.inverse = invert(coarsest, first, *division.bottom);
+      const auto *row = division.inverse.value.data();
+      const auto add = [](double sum, double v) { return sum + std::abs(v); };
+      for (int i = 0; i < division.inverse.rows; ++i, row += division.inverse.stride)
+        largest = std::max(largest, std::accumulate(row, row + sizes_.back(), 0., add));
     }
+    MPI_Allreduce(MPI_IN_PLACE, &largest, 1, MPI_DOUBLE, MPI_MAX, team.comm());
+    amplification_ = hierarchy.growth * largest;
+    MPI_Bcast(&amplification_, 1, MPI_DOUBLE, 0, team.comm());
+    single_ = amplification_ <= shape.amplification;
+    if (single_) preconditioner_ = std::make_unique<Multigrid<float>>(team, hierarchy, std::move(division));
+    else preconditioner_ = std::make_unique<Multigrid<double>>(team, hierarchy, std::move(division));
   }
+  MPI_Bcast(&amplification_, 1, MPI_DOUBLE, 0, comm_);
+  single_ = amplification_ <= shape.amplification;
   const auto count = static_cast<PetscInt>(mine.size());
   PS_PETSC(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, count, b_.data(), &b_part_));
   PS_PETSC(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, count, team_ ? common_.own(1) : nullptr, &x_part_));
@@ -336,12 +350,16 @@ NodeSolver::Report NodeSolver::iterate(const Limits &limits) {
   double size = report.residual, step = 0, last = 0; // size: of the residual
   for (; size > limit; ++report.iterations) {
     require(report.iterations < limits.iterations,
-            "The Poisson solver has not converged in " + std::to_string(limits.iterations) + " iterations");
-    precondition(size);
+            "The Poisson solver has not converged in " + std::to_string(limits.iterations) +
+                " iterations. With -shared_memory_solver false PETSc solves");
+    preconditioner_->apply(r_, size, z_);
     // The direction is made conjugate to the last one with the residuals of both steps, because in
     // single precision the preconditioner is not exactly the same linear operator every time.
     std::array<double, 3> dots{dot_product(r, z, n), dot_product(w, z, n), dot_product(r, r, n)};
     team.sum(dots);
+    if (std::sqrt(dots[2]) <= limit) break; // the residual is below its estimate
+    require(dots[0] > 0, "The multigrid preconditioner of the Poisson matrix is not positive definite. "
+                         "With -shared_memory_solver false PETSc solves");
     const double turn = report.iterations ? -step * dots[1] / last : 0;
     last = dots[0];
     for (int i = 0; i < n; ++i) p[i] = z[i] + turn * p[i];
@@ -349,7 +367,7 @@ NodeSolver::Report NodeSolver::iterate(const Limits &limits) {
     multiply(matrix_, common_.data(0), w);
     std::array<double, 3> products{dot_product(p, w, n), dot_product(r, w, n), dot_product(w, w, n)};
     team.sum(products);
-    require(is_finite(products[0]) && products[0] > 0 && last > 0, "The Poisson matrix is not positive definite");
+    require(is_finite(products[0]) && products[0] > 0, "The Poisson matrix is not positive definite");
     step = last / products[0];
     for (int i = 0; i < n; ++i) {
       x[i] += step * p[i];
@@ -361,19 +379,63 @@ NodeSolver::Report NodeSolver::iterate(const Limits &limits) {
   find_residual();
   return report;
 }
-// z = M r. The multigrid works in single precision on the scaled residual; size keeps its values near one.
-void NodeSolver::precondition(double size) {
-  float *right = levels_.empty() ? right_ + right_begin_ : levels_[0].residual.own();
-  for (int i = 0; i < rows_; ++i) right[i] = static_cast<float>(scale_[i] * r_[i] / size);
-  if (levels_.empty()) solve_coarsest(correction_.data());
-  else cycle(0, correction_.data());
-  for (int i = 0; i < rows_; ++i) z_[i] = scale_[i] * size * correction_[i];
+
+template <class T>
+NodeSolver::Multigrid<T>::Multigrid(NodeTeam &team, const GridHierarchy &hierarchy, Division division)
+    : bottom(std::move(division.bottom)) {
+  const int me = team.rank(), depth = static_cast<int>(division.levels.size());
+  const auto rows_in = [&](const std::vector<int> &first) { return first[me + 1] - first[me]; };
+  scale = LineVector<double>(round_up(rows_in(division.levels[0])));
+  correction.resize(scale.size());
+  const auto own_scale = hand_out(hierarchy.scale, division.levels[0], team);
+  std::copy(own_scale.begin(), own_scale.end(), scale.begin());
+  for (int l = 0; l + 1 < depth; ++l) {
+    const auto &from = hierarchy.levels[l];
+    const auto &rows = division.levels[l], &next = division.levels[l + 1];
+    Level level;
+    level.rows = round_up(rows_in(rows));
+    auto part = hand_out(from.matrix, rows, team);
+    level.change = SharedVector<T>(team, rows, part.column, 5);
+    level.matrix = SlicedRows<T>(part);
+    part = hand_out(from.prolongation, rows, team);
+    level.coarse = SharedVector<T>(team, next, part.column, 1);
+    level.prolongation = SlicedRows<T>(part);
+    part = hand_out(me == 0 ? transposed(from.prolongation, next.back()) : SparseRows(), l + 2 < depth ? next : division.right, team);
+    level.residual = SharedVector<T>(team, rows, part.column, 1);
+    level.restriction = SlicedRows<T>(part);
+    double eigenvalue = from.largest_eigenvalue;
+    MPI_Bcast(&eigenvalue, 1, MPI_DOUBLE, 0, team.comm());
+    // Chebyshev iteration of the first kind for the eigenvalues from 0.1 to 1.1 of the largest.
+    const double center = .6 * eigenvalue, radius = .5 * eigenvalue;
+    const double second = 1 / (2 * center / radius - radius / center);
+    level.start = static_cast<T>(1 / center);
+    level.keep = static_cast<T>(second * radius / center);
+    level.gain = static_cast<T>(2 * second / radius);
+    levels.push_back(std::move(level));
+  }
+  if (!bottom) return;
+  inverse.rows = division.inverse.rows;
+  inverse.stride = division.inverse.stride;
+  inverse.value.assign(division.inverse.value.begin(), division.inverse.value.end());
+  right = bottom->allocate<T>(inverse.stride);
+  right_begin = division.right[me];
+  std::fill(right + right_begin, right + right_begin + round_up(rows_in(division.right)), T(0));
+  bottom->barrier();
 }
-// The correction for the residual of a level by a V cycle, with two steps of smoothing before and after.
-void NodeSolver::cycle(std::size_t l, float *correction) {
-  auto &level = levels_[l];
+template <class T>
+void NodeSolver::Multigrid<T>::apply(const LineVector<double> &r, double size, LineVector<double> &z) {
+  const int n = static_cast<int>(scale.size());
+  T *to = levels.empty() ? right + right_begin : levels[0].residual.own();
+  for (int i = 0; i < n; ++i) to[i] = static_cast<T>(scale[i] * r[i] / size);
+  if (levels.empty()) solve_coarsest(correction.data());
+  else cycle(0, correction.data());
+  for (int i = 0; i < n; ++i) z[i] = scale[i] * size * correction[i];
+}
+// The correction for the residual of a level, with two steps of smoothing before and after that of the next one.
+template <class T> void NodeSolver::Multigrid<T>::cycle(std::size_t l, T *correction) {
+  auto &level = levels[l];
   const int n = level.rows;
-  float *r = level.residual.own();
+  T *r = level.residual.own();
   // Brings the residual up to date with a change of the correction.
   const auto subtract = [&](int use) {
     level.change.exchange(use);
@@ -381,7 +443,7 @@ void NodeSolver::cycle(std::size_t l, float *correction) {
   };
   // Leaves the second change, use + 1, to be subtracted.
   const auto smooth = [&](int use) {
-    float *first = level.change.own(use), *second = level.change.own(use + 1);
+    T *first = level.change.own(use), *second = level.change.own(use + 1);
     for (int i = 0; i < n; ++i) {
       first[i] = level.start * r[i];
       correction[i] += first[i];
@@ -392,27 +454,27 @@ void NodeSolver::cycle(std::size_t l, float *correction) {
       correction[i] += second[i];
     }
   };
-  std::fill(correction, correction + n, 0.f);
+  std::fill(correction, correction + n, T(0));
   smooth(0);
   subtract(1);
   level.residual.exchange();
-  if (l + 1 < levels_.size()) {
-    multiply(level.restriction, level.residual.data(), levels_[l + 1].residual.own());
+  if (l + 1 < levels.size()) {
+    multiply(level.restriction, level.residual.data(), levels[l + 1].residual.own());
     cycle(l + 1, level.coarse.own());
   } else {
-    if (bottom_) multiply(level.restriction, level.residual.data(), right_ + right_begin_);
+    if (bottom) multiply(level.restriction, level.residual.data(), right + right_begin);
     solve_coarsest(level.coarse.own());
   }
   level.coarse.exchange();
-  float *change = level.change.own(2);
+  T *change = level.change.own(2);
   multiply(level.prolongation, level.coarse.data(), change);
   for (int i = 0; i < n; ++i) correction[i] += change[i];
   subtract(2);
   smooth(3);
 }
-void NodeSolver::solve_coarsest(float *solution) {
-  if (!bottom_) return;
-  bottom_->barrier();
-  multiply(inverse_, right_, solution);
+template <class T> void NodeSolver::Multigrid<T>::solve_coarsest(T *solution) {
+  if (!bottom) return;
+  bottom->barrier();
+  multiply(inverse, right, solution);
 }
 } // namespace ps

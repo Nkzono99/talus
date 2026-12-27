@@ -239,10 +239,10 @@ SOLVER = ("ksp_iterations", "poisson_relative_residual")  # depends on the parti
 
 
 def same_logs(whole, rest, exact, start=STOP, without=()):
-    """Without wall-clock columns. After a restart from the line of the restart itself, whose sums run over the particles in
-    another order."""
+    """Without wall-clock columns. From the line of the step start on, which is compared to round-off: after a restart
+    its sums run over the particles in another order."""
     def differ(x, y, step):
-        if x == y or (y is not None and not (exact and step > STOP) and abs(float(x) - float(y)) <= 1e-9 * (1 + abs(float(x)))):
+        if x == y or (y is not None and not (exact and step > start) and abs(float(x) - float(y)) <= 1e-9 * (1 + abs(float(x)))):
             return False
         return True
 
@@ -293,6 +293,11 @@ def check_row(row, run, directory, checks, ranks):
         same(whole, state(rest))
         same_logs(directory / "whole", rest, exact)
 
+    def scalar():
+        other = run([*arguments, "-particle_simd", "false"], directory / "scalar")
+        same(whole, state(other))
+        same_logs(directory / "whole", other, exact, start=0)
+
     def divided(name, **parallel):
         other = run(arguments, directory / name, **parallel)
         same_physics(whole, state(other))
@@ -301,7 +306,7 @@ def check_row(row, run, directory, checks, ranks):
     if "restart" in checks:
         attempt("restart", restart)
     if "scalar" in checks:
-        attempt("scalar", lambda: same(whole, state(run([*arguments, "-particle_simd", "false"], directory / "scalar"))))
+        attempt("scalar", scalar)
     if "threads" in checks:
         attempt("threads", lambda: divided("threads", threads=2))
     for count in ranks:
