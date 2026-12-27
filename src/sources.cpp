@@ -72,6 +72,46 @@ void ParticleSet::configure(Physics model) {
   configure_photo_shadowing(*this);
   sheath.reset();
   if (const int tag = physics.sheath_tag()) sheath = std::make_unique<OuterSheath>(*this, tag);
+  refresh_mesh();
+}
+void ParticleSet::refresh_mesh() {
+  tagged_cells.clear();
+  inflow.clear();
+  source_faces.clear();
+  source_flux.clear();
+  source_cells.clear();
+  for (const auto &s : physics.species) inflow.push_back(s.inflow());
+  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) {
+    const auto &c = mesh.cells[ci];
+    if (std::none_of(c.boundary.begin(), c.boundary.end(), [](int tag) { return tag > 0; })) continue;
+    tagged_cells.push_back(static_cast<int>(ci));
+    if (c.material != 1) continue;
+    const auto first = source_faces.size();
+    for (int face = 0; face < 4; ++face) {
+      const int tag = c.boundary[face];
+      if (tag <= 0 || tag == 40) continue;
+      const auto enters = [&](const Species &s) {
+        return std::find(s.inflow_tags.begin(), s.inflow_tags.end(), tag) != s.inflow_tags.end();
+      };
+      const auto law = physics.surface(tag);
+      const bool emits = law.photo_flux != 0 || law.thermal_flux != 0;
+      if (!emits && std::none_of(inflow.begin(), inflow.end(), enters)) continue;
+      SourceFace source{c.id, static_cast<int>(ci), face, tag, c.area(face), -1. * c.outward(face)};
+      for (const auto &s : inflow) source_flux.push_back(enters(s) ? incoming_flux(s, source.inward) : -1);
+      if (emits) {
+        const double magnitude = std::hypot(law.light_direction[0], law.light_direction[1], law.light_direction[2]);
+        V3 incident{};
+        if (magnitude > 0)
+          for (int k = 0; k < 3; ++k) incident[k] = law.light_direction[k] / magnitude;
+        const double light = magnitude == 0 ? 1 : std::max(0., dot(c.outward(face), incident));
+        const double lit = observables.faces[observables.index(c, face)].lit_fraction;
+        source.emission = {law.photo_flux * light * lit, law.thermal_flux};
+      }
+      source_faces.push_back(source);
+    }
+    if (source_faces.size() > first) source_cells.push_back(first);
+  }
+  source_cells.push_back(source_faces.size());
 }
 Particle ParticleSet::create_particle(int ci, int si, const V3 &x, const V3 &v, double weight) {
   const auto &s = physics.species.at(si);
@@ -199,109 +239,79 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
     SurfaceEvent kind;
     double charge = 0, energy = 0;
   };
-  struct SourceFace {
-    int cell = 0, face = 0;
-    std::vector<Birth> births;
-  };
-  std::vector<Species> inflow;
-  for (const auto &s : physics.species) inflow.push_back(s.inflow());
-  std::vector<std::size_t> face_offsets(mesh.cells.size() + 1);
-  parallel_for(mesh.cells.size(), [&](std::size_t ci) {
-    const auto &c = mesh.cells[ci];
-    if (c.material != 1) return;
-    for (int face = 0; face < 4; ++face)
-      if (c.boundary[face] > 0 && c.boundary[face] != 40)
-        ++face_offsets[ci + 1];
-  });
-  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) face_offsets[ci + 1] += face_offsets[ci];
-  std::vector<SourceFace> faces(face_offsets.back());
-  parallel_for(mesh.cells.size(), [&](std::size_t ci) {
-    const auto &c = mesh.cells[ci];
-    if (c.material != 1) return;
-    auto next = face_offsets[ci];
-    for (int face = 0; face < 4; ++face)
-      if (c.boundary[face] > 0 && c.boundary[face] != 40) {
-        faces[next].cell = static_cast<int>(ci);
-        faces[next++].face = face;
-      }
-  });
+  const auto ns = inflow.size();
+  std::vector<std::vector<Birth>> births(source_faces.size());
   // Only face-local samples are produced by workers. Streams are keyed by
   // (seed, global cell ID, face, step), never by a worker or traversal ordinal.
-  parallel_for(faces.size(), [&](std::size_t index) {
-    auto &source = faces[reverse_faces ? faces.size() - 1 - index : index];
+  parallel_for(source_faces.size(), [&](std::size_t index) {
+    const auto i = reverse_faces ? source_faces.size() - 1 - index : index;
+    const auto &source = source_faces[i];
     const auto &c = mesh.cells[source.cell];
-    const int face = source.face, tag = c.boundary[face];
-    const auto inward = -1. * c.outward(face);
-    auto rng = Random::source(physics.seed, c.id, face, step);
-    for (std::size_t si = 0; si < inflow.size(); ++si) {
+    const int face = source.face, tag = source.tag;
+    const auto &inward = source.inward;
+    auto rng = Random::source(physics.seed, source.cell_id, face, step);
+    for (std::size_t si = 0; si < ns; ++si) {
       const auto &s = inflow[si];
-      if (std::find(s.inflow_tags.begin(), s.inflow_tags.end(), tag) == s.inflow_tags.end())
-        continue;
+      const double flux = source_flux[i * ns + si];
+      if (flux < 0) continue;
       if (sheath && tag == sheath->tag() && sheath->supplies(static_cast<int>(si))) {
-        const auto count = stochastic_count(sheath->inflow_flux(static_cast<int>(si)) * c.area(face) * dt / s.macro_weight, rng);
+        const auto count = stochastic_count(sheath->inflow_flux(static_cast<int>(si)) * source.area * dt / s.macro_weight, rng);
         for (std::uint64_t j = 0; j < count; ++j) {
           const auto x = face_position(c, face, rng), v = sheath->inflow_velocity(static_cast<int>(si), inward, rng);
           const double remaining = dt * rng.uniform();
-          source.births.push_back({x, v, remaining, static_cast<int>(si), injected_event});
+          births[i].push_back({x, v, remaining, static_cast<int>(si), injected_event});
         }
         continue;
       }
       const auto feedback = reservoir_feedback.find({tag, static_cast<int>(si)});
       const double scale = feedback == reservoir_feedback.end() ? 1 : std::exp(feedback->second.log_scale);
-      const auto count = stochastic_count(scale * incoming_flux(s, inward) * c.area(face) * dt / s.macro_weight, rng);
+      const auto count = stochastic_count(scale * flux * source.area * dt / s.macro_weight, rng);
       for (std::uint64_t j = 0; j < count; ++j) {
         const auto x = face_position(c, face, rng), v = incoming_velocity(s, inward, rng);
-        source.births.push_back({x, v, dt * rng.uniform(), static_cast<int>(si), injected_event});
+        births[i].push_back({x, v, dt * rng.uniform(), static_cast<int>(si), injected_event});
       }
     }
-    const auto law = physics.surface(tag);
+    const auto entry = physics.surfaces.find(tag);
+    if (entry == physics.surfaces.end()) return;
+    const auto &law = entry->second;
     if (law.photo_flux == 0 && law.thermal_flux == 0) return;
-    auto s = physics.species.at(law.emitted_species);
-    s.drift = {};
-    const double magnitude = std::hypot(law.light_direction[0], law.light_direction[1], law.light_direction[2]);
-    V3 incident{};
-    if (magnitude > 0)
-      for (int k = 0; k < 3; ++k) incident[k] = law.light_direction[k] / magnitude;
-    const double light = magnitude == 0 ? 1 : std::max(0., dot(c.outward(face), incident));
-    const double lit = observables.faces.at(surface_key(c, face)).lit_fraction;
-    const std::array<double, 2> flux{law.photo_flux * light * lit, law.thermal_flux};
+    const auto &emitted_species = physics.species.at(law.emitted_species);
     const std::array<double, 2> temperature{law.photo_temperature, law.thermal_temperature};
     for (int kind = 0; kind < 2; ++kind) {
-      const auto count = stochastic_count(flux[kind] * c.area(face) * dt / s.macro_weight, rng);
+      const auto count = stochastic_count(source.emission[kind] * source.area * dt / emitted_species.macro_weight, rng);
+      if (count == 0) continue;
+      auto s = emitted_species;
+      s.drift = {};
       s.temperature = {temperature[kind], temperature[kind], temperature[kind]};
       for (std::uint64_t j = 0; j < count; ++j) {
         const auto x = face_position(c, face, rng);
         const double remaining = dt * rng.uniform();
         const auto v = incoming_velocity(s, inward, rng);
-        source.births.push_back({x, v, remaining, law.emitted_species, kind == 0 ? photo_event : thermal_event});
+        births[i].push_back({x, v, remaining, law.emitted_species, kind == 0 ? photo_event : thermal_event});
       }
     }
   }, 16);
-  std::vector<std::size_t> offsets(faces.size() + 1, particles.size());
-  for (std::size_t i = 0; i < faces.size(); ++i) {
-    require(faces[i].births.size() <= std::numeric_limits<std::size_t>::max() - offsets[i],
+  std::vector<std::size_t> offsets(source_faces.size() + 1, particles.size());
+  for (std::size_t i = 0; i < source_faces.size(); ++i) {
+    require(births[i].size() <= std::numeric_limits<std::size_t>::max() - offsets[i],
             "Source particle count overflow");
-    offsets[i + 1] = offsets[i] + faces[i].births.size();
+    offsets[i + 1] = offsets[i] + births[i].size();
   }
   particles.resize(offsets.back());
   // One worker owns all faces of a cell: ID counters and sheet/face ledgers
   // are disjoint. Destination prefixes preserve canonical particle order.
-  parallel_for(mesh.cells.size(), [&](std::size_t ci) {
-    for (auto face_index = face_offsets[ci]; face_index < face_offsets[ci + 1]; ++face_index) {
-      auto &source = faces[face_index];
-      const auto &c = mesh.cells[ci];
-      auto next = offsets[face_index];
-      for (auto &birth : source.births) {
+  parallel_for(source_cells.size() - 1, [&](std::size_t k) {
+    for (auto i = source_cells[k]; i < source_cells[k + 1]; ++i) {
+      const auto &source = source_faces[i];
+      auto next = offsets[i];
+      for (auto &birth : births[i]) {
         const auto &s = physics.species[birth.species];
         auto p = create_particle(source.cell, birth.species, birth.x, birth.v, s.macro_weight);
         birth.charge = charge(p) * p.weight;
         birth.energy = .5 * mass(p) * p.weight * dot(p.v, p.v);
-        if (birth.kind != injected_event) {
-          const auto tag = c.boundary[source.face];
-          if (!floating_charge.count(tag) && tag != 10 && tag != 11)
-            surface_transfer(source.cell, source.face, birth.x, -charge(p) * p.weight);
-        }
-        observables.record(c, source.face, birth.species, birth.kind, charge(p) * p.weight);
+        if (birth.kind != injected_event && !floating_charge.count(source.tag) && source.tag != 10 && source.tag != 11)
+          surface_transfer(source.cell, source.face, birth.x, -charge(p) * p.weight);
+        observables.record(mesh.cells[source.cell], source.face, birth.species, birth.kind, charge(p) * p.weight);
         prepare_birth(p, &field, physics.magnetic, charge_mass(p), birth.remaining);
         particles[next++] = p;
       }
@@ -310,9 +320,9 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
   // Preserve the original addition order of cancellation-sensitive scalar
   // ledgers. This small birth-record stream does not revisit resident particles;
   // construction, RNG setup, face ledgers and Boris updates ran in parallel.
-  for (const auto &source : faces) {
-    const auto tag = mesh.cells[source.cell].boundary[source.face];
-    for (const auto &birth : source.births) {
+  for (std::size_t i = 0; i < source_faces.size(); ++i) {
+    const auto tag = source_faces[i].tag;
+    for (const auto &birth : births[i]) {
       if (birth.kind == injected_event) {
         external_charge += birth.charge;
         external_energy += birth.energy;
@@ -330,7 +340,21 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
     }
   }
 }
-void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) {
+void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) { advance(field, dt, step, {}); }
+void ParticleSet::advance_and_deposit(Field &field, double dt, std::uint64_t step, std::vector<double> *moments) {
+  begin_deposit(field, moments);
+  std::size_t deposited = 0;
+  const auto deposit_new = [&]() {
+    add_deposit(field, deposited, moments);
+    deposited = particles.size();
+  };
+  // The control of the weights still changes the particles after the drift.
+  if (physics.weights.due(step)) advance(field, dt, step, {});
+  else advance(field, dt, step, deposit_new);
+  deposit_new();
+  end_deposit(field);
+}
+void ParticleSet::advance(const Field &field, double dt, std::uint64_t step, const std::function<void()> &at_rest) {
   require(is_finite(dt) && dt > 0, "Invalid timestep");
   const auto kick_count = particles.size();
   update_reservoirs(dt);
@@ -339,11 +363,16 @@ void ParticleSet::advance(const Field &field, double dt, std::uint64_t step) {
     const PhaseScope scope(Phase::sources);
     inject_sources(field, dt, step);
   }
-  drift(dt, true, &field, kick_count);
+  drift(dt, true, &field, kick_count, at_rest);
   const PhaseScope scope(Phase::weights);
   control_weights(field, dt, step);
 }
 std::array<double, 2> ParticleSet::finish_step(const Field &field) {
+  auto result = finish_step_share(field);
+  MPI_Allreduce(MPI_IN_PLACE, result.data(), 2, MPI_DOUBLE, MPI_SUM, mesh.comm);
+  return result;
+}
+std::array<double, 2> ParticleSet::finish_step_share(const Field &field) {
   const PhaseScope scope(Phase::kick);
   // Fixed blocks give the same reduction tree at every thread count. Return
   // values explicitly so callers cannot accidentally consume a stale cache
@@ -374,7 +403,6 @@ std::array<double, 2> ParticleSet::finish_step(const Field &field) {
   std::array<double, 2> result{};
   for (const auto &sum : sums)
     for (int i = 0; i < 2; ++i) result[i] += sum[i];
-  MPI_Allreduce(MPI_IN_PLACE, result.data(), 2, MPI_DOUBLE, MPI_SUM, mesh.comm);
   return result;
 }
 } // namespace ps

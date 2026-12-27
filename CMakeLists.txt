@@ -50,6 +50,7 @@ add_library(talus_core
   src/case.cpp
   src/case_builtin.cpp
   src/case_mesh.cpp
+  src/core_waker.cpp
   src/distributed_mesh.cpp
   src/exterior.cpp
   src/field.cpp
@@ -57,6 +58,9 @@ add_library(talus_core
   src/log_files.cpp
   src/mesh.cpp
   src/models.cpp
+  src/multigrid.cpp
+  src/node_solver.cpp
+  src/node_team.cpp
   src/options.cpp
   src/outer_sheath.cpp
   src/output.cpp
@@ -66,6 +70,7 @@ add_library(talus_core
   src/shadow.cpp
   src/slab_geometry.cpp
   src/sources.cpp
+  src/sparse_kernels.cpp
   src/state_file.cpp
   src/state_io.cpp
   src/surface.cpp
@@ -143,10 +148,11 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
 endif()
 # The vector kernels must round like the scalar code they replace. The loop vectorizer
 # has to leave them alone: icpx 2023.2 turned their row loads into gathers, at half the speed.
+set(_kernels src/particle_kernels.cpp src/sparse_kernels.cpp)
 if(CMAKE_CXX_COMPILER_ID MATCHES "IntelLLVM|Clang")
-  set_source_files_properties(src/particle_kernels.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fno-vectorize;-fno-slp-vectorize")
+  set_source_files_properties(${_kernels} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fno-vectorize;-fno-slp-vectorize")
 elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-  set_source_files_properties(src/particle_kernels.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fno-tree-vectorize")
+  set_source_files_properties(${_kernels} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fno-tree-vectorize")
 endif()
 if(TALUS_XHOST)
   if(NOT CMAKE_CXX_COMPILER_ID MATCHES "^Intel")
@@ -192,6 +198,11 @@ endif()
 add_executable(log_files_test tests/log_files_test.cpp)
 target_link_libraries(log_files_test PRIVATE talus_core)
 ps_check(log_files_test 1 1 FALSE $<TARGET_FILE:log_files_test>)
+add_executable(node_solver_test tests/node_solver_test.cpp)
+target_link_libraries(node_solver_test PRIVATE talus_core)
+foreach(ranks 1 2 4 7)
+  ps_check(node_solver_rank${ranks} ${ranks} 1 TRUE $<TARGET_FILE:node_solver_test>)
+endforeach()
 # Explicit two-rank stress harness; never allocate millions of records in CTest.
 add_executable(particle_transfer_test EXCLUDE_FROM_ALL tests/particle_transfer_test.cpp)
 target_link_libraries(particle_transfer_test PRIVATE talus_core)
@@ -225,6 +236,8 @@ ps_check(extensions_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_extensions)
 ps_check(floating_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_floating)
 ps_check(conduction_serial 1 1 TRUE $<TARGET_FILE:talus> -verify_conduction)
 ps_check(conduction_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_conduction)
+# On several ranks PETSc solves only on request.
+ps_check(conduction_petsc_mpi2 2 1 TRUE $<TARGET_FILE:talus> -verify_conduction -shared_memory_solver false)
 ps_check(hybrid_mpi2_omp4 2 4 TRUE $<TARGET_FILE:talus> -verify_hybrid)
 ps_check(defects_mpi2_omp4 2 4 TRUE $<TARGET_FILE:talus> -verify_defects)
 ps_check(io_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_io)
@@ -241,7 +254,7 @@ ps_check(averages_python 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/
 set_tests_properties(averages_python PROPERTIES DEPENDS "averages_serial;averages_mpi4")
 # A whole run from its case file: units, the values of a part, the step, the charging factor and repartitions.
 ps_check(leaky_ground 2 1 TRUE $<TARGET_FILE:talus> -case "${CMAKE_SOURCE_DIR}/cases/leaky_ground.toml"
-  -balance_every 20 -balance_threshold 1 -balance_min_improvement 0 -output run)
+  -balance_every 20 -balance_measured false -balance_threshold 1 -balance_min_improvement 0 -output run)
 ps_check(leaky_ground_python 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/python/check_leaky_ground.py"
   "${CMAKE_SOURCE_DIR}/cases/leaky_ground.toml" "${CMAKE_BINARY_DIR}/checks/leaky_ground/run")
 set_tests_properties(leaky_ground_python PROPERTIES DEPENDS leaky_ground)
@@ -250,7 +263,7 @@ foreach(kind geometry terrain shapes sheath_reservoir)
   ps_check(python_${kind} 1 1 FALSE "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_SOURCE_DIR}/tests" -p "test_${kind}.py" -v)
 endforeach()
-ps_check(command_line 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/command_line.py"
+ps_check(command_line 2 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/command_line.py"
   --talus $<TARGET_FILE:talus> --mpiexec "${MPIEXEC_EXECUTABLE}")
 # The program itself, over combinations of features: a restart, the scalar code, threads and ranks must agree.
 ps_check(feature_matrix 4 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/feature_matrix.py"

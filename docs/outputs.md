@@ -28,8 +28,14 @@
 ### CSV の書き出し
 
 CSV は rank 0 の裏のスレッドが書き、計算はディスクを待たない（共有ディスクの書き込みは数秒止まることがある）。
-行は step ごとに渡し、ディスクが応えればすぐ、混んでいれば後でまとめて file に入る。state を書く前と計算の終わりには、それまでの行を書き終えるのを待つ。
+1 つの step の行は、全 rank の値が揃う次の step の終わりに渡し、ディスクが応えればすぐ、混んでいれば後でまとめて file に入る。
+state を書く前と計算の終わりには、それまでの行を書き終えるのを待つ。計算が誤りで止まったときは、最後に終えた step の行が無い。
 書き込みに失敗すると、file 名を出して止まる。
+
+### load_balance.csv
+
+担当を調べるたびに 1 行。`work_before` と `work_after` は、最も忙しい rank の仕事と平均の比で、`particles_*` は粒子数の比である。
+仕事は、計算の途中では前に調べてから働いた時間、最初の行と `balance.measured = false` では見積もった仕事量で、移した後の値は見込みである。
 
 ## sheath.csv
 
@@ -66,7 +72,7 @@ CSV は rank 0 の裏のスレッドが書き、計算はディスクを待た�
 | `kinetic_energy`、`field_energy` | 粒子の運動エネルギー、場のエネルギー |
 | `absorbed_kinetic_energy`、`external_energy`、`emitted_energy`、`reflection_heat` | 吸収、流出入、放出、反射の損失の累積 |
 | `ksp_iterations`、`poisson_relative_residual` | Poisson の反復の回数と、解いた後に測った残差 |
-| `solve_seconds`、`drift_seconds` | 電荷の割り付けと Poisson、流入・放出と粒子の移動にかかった時間 |
+| `solve_seconds`、`drift_seconds` | Poisson にかかった時間と、流入・放出、粒子の移動、電荷の割り付けにかかった時間。最も長い rank の値 |
 | `surface_hops`、`surface_slides`、`sliding_heat` | 電場で壁に引き戻された粒子の回数と、失ったエネルギー（[design.md](design.md#壁に引き戻される粒子)） |
 | `floating_<タグ>_charge`、`floating_<タグ>_potential` | 浮遊導体ごとの電荷と電位 |
 | `weight_*` | 粒子の分割と併合（[weight_control.md](weight_control.md)） |

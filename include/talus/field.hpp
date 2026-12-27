@@ -1,5 +1,6 @@
 #pragma once
 #include "mesh.hpp"
+#include "node_solver.hpp"
 #include <functional>
 #include <memory>
 
@@ -32,6 +33,8 @@ public:
   MatNullSpace nullspace = nullptr;
   VecScatter scatter = nullptr;
   KSP ksp = nullptr;
+  // Solves in place of ksp when several ranks would run the default conjugate gradients with GAMG.
+  std::unique_ptr<NodeSolver> node_solver;
   // Geometric vectors remain unmerged for output and consistent nodal fluxes.
   // P expands one algebraic unknown per conductor to its geometric nodes.
   Mat prolongation = nullptr;
@@ -46,6 +49,7 @@ public:
   std::vector<double> potential;
   // Element volume RHS, before surface-sheet loads. Used only by diagnostics.
   std::vector<std::array<double, 4>> plasma_load;
+  std::vector<std::array<double, 4>> cell_load; // workspace of a deposition: with the surface charge
   std::vector<PetscInt> fixed;
   double eps_solid;
   std::vector<double> permittivity; // by volume tag
@@ -71,8 +75,9 @@ public:
   // Sum elements in cell order at each owned/ghost node, without atomics.
   void add_cell_loads(const std::vector<std::array<double, 4>> &loads);
   void assemble_load();
-  void setup_solver();
+  void setup_solver(); // collective; the first solve does it at the latest
   void solve();
+  std::string solver_name() const;
   // Rebind the local gather after repartition, retaining matrix, KSP and global phi.
   void refresh_mesh();
   void gather();
@@ -82,16 +87,36 @@ public:
   std::map<int, double> conduct(std::vector<std::array<std::array<double, 4>, 4>> &surface);
   double conducted_charge() const; // this rank's share
   std::vector<double> local_values(Vec nodal) const; // at this rank's nodes, including ghosts
+  // Turns the share that this rank has in a value at each of its nodes into the sum over all ranks and over the
+  // periodic images of the node. Collective.
+  void add_shares(std::vector<double> &nodal) const;
+  // By local node: the first one with the same row, that is the node itself or a periodic image. Shares that are
+  // added there keep the order of the cells.
+  std::vector<int> first_image;
   PetscInt dof(PetscInt geometric) const;
   void restore_potential();
+  // Energy of the field and charge of the right-hand side. The shares of the ranks add up to them,
+  // the energy outside of the mesh aside.
   double energy() const;
+  double energy_share() const;
+  double exterior_energy() const; // the same on every rank
   double load_sum() const;
+  double load_share() const;
   // Potential of options.plane_tag for the following solves.
   void set_plane_potential(double value);
   // Integral of the outward normal field over that plane, from the nodal balance of the last
   // solve: the charge next to the plane is included, so no extrapolation is needed. Collective.
   double plane_flux() const;
 private:
+  bool solver_ready = false;
+  std::vector<V3> solver_points; // of the owned rows, until the solver is ready
+  // The part of Cell that the electric field and its energy need in every step.
+  struct GradientCell {
+    std::array<int, 4> node{};
+    std::array<V3, 4> grad{};
+    double energy_weight = 0; // half the permittivity times the volume
+  };
+  std::vector<GradientCell> gradient_cells;
   std::vector<PetscInt> plane_nodes; // sorted geometric ids of the whole plane
   std::vector<std::size_t> plane_entries; // 4 * cell + corner of the local cells that touch it
   std::vector<PetscInt> plane_owned;

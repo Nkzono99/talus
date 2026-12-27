@@ -1,10 +1,10 @@
 #include "talus/surface.hpp"
 #include "talus/distributed.hpp"
 #include "talus/particles.hpp"
+#include "talus/phases.hpp"
 #include <algorithm>
 #include <iomanip>
 #include <set>
-#include <type_traits>
 
 namespace ps {
 void SurfaceOptions::validate() const {
@@ -20,26 +20,18 @@ bool observable_face(const Cell &c, int face) {
          valid_floating_tag(c.boundary[face]);
 }
 namespace {
-// Assemble a node sum and gather only this rank's local nodes, including ghosts.
-// Reuse the field's communication pattern; never change phi or the pusher E.
+// Sums over the cells around every local node, whichever ranks the cells are on.
 template <class F> std::vector<double> node_sum(const Field &field, F contribution,
                                                const std::vector<std::size_t> *stencil = nullptr) {
-  Vec sum;
-  PS_PETSC(VecDuplicate(field.phi, &sum));
-  PS_PETSC(VecSet(sum, 0));
+  std::vector<double> sum(field.mesh.nodes.size());
   const auto count = stencil ? stencil->size() : field.mesh.cells.size();
   for (std::size_t i = 0; i < count; ++i) {
     const auto ci = stencil ? (*stencil)[i] : i;
-    const auto &c = field.mesh.cells[ci];
     const auto values = contribution(ci);
-    if (std::all_of(values.begin(), values.end(), [](double x) { return x == 0; })) continue;
-    PS_PETSC(VecSetValues(sum, 4, c.gid.data(), values.data(), ADD_VALUES));
+    for (int k = 0; k < 4; ++k) sum[field.first_image[field.mesh.cells[ci].node[k]]] += values[k];
   }
-  PS_PETSC(VecAssemblyBegin(sum));
-  PS_PETSC(VecAssemblyEnd(sum));
-  auto result = field.local_values(sum);
-  PS_PETSC(VecDestroy(&sum));
-  return result;
+  field.add_shares(sum);
+  return sum;
 }
 }
 SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, bool filter,
@@ -59,6 +51,7 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
   if (field.neutralizing_charge != 0) {
     double volume = 0;
     for (const auto &c : mesh.cells) volume += c.volume;
+    const PhaseScope scope(Phase::assemble);
     background_density = field.neutralizing_charge / global_sum(volume, mesh.comm);
   }
   result.flux = node_sum(field, [&](std::size_t ci) {
@@ -153,28 +146,59 @@ double face_sigma(const Mesh &mesh, const SurfaceFields &values, int ci, int fac
     if (i != face) result += sigma[mesh.cells[ci].node[i]] / 3;
   return result;
 }
+void SurfaceObservables::set_slots(const Mesh &mesh, PetscInt first) {
+  first_cell = first;
+  slots.assign(mesh.cells.size(), {-1, -1, -1, -1});
+  for (std::size_t i = 0; i < faces.size(); ++i) slots.at(faces[i].cell)[faces[i].face] = static_cast<int>(i);
+}
 void SurfaceObservables::configure(const Mesh &mesh, std::size_t species) {
   options.validate();
   species_count = species;
   window_start = std::max(0., options.average_start);
-  for (const auto &c : mesh.cells)
-    for (int f = 0; f < 4; ++f)
-      if (observable_face(c, f)) faces[surface_key(c, f)].species.resize(species);
+  faces.clear();
+  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci)
+    for (int f = 0; f < 4; ++f) {
+      const auto &c = mesh.cells[ci];
+      if (observable_face(c, f)) faces.push_back({surface_key(c, f), static_cast<int>(ci), f, c.boundary[f]});
+    }
+  mpi_count(faces.size());
+  set_slots(mesh, mesh.cell_offsets[mesh.rank]);
+  total.assign(faces.size() * species, {});
+  step.assign(faces.size() * species, {});
+  window.assign(faces.size() * species, {});
+  touched.assign(faces.size(), 0);
+  std::set<int> local;
+  for (const auto &face : faces) local.insert(face.tag);
+  tags = allgather_records(std::vector<int>(local.begin(), local.end()), mesh.comm);
+  std::sort(tags.begin(), tags.end());
+  tags.erase(std::unique(tags.begin(), tags.end()), tags.end());
+}
+std::size_t SurfaceObservables::index(const Cell &c, int face) const {
+  const int slot = slots.at(c.order - first_cell).at(face);
+  require(slot >= 0, "The face of a cell is not observable");
+  return slot;
 }
 void SurfaceObservables::record(const Cell &c, int face, int species, SurfaceEvent event, double q) {
   if (species_count == 0) return; // Unconfigured single-particle verification helpers.
-  auto &ledger = faces.at(surface_key(c, face)).species.at(species);
+  require(species >= 0 && static_cast<std::size_t>(species) < species_count, "Invalid species of a surface event");
+  const auto i = index(c, face), j = row(i, species);
+  touched[i] = 1;
+  auto &ledger = total[j];
   ++ledger.count[event];
-  ++ledger.step_count[event];
   ledger.charge[event] += q;
-  ledger.step_charge[event] += q;
+  auto &present = step[j];
+  ++present.count[event];
+  present.charge[event] += q;
 }
 void SurfaceObservables::begin_step() {
-  for (auto &entry : faces)
-    for (auto &s : entry.second.species) {
-      s.step_count = {};
-      s.step_charge = {};
-    }
+  for (std::size_t i = 0; i < faces.size(); ++i)
+    if (touched[i]) std::fill_n(step.begin() + row(i, 0), species_count, FaceEvents{});
+  std::fill(touched.begin(), touched.end(), 0);
+}
+void SurfaceObservables::clear_window() {
+  duration = 0;
+  for (auto &face : faces) face.integral = {};
+  std::fill(window.begin(), window.end(), FaceWindow{});
 }
 void SurfaceObservables::override_options(SurfaceOptions next, double time) {
   next.validate();
@@ -183,11 +207,7 @@ void SurfaceObservables::override_options(SurfaceOptions next, double time) {
     // History cannot be reconstructed from a checkpoint. Keep all event ledgers,
     // but start fresh integrals at the later of restart and requested start.
     window_start = std::max(time, std::max(0., next.average_start));
-    duration = 0;
-    for (auto &entry : faces) {
-      entry.second.integral = {};
-      for (auto &s : entry.second.species) s.absorbed = s.emitted = 0;
-    }
+    clear_window();
   }
   options = next;
 }
@@ -206,105 +226,90 @@ void SurfaceObservables::sample(const Field &field, const ParticleSet &p, double
   }
   if (start > window_start) {
     window_start = start;
-    duration = 0;
-    for (auto &entry : faces) {
-      entry.second.integral = {};
-      for (auto &s : entry.second.species) s.absorbed = s.emitted = 0;
-    }
+    clear_window();
   }
   const double overlap = std::min(dt, std::max(0., end - std::max(start, window_start)));
   duration += overlap;
-  SurfaceFields values;
-  if (averaging) values = surface_fields(field, p, options.filter);
-  for (auto &entry : faces) {
-    const int ci = static_cast<int>(entry.first / 4 - field.mesh.cell_offsets[field.mesh.rank]);
-    const int face = entry.first % 4;
-    if (averaging) {
-      const auto current = face_fields(field, values, ci, face);
-      for (int i = 0; i < 4; ++i) entry.second.integral[i] += overlap * current[i];
+  if (averaging) {
+    const auto values = surface_fields(field, p, options.filter);
+    for (auto &face : faces) {
+      const auto current = face_fields(field, values, face.cell, face.face);
+      for (int i = 0; i < 4; ++i) face.integral[i] += overlap * current[i];
     }
-    for (auto &s : entry.second.species) {
-      s.absorbed += overlap / dt * s.step_charge[absorbed_event];
-      s.emitted += overlap / dt * (s.step_charge[secondary_event] + s.step_charge[photo_event] +
-                                  s.step_charge[thermal_event]);
+  }
+  for (std::size_t i = 0; i < faces.size(); ++i) {
+    if (!touched[i]) continue;
+    for (auto j = row(i, 0); j < row(i + 1, 0); ++j) {
+      const auto &charge = step[j].charge;
+      window[j].absorbed += overlap / dt * charge[absorbed_event];
+      window[j].emitted +=
+          overlap / dt * (charge[secondary_event] + charge[photo_event] + charge[thermal_event]);
     }
   }
 }
 void SurfaceObservables::redistribute(const Mesh &mesh, const std::vector<PetscInt> &cuts) {
-  struct Wire {
-    std::uint64_t key;
-    std::size_t species;
-    SpeciesLedger ledger;
-    std::array<double, 4> integral;
-    double lit_fraction;
+  struct Events {
+    FaceEvents total, step;
+    FaceWindow window;
   };
-  static_assert(std::is_trivially_copyable_v<Wire>);
-  std::vector<std::vector<Wire>> outgoing(mesh.size);
-  for (const auto &e : faces) {
-    const auto order = e.first / 4;
+  // Old and new ownership are contiguous Morton intervals: records that arrive in the order of
+  // their ranks are in the order of the keys again.
+  std::vector<std::vector<FaceObservable>> outgoing(mesh.size);
+  std::vector<std::vector<Events>> outgoing_events(mesh.size);
+  for (std::size_t i = 0; i < faces.size(); ++i) {
+    const auto order = static_cast<PetscInt>(faces[i].key / 4);
     const int rank = std::upper_bound(cuts.begin(), cuts.end(), order) - cuts.begin() - 1;
-    for (std::size_t si = 0; si < species_count; ++si)
-      outgoing[rank].push_back({e.first, si, e.second.species[si], e.second.integral, e.second.lit_fraction});
+    outgoing[rank].push_back(faces[i]);
+    for (auto j = row(i, 0); j < row(i + 1, 0); ++j)
+      outgoing_events[rank].push_back({total[j], step[j], window[j]});
   }
-  const auto receive = exchange_records(std::move(outgoing), mesh.comm);
-  faces.clear();
-  for (const auto &w : receive) {
-    auto &face = faces[w.key];
-    face.species.resize(species_count);
-    face.species.at(w.species) = w.ledger;
-    face.integral = w.integral;
-    face.lit_fraction = w.lit_fraction;
+  faces = exchange_records(std::move(outgoing), mesh.comm);
+  const auto events = exchange_records(std::move(outgoing_events), mesh.comm);
+  require(events.size() == faces.size() * species_count, "Lost surface events");
+  for (auto &face : faces) face.cell = static_cast<int>(static_cast<PetscInt>(face.key / 4) - cuts[mesh.rank]);
+  set_slots(mesh, cuts[mesh.rank]);
+  total.resize(events.size());
+  step.resize(events.size());
+  window.resize(events.size());
+  touched.assign(faces.size(), 1);
+  for (std::size_t j = 0; j < events.size(); ++j) {
+    total[j] = events[j].total;
+    step[j] = events[j].step;
+    window[j] = events[j].window;
   }
 }
-void SurfaceObservables::csv(const Mesh &mesh, std::ostream &out, int step, double time, bool header) const {
-  std::set<int> local_tags;
-  for (const auto &c : mesh.cells)
-    for (int f = 0; f < 4; ++f)
-      if (observable_face(c, f)) local_tags.insert(c.boundary[f]);
-  std::vector<int> local(local_tags.begin(), local_tags.end()), counts(mesh.size), offsets(mesh.size);
-  const int n = mpi_count(local.size());
-  MPI_Allgather(&n, 1, MPI_INT, counts.data(), 1, MPI_INT, mesh.comm);
-  int total = 0;
-  for (int r = 0; r < mesh.size; ++r) { offsets[r] = total; total += counts[r]; }
-  std::vector<int> all(total);
-  MPI_Allgatherv(local.data(), n, MPI_INT, all.data(), counts.data(), offsets.data(), MPI_INT, mesh.comm);
-  std::set<int> tags(all.begin(), all.end());
-  if (header && mesh.rank == 0) {
-    out << "step,time,tag,species,history_complete";
-    for (const auto *name : surface_event_names)
-      out << ',' << name << "_count," << name << "_charge," << name << "_count_total,"
-          << name << "_charge_total";
-    out << '\n';
-  }
-  for (int tag : tags) {
-    const auto width = species_count * surface_event_count * 2;
-    std::vector<std::uint64_t> count(width);
-    std::vector<double> charge(width);
-    for (const auto &e : faces) {
-      const auto &c = mesh.cells.at(e.first / 4 - mesh.cell_offsets[mesh.rank]);
-      if (c.boundary[e.first % 4] != tag) continue;
-      for (std::size_t s = 0; s < species_count; ++s)
-        for (int k = 0; k < surface_event_count; ++k) {
-          const auto j = 2 * (s * surface_event_count + k);
-          count[j] += e.second.species[s].step_count[k];
-          count[j + 1] += e.second.species[s].count[k];
-          charge[j] += e.second.species[s].step_charge[k];
-          charge[j + 1] += e.second.species[s].charge[k];
+void SurfaceObservables::add_sums(double *sums) const {
+  for (std::size_t i = 0; i < faces.size(); ++i) {
+    const auto position = std::lower_bound(tags.begin(), tags.end(), faces[i].tag) - tags.begin();
+    auto *out = sums + position * species_count * surface_event_count * 4;
+    for (auto j = row(i, 0); j < row(i + 1, 0); ++j)
+      for (int k = 0; k < surface_event_count; ++k, out += 4) {
+        if (touched[i]) {
+          out[0] += static_cast<double>(step[j].count[k]);
+          out[1] += step[j].charge[k];
         }
-    }
-    MPI_Allreduce(MPI_IN_PLACE, count.data(), mpi_count(width), MPI_UINT64_T, MPI_SUM, mesh.comm);
-    MPI_Allreduce(MPI_IN_PLACE, charge.data(), mpi_count(width), MPI_DOUBLE, MPI_SUM, mesh.comm);
-    if (mesh.rank == 0)
-      for (std::size_t s = 0; s < species_count; ++s) {
-        out << std::setprecision(17) << step << ',' << time << ',' << tag << ',' << s << ','
-            << history_complete;
-        for (int k = 0; k < surface_event_count; ++k) {
-          const auto j = 2 * (s * surface_event_count + k);
-          out << ',' << count[j] << ',' << charge[j] << ',' << count[j + 1] << ',' << charge[j + 1];
-        }
-        out << '\n';
+        out[2] += static_cast<double>(total[j].count[k]);
+        out[3] += total[j].charge[k];
       }
   }
-  if (mesh.rank == 0) { out.flush(); require(bool(out), "Surface CSV write failed"); }
+}
+void SurfaceObservables::csv_header(std::ostream &out) const {
+  out << "step,time,tag,species,history_complete";
+  for (const auto *name : surface_event_names)
+    out << ',' << name << "_count," << name << "_charge," << name << "_count_total,"
+        << name << "_charge_total";
+  out << '\n';
+}
+void SurfaceObservables::csv(std::ostream &out, int step, double time, const double *sums) const {
+  out << std::setprecision(17);
+  for (int tag : tags)
+    for (std::size_t s = 0; s < species_count; ++s) {
+      out << step << ',' << time << ',' << tag << ',' << s << ',' << history_complete;
+      for (int k = 0; k < surface_event_count; ++k, sums += 4)
+        out << ',' << static_cast<std::uint64_t>(sums[0]) << ',' << sums[1] << ','
+            << static_cast<std::uint64_t>(sums[2]) << ',' << sums[3];
+      out << '\n';
+    }
+  require(bool(out), "Surface CSV write failed");
 }
 } // namespace ps

@@ -38,6 +38,7 @@ struct WeightControl {
   int every = 1, max_ppc = 32;
   std::vector<double> reference_density; // Empty: species density. One value or one per species.
   std::vector<int> surface_tags; // Empty: all plasma cells; otherwise center-to-triangle distance.
+  bool due(std::uint64_t step) const { return mode != "none" && step % every == 0; }
   void validate(const std::vector<Species> &) const;
 };
 // Coupling of the outer_sheath reservoir to a one-dimensional sheath above it (outer_sheath.hpp).

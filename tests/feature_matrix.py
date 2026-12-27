@@ -235,12 +235,14 @@ def same_physics(a, b, tolerance=1e-10):
 
 
 TIMES = re.compile(r"seconds$")
+SOLVER = ("ksp_iterations", "poisson_relative_residual")  # depends on the partition
 
 
-def same_logs(whole, rest, exact):
-    """From the line of the restart itself, whose sums run over the particles in another order. Without wall-clock columns."""
+def same_logs(whole, rest, exact, start=STOP, without=()):
+    """Without wall-clock columns. From the line of the step start on, which is compared to round-off: after a restart
+    its sums run over the particles in another order."""
     def differ(x, y, step):
-        if x == y or (y is not None and not (exact and step > STOP) and abs(float(x) - float(y)) <= 1e-9 * (1 + abs(float(x)))):
+        if x == y or (y is not None and not (exact and step > start) and abs(float(x) - float(y)) <= 1e-9 * (1 + abs(float(x)))):
             return False
         return True
 
@@ -250,8 +252,8 @@ def same_logs(whole, rest, exact):
         tables = []
         for directory in (whole, rest):
             with open(directory / path.name, newline="") as handle:
-                tables.append([{k: v for k, v in line.items() if not TIMES.search(k)} for line in csv.DictReader(handle)
-                               if int(line["step"]) >= STOP])
+                tables.append([{k: v for k, v in line.items() if not TIMES.search(k) and k not in without}
+                               for line in csv.DictReader(handle) if int(line["step"]) >= start])
         if not tables[0] and not tables[1]:  # a domain without surfaces
             continue
         assert len(tables[0]) == len(tables[1]), f"{path.name}: {len(tables[0])} and {len(tables[1])} lines"
@@ -291,14 +293,24 @@ def check_row(row, run, directory, checks, ranks):
         same(whole, state(rest))
         same_logs(directory / "whole", rest, exact)
 
+    def scalar():
+        other = run([*arguments, "-particle_simd", "false"], directory / "scalar")
+        same(whole, state(other))
+        same_logs(directory / "whole", other, exact, start=0)
+
+    def divided(name, **parallel):
+        other = run(arguments, directory / name, **parallel)
+        same_physics(whole, state(other))
+        same_logs(directory / "whole", other, False, start=0, without=SOLVER)
+
     if "restart" in checks:
         attempt("restart", restart)
     if "scalar" in checks:
-        attempt("scalar", lambda: same(whole, state(run([*arguments, "-particle_simd", "false"], directory / "scalar"))))
+        attempt("scalar", scalar)
     if "threads" in checks:
-        attempt("threads", lambda: same_physics(whole, state(run(arguments, directory / "threads", threads=2))))
+        attempt("threads", lambda: divided("threads", threads=2))
     for count in ranks:
-        attempt(f"{count} ranks", lambda: same_physics(whole, state(run(arguments, directory / f"ranks{count}", ranks=count))))
+        attempt(f"{count} ranks", lambda: divided(f"ranks{count}", ranks=count))
     return failures
 
 

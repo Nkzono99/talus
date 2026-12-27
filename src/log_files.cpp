@@ -1,7 +1,5 @@
 #include "talus/log_files.hpp"
-#include "talus/mesh.hpp"
-#include <signal.h>
-#include <system_error>
+#include "talus/parallel.hpp"
 #include <utility>
 
 namespace ps {
@@ -21,24 +19,16 @@ void LogFiles::hand_over() {
   }
   if (!started) {
     started = true;
-    // Signals stay with the threads of the simulation.
-    sigset_t all, previous;
-    sigfillset(&all);
-    pthread_sigmask(SIG_SETMASK, &all, &previous);
-    try {
-      writer = std::thread([this] {
-        std::unique_lock<std::mutex> lock(mutex);
-        while (true) {
-          work.wait(lock, [&] { return requested || stop; });
-          if (!requested) return;
-          write(lock);
-          idle.notify_all();
-        }
-      });
-    } catch (const std::system_error &) {
-      // Without a thread the caller writes the lines itself.
-    }
-    pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+    // Without a thread the caller writes the lines itself.
+    writer = background_thread([this] {
+      std::unique_lock<std::mutex> lock(mutex);
+      while (true) {
+        work.wait(lock, [&] { return requested || stop; });
+        if (!requested) return;
+        write(lock);
+        idle.notify_all();
+      }
+    });
   }
   requested = true;
 }

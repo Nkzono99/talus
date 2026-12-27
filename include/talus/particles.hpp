@@ -46,6 +46,14 @@ struct ReservoirLayer {
     return c.material == 1 && distance >= offset && distance < offset + width;
   }
 };
+// A face through which particles enter, or that emits them, with the constant factors of its sources.
+struct SourceFace {
+  PetscInt cell_id = 0; // Cell::id, the key of its random stream
+  int cell = 0, face = 0, tag = 0;
+  double area = 0;
+  V3 inward{};
+  std::array<double, 2> emission{}; // flux of photoelectrons and of thermal electrons
+};
 // The plane formed by all faces of an open tag; fails unless they are coplanar exterior plasma faces.
 struct OpenPlane {
   V3 point{}, outward{};
@@ -56,7 +64,8 @@ struct ParticleSet {
   std::vector<Particle> particles;
   // Reused by stable parallel drift compaction; transient, never checkpointed.
   std::vector<Particle> drift_buffer;
-  RecordExchange<Flight> outgoing; // migrants queued in drift; empty outside it
+  // Migrants queued in drift, each followed by its wall state if it has one; empty outside it.
+  NeighborExchange<Flight> outgoing;
   std::vector<CellSurface> surface;
   std::vector<std::uint64_t> birth_counter;
   std::vector<unsigned char> weight_selected;
@@ -75,6 +84,12 @@ struct ParticleSet {
   std::map<int, ReservoirLayer> reservoir_layers;
   std::unique_ptr<OuterSheath> sheath; // set by configure when a reservoir is an outer_sheath
   SurfaceObservables observables;
+  // Derived from the mesh and the physics by refresh_mesh, not checkpoint state.
+  std::vector<int> tagged_cells;         // cells with a tagged face; the others carry no surface charge
+  std::vector<Species> inflow;           // the species as they enter the plasma
+  std::vector<SourceFace> source_faces;  // in the order of the cells
+  std::vector<double> source_flux;       // by face and species; negative where the species does not enter
+  std::vector<std::size_t> source_cells; // the first source face of each cell that has any, and the end
   ExponentialAverages averages;
   ChargeSum electrode_charge, external_charge;
   double absorbed_energy = 0, external_energy = 0, emitted_energy = 0, reflection_heat = 0;
@@ -82,10 +97,14 @@ struct ParticleSet {
   std::uint64_t dielectric_hits = 0, electrode_hits = 0, migrations = 0;
   std::uint64_t injected = 0, emitted = 0, escaped = 0, reflected = 0;
   std::uint64_t surface_hops = 0, surface_slides = 0;
-  std::uint64_t exchange_rounds = 0; // collective migration rounds of this run, not restart state
+  std::uint64_t exchange_rounds = 0; // migration rounds of this run, not restart state
   std::size_t peak_wall_records = 0; // transient capacity high-water mark, not restart state
   explicit ParticleSet(const Mesh &m)
-      : mesh(m), surface(m.cells.size()), birth_counter(m.cells.size()) {}
+      : mesh(m), surface(m.cells.size()), birth_counter(m.cells.size()) {
+    refresh_mesh();
+  }
+  // After a change of the mesh partition; configure calls it for a change of the physics.
+  void refresh_mesh();
   void initialize(int ppc, double density, double ion_mass, double ion_temperature,
                   std::uint64_t seed);
   void initialize(Physics model);
@@ -105,7 +124,11 @@ struct ParticleSet {
   void configure_weights();
   void control_weights(const Field &, double dt, std::uint64_t step);
   void advance(const Field &, double dt, std::uint64_t step);
-  // Returns global {plasma charge, final kinetic energy}, computed with the kick.
+  // advance and deposit in one, to the same bits: what has come to rest is deposited while
+  // the messages between the ranks are under way.
+  void advance_and_deposit(Field &, double dt, std::uint64_t step, std::vector<double> *moments = nullptr);
+  // Returns {plasma charge, final kinetic energy}, computed with the kick: this rank's shares, or the global sums.
+  std::array<double, 2> finish_step_share(const Field &);
   std::array<double, 2> finish_step(const Field &);
   void deposit(Field &field, std::vector<double> *moments = nullptr) const;
   // Leakage through and along the dielectrics during the step that field was just solved for.
@@ -113,15 +136,26 @@ struct ParticleSet {
   void sort_by_cell();
   // Velocity Verlet: kick half step, trace drift and migrate, solve, kick half.
   void kick(const Field &field, double dt);
-  void drift(double dt, bool prepared = false, const Field *field = nullptr, std::size_t kick_count = 0);
+  // While messages are under way, drift calls at_rest: all particles then in the set have ended their
+  // step, and later ones are appended.
+  void drift(double dt, bool prepared = false, const Field *field = nullptr, std::size_t kick_count = 0,
+             const std::function<void()> &at_rest = {});
   double charge(const Particle &p) const { return physics.species[p.species].charge; }
   double mass(const Particle &p) const { return physics.species[p.species].mass; }
   double charge_mass(const Particle &p) const { return charge(p) / mass(p); }
   double plasma_charge() const;
   double surface_charge() const;
+  double surface_charge_share() const; // of this rank
   std::map<int, double> body_charges() const;
   double kinetic_energy() const;
   std::uint64_t count() const;
+private:
+  // A deposition in parts: the first clears the loads, the last assembles them. In between, add the
+  // particles from first on; the order within each cell is that of the storage.
+  void begin_deposit(Field &field, std::vector<double> *moments) const;
+  void add_deposit(Field &field, std::size_t first, std::vector<double> *moments) const;
+  void end_deposit(Field &field) const;
+  void advance(const Field &, double dt, std::uint64_t step, const std::function<void()> &at_rest);
 };
 void verify_weights(MPI_Comm, const std::string &directory);
 } // namespace ps

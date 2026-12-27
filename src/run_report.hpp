@@ -2,9 +2,11 @@
 #include "run_options.hpp"
 #include "talus/log_files.hpp"
 #include "talus/phases.hpp"
+#include <optional>
 
 namespace ps {
-// Wall time and events of the whole run. Seconds are the maximum over the ranks of each step.
+// Wall time and events of the whole run. Seconds are the maximum over the ranks of each step; those of
+// the steps are complete on rank 0 only.
 struct RunTotals {
   double mesh_seconds = 0, setup_seconds = 0;
   double solve = 0, drift = 0, balance = 0, advance = 0, sort = 0, weight_control = 0;
@@ -23,16 +25,56 @@ struct Run {
   RunTotals totals;
   double time(int step) const { return step * options.state.dt; }
 };
-// One line of diagnostics.csv: global sums at the end of a step.
-struct StepDiagnostics {
-  std::uint64_t particles = 0;
-  double plasma_charge = 0, surface_charge = 0, electrode_charge = 0, external_charge = 0;
-  double charge_defect = 0, kinetic_energy = 0, field_energy = 0, absorbed_energy = 0;
-  double external_energy = 0, emitted_energy = 0, reflection_heat = 0, sliding_heat = 0;
-  std::array<std::uint64_t, 2> surface_events{}; // hops, slides
-  std::array<std::uint64_t, 4> weight_events{};  // splits, children, merges, removed
+// Sums over the ranks at the end of a step. All members are doubles, the counts too (exact below 2^53),
+// so that one reduction adds them.
+struct StepSums {
+  double particles = 0, plasma_charge = 0, surface_charge = 0, electrode_charge = 0, external_charge = 0;
+  double deposited_charge = 0; // of the right-hand side of the Poisson equation
+  double kinetic_energy = 0, field_energy = 0, absorbed_energy = 0, external_energy = 0, emitted_energy = 0;
+  double reflection_heat = 0, sliding_heat = 0, surface_hops = 0, surface_slides = 0;
+  double weight_splits = 0, weight_children = 0, weight_merges = 0, weight_removed = 0;
   double weight_potential_change = 0, weight_kinetic_change = 0;
-  double solve_seconds = 0, drift_seconds = 0;
+};
+// Wall time of the parts of a step, the largest of all ranks. Doubles only, too.
+struct StepSeconds {
+  double solve = 0, drift = 0, advance = 0, sort = 0, weight_control = 0;
+};
+// What the logs tell about one step. Each rank fills in its shares and its times; StepReduction brings
+// the sums and the maxima to rank 0. The rest is the same on every rank.
+struct StepRecord {
+  int step = 0;
+  StepSums sums;
+  std::vector<double> surface; // SurfaceObservables::add_sums
+  StepSeconds seconds;
+  double exterior_energy = 0; // of the field outside of the mesh
+  int iterations = 0;
+  double relative_residual = 0, neutralizing_charge = 0;
+  std::map<int, double> floating_charge, floating_potential;
+  std::map<std::pair<int, int>, ReservoirFeedback> reservoirs;
+};
+// Fills in what follows from the state after a step: the shares of this rank, and what every rank knows.
+void measure(const Run &, StepRecord &);
+// The reduction of one step ends while the next one is computed: no rank waits for the others to
+// report. Every rank calls every function.
+class StepReduction {
+public:
+  explicit StepReduction(MPI_Comm c) : comm(c) {}
+  // An exception that leaves a reduction under way ends the run: do not wait for it, and leave it its memory.
+  ~StepReduction() { if (record) buffers.release(); }
+  StepReduction(const StepReduction &) = delete;
+  StepReduction &operator=(const StepReduction &) = delete;
+  void start(StepRecord); // after finish has returned the previous one
+  // The record of the last start; complete on rank 0. Empty if there is none.
+  std::optional<StepRecord> finish();
+
+private:
+  struct Buffers {
+    std::vector<double> sums, maxima;
+    std::array<MPI_Request, 2> requests{MPI_REQUEST_NULL, MPI_REQUEST_NULL};
+  };
+  MPI_Comm comm;
+  std::optional<StepRecord> record; // while its reduction is under way
+  std::unique_ptr<Buffers> buffers = std::make_unique<Buffers>();
 };
 
 // Resolution, noise and heating estimates with their warnings, as key=value lines. Collective.
@@ -50,15 +92,13 @@ public:
   explicit RunLogs(const Run &);
   void balance(int step, const BalanceResult &);
   void sheath(int step);
-  void diagnostics(int step, const StepDiagnostics &);
-  void surface(int step);
+  void step(const StepRecord &, double charge_defect); // diagnostics, reservoirs and surface
   void phases(int step); // mean seconds per step since the last call
   void commit() { files.commit(); }
   void drain() { files.drain(); }
 
 private:
   std::ostream *open(const char *name, int digits = 17);
-  void reservoirs(int step);
   const Run &run;
   const bool root;
   LogFiles files;

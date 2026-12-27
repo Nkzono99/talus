@@ -207,12 +207,13 @@
 |---|---|---|---|---|---|---|
 | -balance_initial | balance.initial | bool | true | none | run; restart | 初期負荷分散 |
 | -balance_every | balance.every | int | 20 | none | run; restart | 確認周期（0 で無効） |
+| -balance_measured | balance.measured | bool | true | none | run; restart | 働いた時間の実測で偏りを測り、待ちの合計が前回の移送の時間を超えたら移す（false: 費用の見積もりだけで決め、同じ設定なら毎回同じ分け方にする） |
 | -halo_layers | balance.halo_layers | int | 4 | none | run; restart | 粒子の飛翔を追うために隣の rank から持つセル幾何の層数（0: rank 境界ごとに送る） |
-| -balance_cell_weight | balance.cell_weight | real | 4 | none | run; restart | セルの費用 |
+| -balance_cell_weight | balance.cell_weight | real | 1 | none | run; restart | セルの費用 |
 | -balance_particle_weight | balance.particle_weight | real | 1 | none | run; restart | 粒子の費用 |
-| -balance_walk_weight | balance.walk_weight | real | 1 | none | run; restart | 追加セル訪問の費用 |
-| -balance_threshold | balance.threshold | real | 1.15 | none | run; restart | 不均衡の下限 |
-| -balance_min_improvement | balance.min_improvement | real | 0.05 | none | run; restart | 移送に必要な改善率 |
+| -balance_walk_weight | balance.walk_weight | real | 0.7 | none | run; restart | 追加セル訪問の費用 |
+| -balance_threshold | balance.threshold | real | 1.05 | none | run; restart | 不均衡の下限 |
+| -balance_min_improvement | balance.min_improvement | real | 0.03 | none | run; restart | 移送に必要な改善率 |
 
 ## verification
 
@@ -260,6 +261,7 @@
 | -exterior_pc_gamg_threshold | solver.exterior.pc_gamg_threshold | real | PETSc default | none | PETSc KSP | FEM-BEM 外部結合: GAMG 接続閾値 |
 | -exterior_ksp_gmres_restart | solver.exterior.ksp_gmres_restart | int | 200 | none | PETSc KSP | FEM-BEM 外部結合: GMRES restart 長 |
 | — | solver.petsc | table | {} | none | case | PETSc の任意オプション（先頭 dash なし、scalar 値） |
+| -shared_memory_solver | solver.shared_memory | bool | true | none | CG + GAMG, several ranks | 複数の rank では、PETSc の CG + GAMG の代わりに、1 ノードの rank が共有メモリの上で解く組込の CG + 多重格子を使う |
 | -direct_max_dofs | solver.direct_max_dofs | int | 0 | none | Poisson LU/Cholesky | 直接法を許可する自由度上限（0 は無制限） |
 
 ## normalization

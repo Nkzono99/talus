@@ -39,9 +39,10 @@ void ExponentialAverages::reset(const Mesh &m, std::size_t species, EmaOptions n
   if (!enabled()) return;
   potential.resize(m.owned_nodes);
   cells.resize(m.cells.size() * cell_width());
+  std::size_t count = 0;
   for (const auto &c : m.cells)
-    for (int f = 0; f < 4; ++f)
-      if (observable_face(c, f)) faces[surface_key(c, f)].resize(face_width());
+    for (int f = 0; f < 4; ++f) count += observable_face(c, f);
+  faces.resize(count * face_width());
 }
 void ExponentialAverages::override_options(const Mesh &m, std::size_t species, EmaOptions next,
                                            int step, double time) {
@@ -53,14 +54,16 @@ void ExponentialAverages::sample(const Field &field, const ParticleSet &p, int s
   const double time = step * dt;
   if (!enabled() || step <= origin_step || time < effective_start) return;
   const auto ns = species_count;
+  const auto &surface = p.observables;
+  require(faces.size() == surface.faces.size() * face_width(), "EMA face rows do not match the surface");
   // Integrate every step's signed particle charges, even on skipped field samples.
-  for (auto &entry : faces) {
-    auto &row = entry.second;
-    const auto &ledger = p.observables.faces.at(entry.first).species;
+  for (std::size_t i = 0; i < surface.faces.size(); ++i) {
+    if (!surface.touched[i]) continue;
+    auto *row = &faces[i * face_width()];
     for (std::size_t s = 0; s < ns; ++s) {
-      row[2 + 2 * ns + s] += ledger[s].step_charge[absorbed_event];
-      row[2 + 3 * ns + s] += ledger[s].step_charge[secondary_event] +
-          ledger[s].step_charge[photo_event] + ledger[s].step_charge[thermal_event];
+      const auto &charge = surface.step[surface.row(i, s)].charge;
+      row[2 + 2 * ns + s] += charge[absorbed_event];
+      row[2 + 3 * ns + s] += charge[secondary_event] + charge[photo_event] + charge[thermal_event];
     }
   }
   pending_time += dt;
@@ -91,10 +94,9 @@ void ExponentialAverages::sample(const Field &field, const ParticleSet &p, int s
               (!values.body_area.empty() && values.body_area[node] > 0); }))
         surface_geometry.stencil.push_back(ci);
   }
-  for (auto &entry : faces) {
-    const auto ci = entry.first / 4 - field.mesh.cell_offsets[field.mesh.rank];
-    const int face = entry.first % 4;
-    auto &row = entry.second;
+  for (std::size_t i = 0; i < surface.faces.size(); ++i) {
+    const int ci = surface.faces[i].cell, face = surface.faces[i].face;
+    auto *row = &faces[i * face_width()];
     accumulate(row[0], face_sigma(field.mesh, values, ci, face), a);
     accumulate(row[1], face_fields(field, values, ci, face)[2], a);
     const double normalization = pending_time * field.mesh.cells[ci].area(face);
@@ -125,33 +127,22 @@ std::vector<double> ExponentialAverages::local_potential(const Field &field) con
   PS_PETSC(VecDestroy(&global));
   return result;
 }
-void ExponentialAverages::redistribute(const Mesh &m, const std::vector<PetscInt> &cuts) {
+void ExponentialAverages::redistribute(const Mesh &m, const SurfaceObservables &surface,
+                                       const std::vector<PetscInt> &cuts) {
   if (!enabled()) return;
   // Old and new ownership are contiguous Morton intervals. Alltoallv concatenates
   // source ranks in order, preserving row order without floating point reductions.
-  std::vector<std::vector<double>> buckets(m.size);
-  for (std::size_t i = 0; i < cells.size() / cell_width(); ++i) {
-    const auto order = m.cell_offsets[m.rank] + i;
-    const auto rank = std::upper_bound(cuts.begin(), cuts.end(), order) - cuts.begin() - 1;
-    auto &out = buckets[rank];
-    out.insert(out.end(), cells.begin() + i * cell_width(), cells.begin() + (i + 1) * cell_width());
-  }
-  cells = exchange_records(std::move(buckets), m.comm);
+  const auto redistribute_rows = [&](std::vector<double> &rows, std::size_t width, auto &&order) {
+    std::vector<std::vector<double>> buckets(m.size);
+    for (std::size_t i = 0; i < rows.size() / width; ++i) {
+      const auto rank = std::upper_bound(cuts.begin(), cuts.end(), order(i)) - cuts.begin() - 1;
+      buckets[rank].insert(buckets[rank].end(), rows.begin() + i * width, rows.begin() + (i + 1) * width);
+    }
+    rows = exchange_records(std::move(buckets), m.comm);
+  };
+  redistribute_rows(cells, cell_width(), [&](std::size_t i) { return m.cell_offsets[m.rank] + static_cast<PetscInt>(i); });
   require(cells.size() == (cuts[m.rank + 1] - cuts[m.rank]) * cell_width(), "Lost EMA cells");
-  struct FaceValue { std::uint64_t key; std::size_t column; double value; };
-  std::vector<std::vector<FaceValue>> outgoing(m.size);
-  for (const auto &entry : faces) {
-    const auto rank = std::upper_bound(cuts.begin(), cuts.end(), entry.first / 4) - cuts.begin() - 1;
-    for (std::size_t j = 0; j < face_width(); ++j)
-      outgoing[rank].push_back({entry.first, j, entry.second[j]});
-  }
-  const auto received = exchange_records(std::move(outgoing), m.comm);
-  faces.clear();
-  for (const auto &v : received) {
-    auto &row = faces[v.key];
-    row.resize(face_width());
-    row[v.column] = v.value;
-  }
+  redistribute_rows(faces, face_width(), [&](std::size_t i) { return static_cast<PetscInt>(surface.faces[i].key / 4); });
   deposition.clear(); // workspace, never history; node ownership is unchanged
   surface_geometry = {};
 }

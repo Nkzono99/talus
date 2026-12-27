@@ -17,6 +17,8 @@ def manifest(path):
     root = ET.parse(path.with_suffix(".xdmf")).getroot()
     with h5py.File(path, "r") as handle:
         for item in root.findall(".//DataItem"):
+            if ":" not in (item.text or ""):
+                continue  # which part of the next item, or its frame
             filename, dataset = item.text.strip().split(":", 1)
             assert filename == path.name
             assert tuple(map(int, item.attrib["Dimensions"].split())) == handle[dataset].shape
@@ -54,6 +56,9 @@ def compare(reference, candidate, atol, rtol):
             assert (key in a) == (key in b), f"{key}: optional state presence differs"
             if key in a:
                 keys.append(key)
+        derived = {f: {f"{group}/{name}" for group in ("surface", "averages") if group in f for name in f[group]} for f in (a, b)}
+        assert derived[a] == derived[b], f"optional state presence differs: {sorted(derived[a] ^ derived[b])}"
+        keys += sorted(derived[a] - {"surface/node_dof"})  # which nodes a rank numbers first depends on the partition
         for key in keys:
             x, y = a[key][()], b[key][()]
             if key == "run/schema_step_flags":
@@ -62,7 +67,7 @@ def compare(reference, candidate, atol, rtol):
                 y = np.append(y, 0) if len(y) == 5 else y
             if key.startswith("particles/"):
                 x, y = x[ai], y[bi]
-            if key.startswith("nodes/"):  # numbered rank by rank
+            if key.startswith(("nodes/", "averages/potential")):  # numbered rank by rank
                 x, y = x[a["cells/field_dof"][()]], y[b["cells/field_dof"][()]]
             assert x.shape == y.shape, f"{key}: shape {x.shape} != {y.shape}"
             if x.dtype.kind in "iu":

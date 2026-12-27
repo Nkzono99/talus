@@ -206,12 +206,14 @@ TOML の中の path はケースの file から、コマンドラインの path 
 
 ## Poisson 方程式の解法
 
-`[solver]` で PETSc の反復法を設定する。既定は CG と代数的多重格子（GAMG）で、相対残差 1e-11 まで解く。
+既定は CG と代数的多重格子で、相対残差 1e-11 まで解く。複数の rank では組込の解法を、1 rank では PETSc を使う（[design.md](design.md#電位)）。
+`[solver]` で設定する。`ksp_rtol`、`ksp_atol`、`ksp_max_it`、`ksp_initial_guess_nonzero` はどちらにも効き、ほかは PETSc の反復法の設定である。
+組込の解法に効かない設定は、計算の始めに `NOTE` で名前を出す。
 
 ```toml
 [solver]
 ksp_rtol = 1e-8                       # 長い計算向け。既定は 1e-11
-pc_gamg_threshold = 0.02
+pc_gamg_threshold = 0.02              # 1 rank のとき
 [solver.petsc]                        # PETSc の option を、先頭の - を除いた名前で書く
 pc_gamg_aggressive_coarsening = 2
 ```

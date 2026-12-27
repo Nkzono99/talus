@@ -29,7 +29,7 @@ name = "electron"
 
 
 class CommandLineTests(unittest.TestCase):
-    command = []
+    talus, launcher = "", []
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -38,8 +38,9 @@ class CommandLineTests(unittest.TestCase):
         self.case = self.directory / "case.toml"
         self.case.write_text(CASE)
 
-    def run_program(self, *arguments):
-        return subprocess.run([*self.command, *map(str, arguments)], cwd=self.directory, text=True,
+    def run_program(self, *arguments, ranks=1):
+        launcher = [*self.launcher, "-n", str(ranks)] if self.launcher else []
+        return subprocess.run([*launcher, self.talus, *map(str, arguments)], cwd=self.directory, text=True,
                               env=dict(os.environ, OMP_NUM_THREADS="1"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
     def accept(self, *arguments):
@@ -120,6 +121,21 @@ epsilon_r = 3.0
             self.refuse("unit cube", "-case", self.case, *check)
         self.accept("-case", self.case, "-check_case", "-mesh", "other.msh")
 
+    def test_options_of_the_other_solver(self):
+        """One rank solves with PETSc. Several ranks name the options that only PETSc takes, and go on."""
+        self.assertTrue(self.launcher, "more than one rank needs --mpiexec")
+        options = ("-pc_gamg_threshold", "0.02", "-MG_levels_ksp_max_it", "3", "-KSP_rtol", "1e-8")
+        for ranks, solver in ((1, "petsc"), (2, "shared_memory")):
+            output = f"solver{ranks}"
+            done = self.run_program("-case", self.case, "-output", output, *options, "-voltage_top", "0.5", ranks=ranks)
+            self.assertEqual(done.returncode, 0, done.stdout)
+            self.assertIn(f"\npoisson_solver={solver}", (self.directory / output / "run_config.txt").read_text())
+            named = [line.split(":")[-1].split() for line in done.stdout.splitlines() if line.startswith("NOTE:")]
+            self.assertEqual(named, [["-mg_levels_ksp_max_it", "-pc_gamg_threshold"]] if ranks > 1 else [], done.stdout)
+        done = self.run_program("-case", self.case, "-output", "typo", "-ksp_rtoll", "1e-8", ranks=2)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertRegex(done.stdout, "Unused options.*-ksp_rtoll")
+
     def test_misspelled_options(self):
         self.refuse("Unused options.*-stepz", "-case", self.case, "-stepz", "3")
         self.refuse("Unused options.*-stepz", "-verify_case", "-stepz", "3")
@@ -130,6 +146,6 @@ if __name__ == "__main__":
     parser.add_argument("--talus", type=Path, default=Path("build/talus"))
     parser.add_argument("--mpiexec", default="", help="launcher that takes -n RANKS; empty: start the program directly")
     args, rest = parser.parse_known_args()
-    launcher = [*shlex.split(args.mpiexec), "-n", "1"] if args.mpiexec else []
-    CommandLineTests.command = [*launcher, str(args.talus.resolve())]
+    CommandLineTests.launcher = shlex.split(args.mpiexec)
+    CommandLineTests.talus = str(args.talus.resolve())
     unittest.main(argv=[sys.argv[0], *rest])

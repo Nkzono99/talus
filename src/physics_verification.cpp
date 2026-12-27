@@ -16,12 +16,11 @@ void pass(MPI_Comm comm, const char *name) {
 }
 void ledger(const ParticleSet &p) {
   std::array<double, surface_event_count> count{}, charge{};
-  for (const auto &face : p.observables.faces)
-    for (const auto &s : face.second.species)
-      for (int k = 0; k < surface_event_count; ++k) {
-        count[k] += s.count[k];
-        charge[k] += s.charge[k];
-      }
+  for (const auto &events : p.observables.total)
+    for (int k = 0; k < surface_event_count; ++k) {
+      count[k] += events.count[k];
+      charge[k] += events.charge[k];
+    }
   MPI_Allreduce(MPI_IN_PLACE, count.data(), count.size(), MPI_DOUBLE, MPI_SUM, p.mesh.comm);
   MPI_Allreduce(MPI_IN_PLACE, charge.data(), charge.size(), MPI_DOUBLE, MPI_SUM, p.mesh.comm);
   check(count[absorbed_event] == global_sum(double(p.dielectric_hits + p.electrode_hits), p.mesh.comm) &&
@@ -310,7 +309,7 @@ void photo_emission(MPI_Comm comm) {
         expected += (kind == 0 ? cosine : 1) * c.area(face) * dt / 1e-6;
         ++faces;
         if (kind == 0 && cosine == 0)
-          dark_births += p.observables.faces.at(surface_key(c, face)).species[0].count[photo_event];
+          dark_births += p.observables.total[p.observables.row(p.observables.index(c, face), 0)].count[photo_event];
       }
     expected = global_sum(expected, comm);
     const double n = p.count();

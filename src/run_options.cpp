@@ -183,6 +183,7 @@ void read_mesh_source(RunOptions &o, const CaseArguments &case_args) {
 void read_balance(BalanceOptions &balance) {
   balance.initial = flag_option("-balance_initial", true);
   balance.every = int_option("-balance_every", balance.every);
+  balance.measured = flag_option("-balance_measured", balance.measured);
   balance.cell_weight = real_option("-balance_cell_weight", balance.cell_weight);
   balance.particle_weight = real_option("-balance_particle_weight", balance.particle_weight);
   balance.walk_weight = real_option("-balance_walk_weight", balance.walk_weight);

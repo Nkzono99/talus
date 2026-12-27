@@ -42,6 +42,23 @@ std::string lower_case(std::string text) {
   for (char &c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   return text;
 }
+std::vector<std::string> given_options(const std::vector<std::string> &prefixes) {
+  char *all = nullptr;
+  PS_PETSC(PetscOptionsGetAll(nullptr, &all));
+  std::istringstream input(all ? all : "");
+  PS_PETSC(PetscFree(all));
+  std::vector<std::string> names;
+  for (std::string word; input >> word;) {
+    word = lower_case(word);
+    if (std::any_of(prefixes.begin(), prefixes.end(), [&](const auto &prefix) { return word.rfind(prefix, 0) == 0; }))
+      names.push_back(word);
+  }
+  return names;
+}
+void accept_option(const std::string &name) {
+  PetscBool given;
+  PS_PETSC(PetscOptionsHasName(nullptr, nullptr, name.c_str(), &given));
+}
 std::string option_help(const std::string &filter) {
   std::ostringstream out;
   out << "talus [case.toml | -case case.toml] [-o OUTPUT] [PETSc options]\n"

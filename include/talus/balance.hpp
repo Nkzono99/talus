@@ -5,11 +5,13 @@ namespace ps {
 struct BalanceOptions {
   bool initial = true;
   int every = 20;
-  double cell_weight = 4, particle_weight = 1;
-  // Previous drift's visited cells, including remote segments. Zero restores
-  // the particle-count model; one charges each visit like the first visit.
-  double walk_weight = 1;
-  double threshold = 1.15, min_improvement = .05;
+  // During a run the load of a rank is the time that it worked, and the cells move once the busiest rank
+  // has cost more time than the last move took. Without this, the estimated work decides alone: the cells
+  // are then on the same ranks in every run of a case.
+  bool measured = true;
+  // The estimated work of a cell, of a particle, and of each further cell that it crossed in the last step.
+  double cell_weight = 1, particle_weight = 1, walk_weight = .7;
+  double threshold = 1.05, min_improvement = .03;
   void validate() const;
 };
 struct LoadStats {
@@ -26,6 +28,26 @@ struct BalanceResult {
 LoadStats load_stats(const Mesh &, const ParticleSet &, const BalanceOptions &);
 // Collective; only call between completed timesteps, with no in-flight drift.
 // Global field DOFs stay on their original ranks; cells/particles/surface loads move.
+// seconds: the time that this rank worked with its present cells, or zero on all ranks to go by the
+// estimated work alone. The estimate then tells how the time spreads over the cells of the rank.
 BalanceResult rebalance(Mesh &, ParticleSet &, Field &, const BalanceOptions &,
-                        bool initial = false);
+                        bool initial = false, double seconds = 0);
+// Decides during a run whether the cells move, as BalanceOptions say.
+class LoadBalancer {
+public:
+  explicit LoadBalancer(const BalanceOptions &o) : options(o) {}
+  BalanceResult check(Mesh &, ParticleSet &, Field &); // collective, like rebalance
+
+private:
+  static constexpr double most_patience = 64;
+  const BalanceOptions options;
+  double worked = 0; // phase_clock().work() at the last check
+  // The excess is what the busiest rank worked longer than the average one, as a share of the average.
+  double lost = 0;     // seconds of excess since the last attempt to move cells
+  double price = 0;    // seconds that this attempt took
+  double tried_at = 0; // the excess that led to it, until the next check has judged it
+  // How many times the price must be lost before the next attempt: twice as many after one that did not
+  // help. An excess that no move takes away then costs few moves, and a new one still leads to a move.
+  double patience = 1;
+};
 } // namespace ps

@@ -13,12 +13,13 @@ Poisson 方程式を解き、誘電体と浮遊導体の表面にたまる電荷
 | `src/particles.cpp` | 粒子の飛翔、面の出来事、rank 間の移送、電荷の割り付け |
 | `src/sources.cpp`、`reservoir.cpp`、`weights.cpp` | 流入・放出、密度制御、重みの分割と併合 |
 | `src/outer_sheath.cpp`、`sheath_bridge.f90` | 箱の上端と外側の 1 次元シースの接合。外側は sheath-model（`TALUS_SHEATH_MODEL`）が解く |
-| `src/field.cpp`、`exterior.cpp` | 剛性行列、CG + GAMG、浮遊導体、誘電体の漏れ電流、自由空間境界 |
+| `src/field.cpp`、`exterior.cpp` | 剛性行列、PETSc の解法、浮遊導体、誘電体の漏れ電流、自由空間境界 |
+| `src/node_solver.cpp`、`multigrid.cpp`、`sparse_kernels.cpp`、`node_team.cpp` | 複数の rank のときの Poisson の解法。反復、粗い格子、行列の積、共有メモリ |
 | `src/mesh.cpp`、`distributed_mesh.cpp`、`balance.cpp` | 格子、Morton 順の分割、負荷分散 |
 | `src/main.cpp`、`run_options.cpp` | 入口、オプションの読み取りと使われないオプションの検査 |
 | `src/simulation.cpp`、`run_report.cpp` | 準備と時間ループ、設定・診断の CSV・まとめの出力 |
 | `src/state_io.cpp`、`state_file.cpp`、`xdmf.cpp` | checkpoint の中身、並列 HDF5 の読み書き、ParaView 用の目録 |
-| `src/log_files.cpp` | 診断の CSV を裏のスレッドで書く |
+| `src/log_files.cpp`、`core_waker.cpp` | 診断の CSV を裏のスレッドで書く、使っていない側の hardware thread を眠らせない |
 | `src/verification_modes.cpp`、`*_verification.cpp`、`tests/` | 組込の検証と CTest。本体と同じ関数を使う |
 | `include/talus/options.def` | 全オプションの登録。変えたら `python3 scripts/generate_case_reference.py` |
 | `talus/` | 解析の Python package（配布名 `talus-pic`、CLI は `talusx`） |
@@ -41,7 +42,7 @@ Poisson 方程式を解き、誘電体と浮遊導体の表面にたまる電荷
 
 ## 検証
 
-全テスト（40 本。`TALUS_SHEATH_MODEL` を渡すと 42 本）は 1 つの割り当ての中で並列に流す。32 core で約 4 分。
+全テスト（45 本。`TALUS_SHEATH_MODEL` を渡すと 47 本）は 1 つの割り当ての中で並列に流す。32 core で約 10 分。
 
 ```bash
 sbatch -p gr10451a -t 0:40:00 --rsc p=32:t=1:c=1 -o LOG scripts/check_all_kudpc.sh "$PWD" /shared/task/check HEAD

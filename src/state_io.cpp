@@ -638,8 +638,9 @@ void write_surface(StateFile &f, const Rows &cell_rows, const SurfaceRows &s, co
                    const ParticleSet &p) {
   const auto &cells = p.mesh.cells;
   const auto &observables = p.observables;
+  const auto index = [&](int ci, int face) { return observables.index(cells[ci], face); };
   const auto observable = [&](int ci, int face) -> const FaceObservable & {
-    return observables.faces.at(surface_key(cells[ci], face));
+    return observables.faces[index(ci, face)];
   };
   auto cell_offset = s.cell_offset;
   f.array("/cells/surface_offset", cell_offset, cell_rows);
@@ -692,20 +693,22 @@ void write_surface(StateFile &f, const Rows &cell_rows, const SurfaceRows &s, co
   const bool averaging = observables.options.average_start >= 0 && duration > 0;
   for (bool step : {false, true}) {
     const auto prefix = std::string("/surface/") + (step ? "step_" : "total_");
+    const auto events = [&](int ci, int face, auto j) -> const FaceEvents & {
+      const auto row = observables.row(index(ci, face), j / surface_event_count);
+      return (step ? observables.step : observables.total).at(row);
+    };
     write_faces<std::uint64_t>(f, prefix + "count", s, ns * surface_event_count, [&](int ci, int face, auto j) {
-      const auto &ledger = observable(ci, face).species.at(j / surface_event_count);
-      return (step ? ledger.step_count : ledger.count)[j % surface_event_count];
+      return events(ci, face, j).count[j % surface_event_count];
     });
     write_faces<double>(f, prefix + "charge", s, ns * surface_event_count, [&](int ci, int face, auto j) {
-      const auto &ledger = observable(ci, face).species.at(j / surface_event_count);
-      return (step ? ledger.step_charge : ledger.charge)[j % surface_event_count];
+      return events(ci, face, j).charge[j % surface_event_count];
     });
   }
   for (bool emitted : {false, true}) {
     const std::string prefix = std::string("/surface/") + (emitted ? "emitted" : "absorbed");
     const auto charge = [&](int ci, int face, std::size_t si) {
-      const auto &ledger = observable(ci, face).species.at(si);
-      return emitted ? ledger.emitted : ledger.absorbed;
+      const auto &window = observables.window.at(observables.row(index(ci, face), si));
+      return emitted ? window.emitted : window.absorbed;
     };
     write_faces<double>(f, prefix + "_charge", s, ns, charge);
     write_faces<double>(f, prefix + "_current_average", s, ns, [&](int ci, int face, auto si) {
@@ -749,34 +752,27 @@ void read_surface(StateFile &f, const Rows &cells, ParticleSet &p) {
   observables.last_time = window[2];
   const auto rows = saved_faces(f, cells, observables.faces.size());
   const auto keys = f.read<std::uint64_t>("/surface/id", rows);
-  std::vector<FaceObservable *> faces;
-  for (auto &entry : observables.faces) {
-    require(entry.first == keys.at(faces.size()), "Surface checkpoint topology mismatch");
-    faces.push_back(&entry.second);
-  }
+  auto &faces = observables.faces;
+  for (std::size_t i = 0; i < faces.size(); ++i)
+    require(faces[i].key == keys.at(i), "Surface checkpoint topology mismatch");
   for (bool step : {false, true}) {
     const auto prefix = std::string("/surface/") + (step ? "step_" : "total_");
     const auto counts = f.read<std::uint64_t>(prefix + "count", rows, ns * surface_event_count);
     const auto charges = f.read<double>(prefix + "charge", rows, ns * surface_event_count);
-    for (std::size_t i = 0; i < faces.size(); ++i)
-      for (std::size_t si = 0; si < ns; ++si)
-        for (int k = 0; k < surface_event_count; ++k) {
-          auto &ledger = faces[i]->species[si];
-          const auto j = (i * ns + si) * surface_event_count + k;
-          (step ? ledger.step_count : ledger.count)[k] = counts[j];
-          (step ? ledger.step_charge : ledger.charge)[k] = charges[j];
-        }
+    auto &events = step ? observables.step : observables.total;
+    for (std::size_t j = 0; j < events.size(); ++j)
+      for (int k = 0; k < surface_event_count; ++k) {
+        events[j].count[k] = counts[j * surface_event_count + k];
+        events[j].charge[k] = charges[j * surface_event_count + k];
+      }
   }
+  std::fill(observables.touched.begin(), observables.touched.end(), 1);
   const auto absorbed = f.read<double>("/surface/absorbed_charge", rows, ns);
   const auto emitted = f.read<double>("/surface/emitted_charge", rows, ns);
-  for (std::size_t i = 0; i < faces.size(); ++i)
-    for (std::size_t si = 0; si < ns; ++si) {
-      faces[i]->species[si].absorbed = absorbed[i * ns + si];
-      faces[i]->species[si].emitted = emitted[i * ns + si];
-    }
+  for (std::size_t j = 0; j < observables.window.size(); ++j) observables.window[j] = {absorbed[j], emitted[j]};
   for (int k = 0; k < 4; ++k) {
     const auto integrals = f.read<double>(std::string("/surface/") + face_quantities[k] + "_integral", rows);
-    for (std::size_t i = 0; i < faces.size(); ++i) faces[i]->integral[k] = integrals[i];
+    for (std::size_t i = 0; i < faces.size(); ++i) faces[i].integral[k] = integrals[i];
   }
 }
 void write_averages(StateFile &f, const Rows &cell_rows, const Rows &node_rows, const SurfaceRows &s,
@@ -812,8 +808,8 @@ void write_averages(StateFile &f, const Rows &cell_rows, const Rows &node_rows, 
   f.write<double>("/averages/temperature", cell_rows, 3 * ns, [&](auto i, auto j) {
     return ExponentialAverages::temperature(moments(i, j / 3), j % 3, p.physics.species[j / 3].mass);
   });
-  const auto sums = [&](int ci, int face) -> const std::vector<double> & {
-    return a.faces.at(surface_key(cells[ci], face));
+  const auto sums = [&](int ci, int face) {
+    return &a.faces.at(p.observables.index(cells[ci], face) * a.face_width());
   };
   write_faces<double>(f, "/averages/face_sums", s, a.face_width(),
                       [&](int ci, int face, auto j) { return sums(ci, face)[j]; });
@@ -839,12 +835,7 @@ void read_averages(StateFile &f, const Rows &cells, const Rows &nodes, ParticleS
   a.potential = f.read<double>("/averages/potential_sum", nodes);
   a.cells = f.read<double>("/averages/cell_sums", cells, a.cell_width());
   const auto rows = saved_faces(f, cells, p.observables.faces.size());
-  const auto sums = f.read<double>("/averages/face_sums", rows, a.face_width());
-  auto next = sums.begin();
-  for (const auto &face : p.observables.faces) {
-    a.faces[face.first].assign(next, next + a.face_width());
-    next += a.face_width();
-  }
+  a.faces = f.read<double>("/averages/face_sums", rows, a.face_width());
 }
 } // namespace
 

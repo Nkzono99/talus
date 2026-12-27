@@ -30,7 +30,7 @@ const char *kernel_name() { return vector_kernels() ? "avx512" : "scalar"; }
 void trace_flights(Particle *, std::size_t, int, const Mesh &, const Launch *, int *) {
   throw std::logic_error("No vector kernels in this build");
 }
-void deposit_particles(const std::vector<Particle> &, const Mesh &, const std::vector<double> &,
+void deposit_particles(const Particle *, std::size_t, const Mesh &, const std::vector<double> &,
                        std::vector<FaceLoad> &) {
   throw std::logic_error("No vector kernels in this build");
 }
@@ -419,18 +419,17 @@ TALUS_VECTOR void trace_flights(Particle *first, std::size_t stride, int count, 
   }
 }
 
-TALUS_VECTOR void deposit_particles(const std::vector<Particle> &particles, const Mesh &mesh,
+TALUS_VECTOR void deposit_particles(const Particle *first, std::size_t count, const Mesh &mesh,
                                     const std::vector<double> &charge, std::vector<FaceLoad> &load) {
   const auto table = species_table(charge);
   const auto *cells = mesh.walk_cells.data();
-  const auto total = particles.size();
   alignas(32) int cell[8];
-  for (std::size_t k = 0; k < total; k += 8) {
+  for (std::size_t k = 0; k < count; k += 8) {
     const Particle *p[8];
     const double *r[8];
-    const int n = static_cast<int>(std::min<std::size_t>(8, total - k));
+    const int n = static_cast<int>(std::min<std::size_t>(8, count - k));
     for (int j = 0; j < 8; ++j) {
-      p[j] = particles.data() + k + std::min(j, n - 1);
+      p[j] = first + k + std::min(j, n - 1);
       r[j] = p[j]->x.data();
     }
     const auto integers = load_integers(p);
