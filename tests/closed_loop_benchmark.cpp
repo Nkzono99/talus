@@ -113,9 +113,9 @@ void benchmark(bool sphere, MPI_Comm comm) {
         const double a = c.area(face);
         area += a;
         for (int i = 0; i < 4; ++i) if (i != face) phi += a * f.potential[c.node[i]] / 3;
-        const auto &ledger = p.observables.faces.at(surface_key(c, face)).species;
-        qe += ledger[0].charge[absorbed_event];
-        qi += ledger[1].charge[absorbed_event];
+        const auto *events = &p.observables.total[p.observables.row(p.observables.index(c, face), 0)];
+        qe += events[0].charge[absorbed_event];
+        qi += events[1].charge[absorbed_event];
       }
     phi = global_sum(phi, comm) / global_sum(area, comm);
     qe = global_sum(qe, comm);

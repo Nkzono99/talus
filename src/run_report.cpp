@@ -2,11 +2,14 @@
 #include "talus/options.hpp"
 #include "talus/parallel.hpp"
 #include "talus/particle_kernels.hpp"
+#include <cstring>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <set>
 #include <sstream>
+#include <type_traits>
+#include <utility>
 
 namespace ps {
 void RunTotals::add(const BalanceResult &result) {
@@ -232,11 +235,13 @@ void write_run_config(const Run &run, const CaseArguments &case_args, const std:
          << "\nfree_space=" << state.field.free_space << "\nbem_matrix_free=" << state.field.bem_matrix_free
          << "\nranks=" << mesh.size << "\nthreads=" << thread_count() << "\nmpi_thread_level=" << run.mpi_thread_level
          << "\nbalance_initial=" << o.balance.initial << "\nbalance_every=" << o.balance.every
+         << "\nbalance_measured=" << o.balance.measured
          << "\nbalance_cell_weight=" << o.balance.cell_weight
          << "\nbalance_particle_weight=" << o.balance.particle_weight
          << "\nbalance_walk_weight=" << o.balance.walk_weight << "\nbalance_threshold=" << o.balance.threshold
          << "\nhalo_layers=" << mesh.halo_layers << "\nbalance_min_improvement=" << o.balance.min_improvement
-         << "\nparticle_sort_every=" << o.particle_sort_every << "\nparticle_kernels=" << kernel_name() << '\n'
+         << "\nparticle_sort_every=" << o.particle_sort_every << "\nparticle_kernels=" << kernel_name()
+         << "\npoisson_solver=" << run.field.solver_name() << '\n'
          << resolution;
   config.close();
   require(bool(config), "Run configuration write failed");
@@ -281,7 +286,7 @@ void write_summary(const Run &run) {
   summary << std::setprecision(17) << "ranks=" << mesh.size << "\ncells=" << mesh.global_cells
           << "\nthreads=" << thread_count() << "\nmpi_thread_level=" << run.mpi_thread_level
           << "\nmax_rank_peak_rss_bytes=" << max_peak << "\nsum_rank_peak_rss_bytes=" << sum_peak
-          << "\nnodes=" << mesh.global_nodes << "\nparticle_record_bytes=" << sizeof(Particle)
+          << "\nnodes=" << mesh.global_nodes << "\nparticle_record_bytes=" << ParticleStore::bytes
           << "\nwall_record_bytes=" << sizeof(ParticleWallState)
           << "\nmax_rank_wall_record_capacity=" << max_wall_records << "\nmax_halo_cells=" << max_halo
           << "\nmax_local_cells=" << max_cells << "\nmax_local_nodes=" << max_nodes
@@ -314,6 +319,68 @@ void write_summary(const Run &run) {
   std::cout << "completed " << run.options.steps << " steps; dielectric_hits=" << events[0]
             << " electrode_hits=" << events[1] << " migrations=" << events[2] << " rebalances=" << totals.rebalances
             << " work_imbalance=" << load.work_imbalance << "; output=" << run.options.output << '\n';
+}
+
+void measure(const Run &run, StepRecord &now) {
+  const auto &p = run.particles;
+  const auto &field = run.field;
+  auto &sums = now.sums;
+  sums.particles = static_cast<double>(p.particles.size());
+  sums.surface_charge = p.surface_charge_share();
+  sums.electrode_charge = p.electrode_charge;
+  sums.external_charge = p.external_charge;
+  sums.deposited_charge = field.load_share();
+  sums.field_energy = field.energy_share();
+  sums.absorbed_energy = p.absorbed_energy;
+  sums.external_energy = p.external_energy;
+  sums.emitted_energy = p.emitted_energy;
+  sums.reflection_heat = p.reflection_heat;
+  sums.sliding_heat = p.sliding_heat;
+  sums.surface_hops = static_cast<double>(p.surface_hops);
+  sums.surface_slides = static_cast<double>(p.surface_slides);
+  sums.weight_splits = static_cast<double>(p.weight_splits);
+  sums.weight_children = static_cast<double>(p.weight_children);
+  sums.weight_merges = static_cast<double>(p.weight_merges);
+  sums.weight_removed = static_cast<double>(p.weight_removed);
+  sums.weight_potential_change = p.weight_potential_change;
+  sums.weight_kinetic_change = p.weight_kinetic_change;
+  now.surface.assign(p.observables.sum_count(), 0);
+  p.observables.add_sums(now.surface.data());
+  now.exterior_energy = field.exterior_energy();
+  now.iterations = field.iterations;
+  now.relative_residual = field.relative_residual;
+  now.neutralizing_charge = field.neutralizing_charge;
+  now.floating_charge = field.floating_charge;
+  now.floating_potential = field.floating_potential;
+  now.reservoirs = p.reservoir_feedback;
+}
+void StepReduction::start(StepRecord next) {
+  static_assert(std::is_trivially_copyable_v<StepSums> && std::is_trivially_copyable_v<StepSeconds>);
+  constexpr auto width = sizeof(StepSums) / sizeof(double);
+  auto &[sums, maxima, requests] = *buffers;
+  sums.resize(width + next.surface.size());
+  std::memcpy(sums.data(), &next.sums, sizeof(StepSums));
+  std::copy(next.surface.begin(), next.surface.end(), sums.begin() + width);
+  maxima.resize(sizeof(StepSeconds) / sizeof(double));
+  std::memcpy(maxima.data(), &next.seconds, sizeof(StepSeconds));
+  record = std::move(next);
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  const auto reduce = [&](std::vector<double> &values, MPI_Op operation, MPI_Request &request) {
+    MPI_Ireduce(rank == 0 ? MPI_IN_PLACE : values.data(), rank == 0 ? values.data() : nullptr,
+                mpi_count(values.size()), MPI_DOUBLE, operation, 0, comm, &request);
+  };
+  reduce(sums, MPI_SUM, requests[0]);
+  reduce(maxima, MPI_MAX, requests[1]);
+}
+std::optional<StepRecord> StepReduction::finish() {
+  if (!record) return {};
+  auto &[sums, maxima, requests] = *buffers;
+  MPI_Waitall(2, requests.data(), MPI_STATUSES_IGNORE);
+  std::memcpy(&record->sums, sums.data(), sizeof(StepSums));
+  std::copy(sums.end() - record->surface.size(), sums.end(), record->surface.begin());
+  std::memcpy(&record->seconds, maxima.data(), sizeof(StepSeconds));
+  return std::exchange(record, {});
 }
 
 std::ostream *RunLogs::open(const char *name, int digits) {
@@ -353,6 +420,7 @@ RunLogs::RunLogs(const Run &r) : run(r), root(r.mesh.rank == 0) {
     *phase_log << '\n';
   }
   surface_log = open("surface.csv", 6);
+  run.particles.observables.csv_header(*surface_log);
   balance_log = open("load_balance.csv");
   *balance_log << "step,changed,work_before,work_after,particles_before,particles_after,"
                   "moved_cells,moved_particles,seconds\n";
@@ -368,25 +436,25 @@ void RunLogs::sheath(int step) {
   run.particles.sheath->csv(*sheath_log, run.time(step));
   run.particles.sheath->spectrum(*spectrum_log);
 }
-void RunLogs::diagnostics(int step, const StepDiagnostics &d) {
+void RunLogs::step(const StepRecord &record, double charge_defect) {
   if (!root) return;
-  const auto &field = run.field;
+  const int step = record.step;
+  const auto &d = record.sums;
+  const auto count = [](double sum) { return static_cast<std::uint64_t>(sum); };
   auto &out = *diagnostics_log;
-  out << step << ',' << run.time(step) << ',' << d.particles << ',' << d.plasma_charge << ',' << d.surface_charge
-      << ',' << d.electrode_charge << ',' << d.charge_defect << ',' << d.kinetic_energy << ',' << d.field_energy
-      << ',' << d.absorbed_energy << ',' << field.iterations << ',' << field.relative_residual << ','
-      << d.solve_seconds << ',' << d.drift_seconds << ',' << d.external_charge << ',' << d.external_energy << ','
-      << d.emitted_energy << ',' << d.reflection_heat << ',' << field.neutralizing_charge << ','
-      << d.surface_events[0] << ',' << d.surface_events[1] << ',' << d.sliding_heat;
-  for (const auto &body : field.floating_charge)
-    out << ',' << body.second << ',' << field.floating_potential.at(body.first);
-  for (auto count : d.weight_events) out << ',' << count;
-  out << ',' << d.weight_potential_change << ',' << d.weight_kinetic_change << '\n';
-  reservoirs(step);
-}
-void RunLogs::reservoirs(int step) {
+  out << step << ',' << run.time(step) << ',' << count(d.particles) << ',' << d.plasma_charge << ','
+      << d.surface_charge << ',' << d.electrode_charge << ',' << charge_defect << ',' << d.kinetic_energy << ','
+      << d.field_energy + record.exterior_energy << ',' << d.absorbed_energy << ',' << record.iterations << ','
+      << record.relative_residual << ',' << record.seconds.solve << ',' << record.seconds.drift << ','
+      << d.external_charge << ',' << d.external_energy << ',' << d.emitted_energy << ',' << d.reflection_heat << ','
+      << record.neutralizing_charge << ',' << count(d.surface_hops) << ',' << count(d.surface_slides) << ','
+      << d.sliding_heat;
+  for (const auto &body : record.floating_charge)
+    out << ',' << body.second << ',' << record.floating_potential.at(body.first);
+  out << ',' << count(d.weight_splits) << ',' << count(d.weight_children) << ',' << count(d.weight_merges) << ','
+      << count(d.weight_removed) << ',' << d.weight_potential_change << ',' << d.weight_kinetic_change << '\n';
   const auto &particles = run.particles;
-  for (const auto &[key, state] : particles.reservoir_feedback) {
+  for (const auto &[key, state] : record.reservoirs) {
     const auto [tag, si] = key;
     const auto &s = particles.physics.species[si];
     *reservoir_log << step << ',' << run.time(step) << ',' << tag << ',' << si << ',' << state.updates << ','
@@ -395,9 +463,7 @@ void RunLogs::reservoirs(int step) {
                    << std::exp(state.log_scale) << ',' << particles.reservoir_layers.at(tag).volume << ','
                    << (std::abs(state.log_scale) >= std::log(particles.physics.reservoirs.at(tag).max_scale)) << '\n';
   }
-}
-void RunLogs::surface(int step) {
-  run.particles.observables.csv(run.mesh, *surface_log, step, run.time(step), step == run.options.initial_step);
+  particles.observables.csv(*surface_log, step, run.time(step), record.surface.data());
 }
 void RunLogs::phases(int step) {
   const int every = run.options.phase_every, ranks = run.mesh.size;

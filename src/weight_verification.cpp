@@ -3,6 +3,7 @@
 #include "talus/weight_sum.hpp"
 #include <algorithm>
 #include <cstring>
+#include <numeric>
 #include <set>
 
 namespace ps {
@@ -55,9 +56,14 @@ std::uint64_t fingerprint(const ParticleSet &p) {
   MPI_Allreduce(MPI_IN_PLACE, &value, 1, MPI_UINT64_T, MPI_BXOR, p.mesh.comm);
   return value;
 }
+void reverse(ParticleStore &particles) {
+  std::vector<std::uint32_t> order(particles.size());
+  std::iota(order.rbegin(), order.rend(), 0);
+  particles.arrange(order);
+}
 } // namespace
 void verify_weights(MPI_Comm comm, const std::string &directory) {
-  static_assert(sizeof(Particle) == 112);
+  static_assert(ParticleStore::bytes == 96);
   auto mesh = distribute_slab(2, 0, 1, false, comm);
   Field f(mesh, 1, [](const Node &n) { return .3 + .7 * n.x[2]; });
   f.assemble_load();
@@ -143,13 +149,13 @@ void verify_weights(MPI_Comm comm, const std::string &directory) {
       masked.particles.push_back(masked.create_particle(
           ci, 0, mesh.cells[ci].center(), {.2, -.1, .3}, mesh.cells[ci].volume * .83));
   }
-  std::reverse(masked.particles.begin(), masked.particles.end());
+  reverse(masked.particles);
   const auto original = masked.particles;
   permuted.configure(masked.physics);
   permuted.weight_selected = masked.weight_selected;
   permuted.particles = masked.particles;
   permuted.birth_counter = masked.birth_counter;
-  std::reverse(permuted.particles.begin(), permuted.particles.end());
+  reverse(permuted.particles);
   masked.control_weights(f, 0, 2);
   permuted.control_weights(f, 0, 2);
   require(fingerprint(masked) == fingerprint(permuted) &&
@@ -158,11 +164,10 @@ void verify_weights(MPI_Comm comm, const std::string &directory) {
   std::size_t outside = 0;
   for (const auto &a : original)
     if (!masked.weight_selected[a.cell]) {
-      const auto &b = masked.particles.at(outside++);
+      require(outside < masked.particles.size(), "Weight control lost an unselected particle");
+      const auto b = masked.particles[outside++];
       require(a.id == b.id && a.random_state == b.random_state && a.cell == b.cell &&
-                  a.x == b.x && a.v == b.v && a.weight == b.weight &&
-                  a.remaining == b.remaining && a.end_kick == b.end_kick &&
-                  a.wall_state == b.wall_state,
+                  a.x == b.x && a.v == b.v && a.weight == b.weight && a.end_kick == b.end_kick,
               "Weight control changed an unselected particle or its drift order");
     }
   const auto held = fingerprint(masked);
@@ -199,7 +204,7 @@ void verify_weights(MPI_Comm comm, const std::string &directory) {
     p.control_weights(f, 0, 4 + 2 * cycle);
     conserved(prev, moments(p));
     if (cycle % 2)
-      std::reverse(p.particles.begin(), p.particles.end());
+      reverse(p.particles);
   }
   const auto final = moments(p);
   conserved(initial, final);

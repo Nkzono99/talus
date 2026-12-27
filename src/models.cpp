@@ -343,7 +343,7 @@ void Physics::validate() const {
           "-surface_charging_factor must be positive");
   require(photo_shadow_samples >= 1 && photo_shadow_samples <= 1048577,
           "-photo_shadow_samples must be in [1,1048577]");
-  require(!species.empty() && species.size() <= 1024, "nspecies must be in [1,1024]");
+  require(!species.empty() && species.size() <= most_species, "nspecies must be in [1," + std::to_string(most_species) + "]");
   std::set<std::string> names;
   for (const auto &s : species) {
     s.validate();
@@ -416,7 +416,7 @@ Physics read_physics(int ppc, double density, double ion_mass, double ion_temper
   for (int tag : tags("-floating_tags"))
     result.floating[tag] = real("-floating_" + std::to_string(tag) + "_charge", 0);
   const int count = integer("-nspecies", 2);
-  require(count > 0 && count <= 1024, "nspecies must be in [1,1024]");
+  require(count > 0 && count <= most_species, "nspecies must be in [1," + std::to_string(most_species) + "]");
   for (int i = 0; i < count; ++i) {
     const std::string prefix = "-species_" + std::to_string(i) + "_";
     Species s;

@@ -17,9 +17,10 @@ struct ExponentialAverages {
   int origin_step = 0;
   std::size_t species_count = 0;
   std::vector<double> potential, cells, deposition;
-  // Face rows: sigma, consistent E_n, absorbed[ns], emitted[ns].
+  // One row of face_width() entries for each of SurfaceObservables::faces, in their order:
+  // sigma, consistent E_n, absorbed[ns], emitted[ns].
   // Tail: pending absorbed[ns], emitted[ns], retained between updates/restarts.
-  std::map<std::uint64_t, std::vector<double>> faces;
+  std::vector<double> faces;
   SurfaceFields surface_geometry; // static areas only; invalidated on repartition
   std::size_t cell_width() const { return 3 + 7 * species_count; }
   std::size_t face_width() const { return 2 + 4 * species_count; }
@@ -28,7 +29,8 @@ struct ExponentialAverages {
   void reset(const Mesh &, std::size_t species, EmaOptions, int step = 0, double time = 0);
   void override_options(const Mesh &, std::size_t species, EmaOptions, int step, double time);
   void sample(const Field &, const ParticleSet &, int step, double dt);
-  void redistribute(const Mesh &, const std::vector<PetscInt> &cuts);
+  // Before the surface observables, whose faces order the rows, are redistributed themselves.
+  void redistribute(const Mesh &, const SurfaceObservables &, const std::vector<PetscInt> &cuts);
   std::vector<double> local_potential(const Field &) const;
   double corrected(double sum) const { return weight > 0 ? sum / weight : 0; }
   static double alpha(double interval, double tau);

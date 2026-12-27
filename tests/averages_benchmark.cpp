@@ -69,11 +69,11 @@ int main(int argc, char **argv) {
       const double mean = particle_steps / static_cast<double>(steps);
       const auto &a = p.averages;
       std::size_t scalars = a.potential.capacity() + a.cells.capacity() + a.deposition.capacity() +
-                            a.surface_geometry.area.capacity() + a.surface_geometry.body_area.capacity();
-      for (const auto &face : a.faces) scalars += face.second.capacity();
+                            a.surface_geometry.area.capacity() + a.surface_geometry.body_area.capacity() +
+                            a.faces.capacity();
       const double array_bytes = ps::global_sum(static_cast<double>(sizeof(double) * scalars +
           sizeof(std::size_t) * a.surface_geometry.stencil.capacity()), mesh.comm);
-      const double face_count = ps::global_sum(static_cast<double>(a.faces.size()), mesh.comm);
+      const double face_count = ps::global_sum(static_cast<double>(p.observables.faces.size()), mesh.comm);
       if (!rank) std::cout << std::setprecision(17) << "EMA_BENCHMARK every=" << every
         << " ranks=" << mesh.size << " threads=" << ps::thread_count()
         << " steps=" << steps << " warmup=" << warmup << " initial_particles=" << initial_count

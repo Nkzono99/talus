@@ -260,10 +260,12 @@ class DataExportTests(unittest.TestCase):
             self.assertEqual(received.values("highest", step), received.values("potential", step).max())
 
     def test_calculation_is_the_same(self):
-        self.write_case(ALL, "export.toml")
+        """Every step is sent by a run that writes two states, and written by one that sends nothing."""
+        directory = self.write_case(ALL.replace("every = 2", "every = 1"), "export.toml")
         self.write_case("", "plain.toml")
-        self.accept(2, "-case", "export.toml", "-output", "export")
-        self.accept(1, "-case", "plain.toml", "-output", "plain")
+        self.accept(2, "-case", "export.toml", "-output", "export", "-output_every", "6")
+        self.accept(1, "-case", "plain.toml", "-output", "plain", "-output_every", "1")
+        self.compare(Received(directory), "plain", range(7))
         with h5py.File(self.directory / "export/state_00000006.h5") as a, h5py.File(self.directory / "plain/state_00000006.h5") as b:
             names = []
             b.visititems(lambda name, item: names.append(name) if isinstance(item, h5py.Dataset) else None)

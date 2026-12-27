@@ -375,7 +375,7 @@ void translated_walk(MPI_Comm comm) {
   Field field(mesh);
   ParticleSet p(mesh);
   p.initialize(2, 1, 100, .1, 42);
-  for (auto &a : p.particles) a.v[2] *= thickness;
+  for (std::size_t i = 0; i < p.particles.size(); ++i) p.particles.v[2][i] *= thickness;
   const auto count = p.count();
   for (int step = 0; step < 20; ++step) {
     p.drift(.05);
@@ -484,7 +484,7 @@ void free_space_hole(MPI_Comm comm) {
   particles.configure(physics);
   particles.inject_sources(field, .1, 1);
   bool outer = true;
-  for (const auto &p : particles.particles) {
+  for (const auto &p : particles.born) {
     bool on_outer = false;
     for (double x : p.x) on_outer = on_outer || std::abs(x) < 1e-12 || std::abs(x - 1) < 1e-12;
     outer = outer && on_outer;

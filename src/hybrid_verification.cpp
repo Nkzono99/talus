@@ -2,6 +2,7 @@
 #include "talus/parallel.hpp"
 #include <algorithm>
 #include <iostream>
+#include <numeric>
 
 namespace ps {
 namespace {
@@ -154,17 +155,21 @@ void emission_order(MPI_Comm comm) {
       forward.particles.push_back(forward.create_particle(ci, 0, x, v, .01));
       reverse.particles.push_back(reverse.create_particle(ci, 0, x, v, .01));
     }
-  std::reverse(reverse.particles.begin(), reverse.particles.end());
+  std::vector<std::uint32_t> backwards(reverse.particles.size());
+  std::iota(backwards.rbegin(), backwards.rend(), 0);
+  reverse.particles.arrange(backwards);
   forward.advance(field, .6, 1); forward.finish_step(field);
   reverse.advance(field, .6, 1); reverse.finish_step(field);
-  const auto less = [](const Particle &a, const Particle &b) { return a.id < b.id; };
-  std::sort(forward.particles.begin(), forward.particles.end(), less);
-  std::sort(reverse.particles.begin(), reverse.particles.end(), less);
-  bool same = forward.particles.size() == reverse.particles.size() &&
-              forward.birth_counter == reverse.birth_counter;
+  const auto by_id = [](const ParticleSet &p) {
+    auto all = p.particles.list();
+    std::sort(all.begin(), all.end(), [](const Particle &a, const Particle &b) { return a.id < b.id; });
+    return all;
+  };
+  const auto first = by_id(forward), second = by_id(reverse);
+  bool same = first.size() == second.size() && forward.birth_counter == reverse.birth_counter;
   std::uint64_t fingerprint = 0;
-  for (std::size_t i = 0; same && i < forward.particles.size(); ++i) {
-    const auto &a = forward.particles[i], &b = reverse.particles[i];
+  for (std::size_t i = 0; same && i < first.size(); ++i) {
+    const auto &a = first[i], &b = second[i];
     same = a.id == b.id && a.random_state == b.random_state && a.x == b.x && a.v == b.v &&
            a.species == b.species && a.cell == b.cell;
     fingerprint ^= a.id * 0x9e3779b97f4a7c15ULL ^ a.random_state[0] ^ a.random_state[1];
@@ -201,17 +206,17 @@ void source_order(MPI_Comm comm) {
   omp_set_num_threads(threads);
 #endif
   reversed.inject_sources(field, .2, 17, true);
-  bool same = serial.particles.size() == reversed.particles.size() &&
+  bool same = serial.born.size() == reversed.born.size() &&
               serial.birth_counter == reversed.birth_counter && serial.surface == reversed.surface &&
               serial.external_charge == reversed.external_charge && serial.external_energy == reversed.external_energy &&
               serial.emitted_energy == reversed.emitted_energy && serial.electrode_charge == reversed.electrode_charge &&
               serial.injected == reversed.injected && serial.emitted == reversed.emitted;
   std::uint64_t fingerprint = 0;
-  for (std::size_t i = 0; same && i < serial.particles.size(); ++i) {
-    const auto &a = serial.particles[i], &b = reversed.particles[i];
+  for (std::size_t i = 0; same && i < serial.born.size(); ++i) {
+    const auto &a = serial.born[i], &b = reversed.born[i];
     same = a.id == b.id && a.random_state == b.random_state && a.x == b.x && a.v == b.v &&
            a.species == b.species && a.cell == b.cell && a.remaining == b.remaining &&
-           a.end_kick == b.end_kick;
+           a.end_kick == b.end_kick && a.segment_electric == b.segment_electric;
     fingerprint ^= a.id * 0x9e3779b97f4a7c15ULL ^ a.random_state[0] ^ a.random_state[1];
   }
   const auto count = serial.count();
@@ -220,7 +225,7 @@ void source_order(MPI_Comm comm) {
   // charge ledgers from the canonical birth stream, independently of source
   // finalization; parallel workers must not change the addition order.
   ChargeSum external, electrode;
-  for (const auto &p : serial.particles) {
+  for (const auto &p : serial.born) {
     if (p.x[2] > .5) external += serial.charge(p) * p.weight;
     else electrode += -serial.charge(p) * p.weight;
   }
@@ -236,8 +241,9 @@ void particle_passes(MPI_Comm comm) {
   ParticleSet reference(mesh), fused(mesh);
   reference.initialize(8, 1, 25, .2, 714);
   fused.initialize(8, 1, 25, .2, 714);
-  for (auto &p : reference.particles) p.weight *= 1 + .125 * (p.id % 7);
-  for (auto &p : fused.particles) p.weight *= 1 + .125 * (p.id % 7);
+  const auto unequal = [](Particle &p) { p.weight *= 1 + .125 * (p.id % 7); };
+  reference.particles.modify(unequal);
+  fused.particles.modify(unequal);
   reference.physics.magnetic = fused.physics.magnetic = {.2, -.1, .3};
   const double dt = .017;
   for (auto &e : a.electric) e = {.1, .2, -.3};
@@ -246,16 +252,13 @@ void particle_passes(MPI_Comm comm) {
   const int threads = thread_count();
   omp_set_num_threads(1);
 #endif
-  // Independent unfused first half kick; includes cross-cell/rank trajectories.
-  for (auto &p : reference.particles) {
-    p.end_kick = .5 * dt;
-    p.v = boris_velocity(p.v, a.electric.at(p.cell), reference.physics.magnetic, reference.charge_mass(p), .5 * dt);
-    p.remaining = dt; p.crossings = 0; p.wall_state = -1;
-  }
-  reference.drift(dt, true, &a);
+  // Both half kicks on their own; includes cross-cell/rank trajectories.
+  reference.kick(a, .5 * dt);
+  reference.drift(dt);
   std::vector<double> serial_moments, threaded_moments;
   reference.deposit(a, &serial_moments);
   a.solve();
+  reference.kick(a, .5 * dt);
   const auto serial = reference.finish_step(a);
 #ifdef _OPENMP
   omp_set_num_threads(threads);
@@ -271,6 +274,15 @@ void particle_passes(MPI_Comm comm) {
     same = p.id == q.id && p.x == q.x && p.v == q.v && p.cell == q.cell && p.random_state == q.random_state;
   }
   check(same, "stable index, routing, moments and fused kicks are thread independent", comm);
+  Field c(mesh);
+  for (auto &e : c.electric) e = {.1, .2, -.3};
+  ParticleSet joint(mesh);
+  joint.initialize(8, 1, 25, .2, 714);
+  joint.particles.modify(unequal);
+  joint.physics.magnetic = reference.physics.magnetic;
+  std::vector<double> joint_moments;
+  joint.advance_and_deposit(c, dt, 1, &joint_moments);
+  check(joint_moments == serial_moments && c.plasma_load == b.plasma_load, "deposition during the drift", comm);
   const double charge = fused.plasma_charge(), energy = fused.kinetic_energy();
   check(std::abs(totals[0] - charge) < 1e-12 &&
             std::abs(totals[1] - energy) < 1e-12 * std::max(1., energy),

@@ -251,7 +251,7 @@ void surface_models(MPI_Comm comm) {
     p.configure(model);
     place(p, {.1, .5, .8}, {-1, .2, .3}, 0, 1e-4);
     if (!p.particles.empty()) {
-      const auto original = p.particles.front();
+      const auto original = p.particles[0];
       p.particles.clear();
       for (int i = 0; i < 10000; ++i)
         p.particles.push_back(p.create_particle(original.cell, 0, original.x, original.v, 1e-4));
@@ -324,6 +324,66 @@ void driven_pic(MPI_Comm comm, const std::string &directory) {
     std::cout << "PASS driven_magnetized_pic injected=" << injected << " expected=" << expected
               << " emitted=" << emitted << '\n';
 }
+// Depositing while the particles still travel between the ranks gives the same bits as afterwards, with
+// particles that enter, leave, reflect and release others, and with weights that change after the drift.
+void joint_step(MPI_Comm comm) {
+  auto mesh = test_mesh(comm);
+  Field f(mesh), g(mesh);
+  auto model = empty_physics();
+  model.magnetic = {.2, .3, .5};
+  for (auto &s : model.species) {
+    s.density = 1;
+    s.ppc = 6;
+    s.temperature = {1, 1.2, 1.4};
+    s.inflow_tags = {11};
+    s.macro_weight = 4e-4;
+  }
+  auto &law = model.surfaces[30];
+  law.emitted_species = 0;
+  law.photo_flux = 1;
+  law.photo_temperature = law.secondary_temperature = .5;
+  law.diffuse = .3;
+  law.yield_max = 1;
+  model.weights.mode = "split_merge";
+  model.weights.every = 3;
+  model.weights.target_ppc = 20;
+  ParticleSet joint(mesh), apart(mesh);
+  joint.initialize(model);
+  apart.initialize(model);
+  joint.deposit(f);
+  f.solve();
+  const double dt = .05;
+  for (int step = 1; step <= 7; ++step) {
+    g.electric = f.electric;
+    std::vector<double> moments, expected;
+    apart.advance(g, dt, step);
+    apart.deposit(g, &expected);
+    joint.advance_and_deposit(f, dt, step, &moments);
+    bool same = f.plasma_load == g.plasma_load && moments == expected && joint.surface == apart.surface &&
+                joint.particles.size() == apart.particles.size();
+    for (std::size_t i = 0; same && i < joint.particles.size(); ++i) {
+      const auto &p = joint.particles[i], &q = apart.particles[i];
+      same = p.id == q.id && p.x == q.x && p.v == q.v && p.cell == q.cell && p.weight == q.weight &&
+             p.random_state == q.random_state && p.end_kick == q.end_kick;
+    }
+    PetscBool equal;
+    PS_PETSC(VecEqual(f.load, g.load, &equal));
+    check(same && equal, "a deposition during the drift differs from one after it", comm);
+    f.solve();
+    g.electric = f.electric;
+    joint.finish_step(f);
+    apart.finish_step(g);
+  }
+  std::array<std::uint64_t, 5> events{joint.injected, joint.emitted, joint.escaped, joint.reflected, joint.weight_splits};
+  MPI_Allreduce(MPI_IN_PLACE, events.data(), 5, MPI_UINT64_T, MPI_SUM, comm);
+  if (mesh.rank == 0) {
+    std::cout << "joint_step injected, emitted, escaped, reflected, split:";
+    for (const auto count : events) std::cout << ' ' << count;
+    std::cout << '\n';
+  }
+  check(*std::min_element(events.begin(), events.end()) > 20, "too few events for the test of a joint step", comm);
+  if (mesh.rank == 0) std::cout << "PASS joint_step\n";
+}
 } // namespace
 void verify_extensions(MPI_Comm comm, const std::string &directory) {
   verify_physics(comm);
@@ -337,6 +397,7 @@ void verify_extensions(MPI_Comm comm, const std::string &directory) {
   magnetized(comm);
   surface_models(comm);
   driven_pic(comm, directory);
+  joint_step(comm);
   verify_boundaries(comm);
   verify_state_io(comm, directory + "/state");
   int rank;

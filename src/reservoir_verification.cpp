@@ -4,7 +4,7 @@
 
 namespace ps {
 void verify_reservoirs(MPI_Comm comm, const std::string &directory) {
-  static_assert(sizeof(Particle) == 112, "Reservoir state must not enlarge Particle");
+  static_assert(ParticleStore::bytes == 96, "Reservoir state must not enlarge the particles");
   int rank;
   MPI_Comm_rank(comm, &rank);
   auto raw = rank == 0 ? make_slab(4, 0, 1, false) : RawMesh{};
@@ -46,7 +46,7 @@ void verify_reservoirs(MPI_Comm comm, const std::string &directory) {
   std::fill(field.electric.begin(), field.electric.end(), V3{});
   particles.inject_sources(field, .05, 1);
   int wrong = 0;
-  for (const auto &p : particles.particles)
+  for (const auto &p : particles.born)
     wrong |= p.v != V3{0, 0, -2} || p.weight != s.macro_weight;
   MPI_Allreduce(MPI_IN_PLACE, &wrong, 1, MPI_INT, MPI_MAX, comm);
   require(!wrong && particles.count() == 320, "Separate inflow density/drift/temperature failed");
@@ -78,7 +78,7 @@ void verify_reservoirs(MPI_Comm comm, const std::string &directory) {
   state.log_scale = std::log(r.max_scale);
   controlled.update_reservoirs(.01);
   require(state.log_scale == std::log(r.max_scale), "Reservoir anti-windup failed");
-  for (auto &p : controlled.particles) p.weight *= 4;
+  for (std::size_t i = 0; i < controlled.particles.size(); ++i) controlled.particles.weight[i] *= 4;
   controlled.update_reservoirs(.01);
   require(std::abs(state.log_scale - (std::log(r.max_scale) - .01)) < 1e-14,
           "Reservoir did not leave saturation after overshoot");

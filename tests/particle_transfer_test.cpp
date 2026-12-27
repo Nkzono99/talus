@@ -57,7 +57,6 @@ int main(int argc, char **argv) {
       double error = 0;
       for (const auto &p : set.particles) {
         error = finite_max(error, norm(p.x - destination));
-        require(p.remaining == 0 && p.wall_state == -1, "Incomplete migrated particle");
         after[0] += p.id; after[1] ^= p.random_state[0];
       }
       MPI_Allreduce(MPI_IN_PLACE, &after[0], 1, MPI_UINT64_T, MPI_SUM, mesh.comm);
@@ -67,8 +66,8 @@ int main(int argc, char **argv) {
               global_sum(set.migrations, mesh.comm) == number, "Transfer trajectory mismatch");
       const double peak = global_max(peak_rss_bytes(), mesh.comm);
       if (rank == 0)
-        std::cout << "PASS particle_transfer count=" << number << " record_bytes=" << sizeof(Particle)
-                  << " message_bytes=" << number * sizeof(Particle) << " peak_rss=" << peak << '\n';
+        std::cout << "PASS particle_transfer count=" << number << " record_bytes=" << sizeof(Flight)
+                  << " message_bytes=" << number * sizeof(Flight) << " peak_rss=" << peak << '\n';
     }
     PetscFinalize();
     return 0;

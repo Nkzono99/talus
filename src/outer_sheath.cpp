@@ -121,7 +121,8 @@ OuterSheath::OuterSheath(const ParticleSet &particles, int tag)
       if (law.photo_flux == 0 && law.thermal_flux == 0) continue;
       const double magnitude = norm(law.light_direction);
       const double light = magnitude == 0 ? 1 : std::max(0., dot(c.outward(face), (1 / magnitude) * law.light_direction));
-      const double lit = particles.observables.faces.at(surface_key(c, face)).lit_fraction;
+      const auto &observables = particles.observables;
+      const double lit = observables.faces[observables.index(c, face)].lit_fraction;
       const double photo = law.photo_flux * light * lit * c.area(face), thermal = law.thermal_flux * c.area(face);
       emission.add(photo + thermal);
       heat.add(photo * law.photo_temperature + thermal * law.thermal_temperature);

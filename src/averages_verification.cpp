@@ -21,7 +21,7 @@ void equivalent(const ExponentialAverages &a, const ExponentialAverages &b, MPI_
     for (std::size_t i = 0; i < x.size(); ++i) error = std::max(error, std::abs(x[i] - y[i]));
   };
   compare(a.potential, b.potential); compare(a.cells, b.cells);
-  for (const auto &entry : a.faces) compare(entry.second, b.faces.at(entry.first));
+  compare(a.faces, b.faces);
   error = global_max(error, comm);
   int rank, size;
   MPI_Comm_rank(comm, &rank); MPI_Comm_size(comm, &size);
@@ -91,13 +91,13 @@ void verify_averages(MPI_Comm comm, const std::string &directory) {
   check(good, "density and velocity moments normalized by cell volume and bias weight", comm);
   const auto surface = surface_fields(field, p, false);
   good = true;
-  for (const auto &entry : p.averages.faces) {
-    const auto ci = entry.first / 4 - mesh.cell_offsets[mesh.rank];
-    const int f = entry.first % 4;
-    good &= close(p.averages.corrected(entry.second[0]), face_sigma(mesh, surface, ci, f));
-    good &= close(p.averages.corrected(entry.second[1]), face_fields(field, surface, ci, f)[2]);
-    good &= close(p.averages.corrected(entry.second[2]), -1);
-    good &= close(p.averages.corrected(entry.second[3]), -2);
+  for (std::size_t i = 0; i < p.observables.faces.size(); ++i) {
+    const int ci = p.observables.faces[i].cell, f = p.observables.faces[i].face;
+    const double *row = &p.averages.faces.at(i * p.averages.face_width());
+    good &= close(p.averages.corrected(row[0]), face_sigma(mesh, surface, ci, f));
+    good &= close(p.averages.corrected(row[1]), face_fields(field, surface, ci, f)[2]);
+    good &= close(p.averages.corrected(row[2]), -1);
+    good &= close(p.averages.corrected(row[3]), -2);
   }
   check(good, "unfiltered consistent flux / sigma / signed interval flux", comm);
   // Independent statistical oracle for a loaded anisotropic drifting Maxwellian.
@@ -166,10 +166,11 @@ void verify_averages(MPI_Comm comm, const std::string &directory) {
   // above may differ by reduction roundoff before any redistribution occurs.
   write_state(restart_mesh, restart_field, restart, run, directory + "/fixture.h5");
   // Deliberately skew particle work, then require per-cell and face identity.
-  for (auto &particle : restart.particles)
-    if (restart_mesh.cells[particle.cell].order > restart_mesh.global_cells / 4) particle.weight = 0;
-  restart.particles.erase(std::remove_if(restart.particles.begin(), restart.particles.end(),
-      [](const Particle &p) { return p.weight == 0; }), restart.particles.end());
+  auto kept = restart.particles.list();
+  kept.erase(std::remove_if(kept.begin(), kept.end(), [&](const Particle &p) {
+    return restart_mesh.cells[p.cell].order > restart_mesh.global_cells / 4;
+  }), kept.end());
+  restart.particles.assign(kept);
   BalanceOptions balance;
   balance.threshold = 1; balance.min_improvement = 0;
   const auto moved = rebalance(restart_mesh, restart, restart_field, balance, true);

@@ -176,7 +176,7 @@ void distributed(MPI_Comm comm) {
   for (const auto &c : m.cells) for (int f = 0; f < 4; ++f) {
     if (!observable_face(c,f) || c.boundary[f] != 30) continue;
     const auto t = shadow_triangle(c,f);
-    const double lit = p.observables.faces.at(t.key).lit_fraction;
+    const double lit = p.observables.faces[p.observables.index(c, f)].lit_fraction;
     good = good && lit >= 0 && lit <= 1;
     fingerprint ^= (t.key + 1) * 0x9e3779b97f4a7c15ULL * (1 + std::llround(257 * lit));
     bool is_floor = true;
@@ -190,7 +190,7 @@ void distributed(MPI_Comm comm) {
   Field field(m);
   p.inject_sources(field, .001, 1);
   std::uint64_t births = 0;
-  for (const auto &a : p.particles) births ^= a.id * 0x9e3779b97f4a7c15ULL ^ a.random_state[0];
+  for (const auto &a : p.born) births ^= a.id * 0x9e3779b97f4a7c15ULL ^ a.random_state[0];
   MPI_Allreduce(MPI_IN_PLACE,&births,1,MPI_UINT64_T,MPI_BXOR,comm);
   const auto count = p.count();
   check(count > 0, "photoelectron births exercise shadowed emission",comm);
@@ -204,17 +204,17 @@ void distributed(MPI_Comm comm) {
   good = true;
   for (const auto &c : m.cells) for (int f = 0; f < 4; ++f) {
     if (!observable_face(c, f) || c.boundary[f] != 30) continue;
-    const auto &entry = flux.observables.faces.at(surface_key(c, f));
+    const auto entry = flux.observables.index(c, f);
     const double cosine = std::max(0., dot(c.outward(f), law.light_direction) / norm(law.light_direction));
-    const double expected = c.area(f) * cosine * entry.lit_fraction * .001 / flux.physics.species[0].macro_weight;
-    const double actual = entry.species[0].count[photo_event];
+    const double expected = c.area(f) * cosine * flux.observables.faces[entry].lit_fraction * .001 / flux.physics.species[0].macro_weight;
+    const double actual = flux.observables.total[flux.observables.row(entry, 0)].count[photo_event];
     good = good && std::abs(actual - expected) <= 1. + 1e-10 && (expected > 0 || actual == 0);
   }
   check(good, "shadow_lit_fraction_weights_actual_births", comm);
   model.photo_shadowing = false;
   ParticleSet old(m); old.configure(model);
   good = true;
-  for (const auto &e : old.observables.faces) good = good && e.second.lit_fraction == 1;
+  for (const auto &face : old.observables.faces) good = good && face.lit_fraction == 1;
   check(good, "explicit opt-out retains uniform visibility",comm);
   if (!rank) std::cout << "PASS shadow_distributed floor=" << floor << " analytic=.125 fingerprint="
                        << fingerprint << " births=" << count << " birth_fingerprint=" << births << '\n';
@@ -249,13 +249,13 @@ void sphere_emission(MPI_Comm comm) {
   bool good=true;
   for (const auto &c:m.cells) for (int f=0; f<4; ++f)
     if (observable_face(c,f) && c.boundary[f]==30)
-      good = good && shaded.observables.faces.at(surface_key(c,f)).lit_fraction ==
+      good = good && shaded.observables.faces[shaded.observables.index(c,f)].lit_fraction ==
                         (dot(c.outward(f),law.light_direction)>0 ? 1. : 0.);
   Field field(m);
   shaded.inject_sources(field,.01,1); old.inject_sources(field,.01,1);
-  good = good && shaded.particles.size()==old.particles.size();
-  for (std::size_t i=0; good && i<shaded.particles.size(); ++i) {
-    const auto &a=shaded.particles[i], &b=old.particles[i];
+  good = good && shaded.born.size()==old.born.size();
+  for (std::size_t i=0; good && i<shaded.born.size(); ++i) {
+    const auto &a=shaded.born[i], &b=old.born[i];
     good = a.id==b.id && a.random_state==b.random_state && a.x==b.x && a.v==b.v;
   }
   check(good,"sphere cosine-only and shadowed births are identical",comm);

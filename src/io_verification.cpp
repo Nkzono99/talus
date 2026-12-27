@@ -20,12 +20,11 @@ void advance(ParticleSet &p, Field &f, const RunState &state, int from, int to) 
     p.observables.sample(f, p, step * state.dt, state.dt);
     std::array<double, surface_event_count> charges{};
     std::array<std::uint64_t, surface_event_count> counts{};
-    for (const auto &face : p.observables.faces)
-      for (const auto &s : face.second.species)
-        for (int k = 0; k < surface_event_count; ++k) {
-          charges[k] += s.charge[k];
-          counts[k] += s.count[k];
-        }
+    for (const auto &events : p.observables.total)
+      for (int k = 0; k < surface_event_count; ++k) {
+        charges[k] += events.charge[k];
+        counts[k] += events.count[k];
+      }
     MPI_Allreduce(MPI_IN_PLACE, charges.data(), surface_event_count, MPI_DOUBLE, MPI_SUM, p.mesh.comm);
     MPI_Allreduce(MPI_IN_PLACE, counts.data(), surface_event_count, MPI_UINT64_T, MPI_SUM, p.mesh.comm);
     const auto emitted = charges[secondary_event] + charges[photo_event] + charges[thermal_event];
@@ -51,9 +50,9 @@ void equivalent(const ParticleSet &a, const Field &af, const ParticleSet &b, con
                 bool exact) {
   check(a.particles.size() == b.particles.size() && a.birth_counter == b.birth_counter,
         "particle count and persistent birth counter", a.mesh.comm);
-  std::map<std::uint64_t, const Particle *> lookup;
+  std::map<std::uint64_t, Particle> lookup;
   for (const auto &p : a.particles)
-    lookup.emplace(p.id, &p);
+    lookup.emplace(p.id, p);
   bool okay = true;
   double error = 0;
   for (const auto &p : b.particles) {
@@ -62,7 +61,7 @@ void equivalent(const ParticleSet &a, const Field &af, const ParticleSet &b, con
       okay = false;
       continue;
     }
-    const auto &q = *found->second;
+    const auto &q = found->second;
     okay = okay && p.random_state == q.random_state && p.species == q.species &&
            p.weight == q.weight && b.charge(p) == a.charge(q) && b.mass(p) == a.mass(q);
     error = finite_max(error, norm(p.x - q.x) + norm(p.v - q.v));
@@ -80,18 +79,21 @@ void equivalent(const ParticleSet &a, const Field &af, const ParticleSet &b, con
          a.observables.duration == b.observables.duration &&
          a.observables.last_time == b.observables.last_time;
   double ledger_error = 0;
-  for (const auto &e : a.observables.faces) {
-    const auto &other = b.observables.faces.at(e.first);
-    okay = okay && e.second.lit_fraction == other.lit_fraction;
+  for (std::size_t i = 0; i < a.observables.faces.size() && okay; ++i) {
+    const auto &face = a.observables.faces[i], &other = b.observables.faces[i];
+    okay = face.key == other.key && face.lit_fraction == other.lit_fraction;
     for (int k = 0; k < 4; ++k)
-      ledger_error = std::max(ledger_error, std::abs(e.second.integral[k] - other.integral[k]));
-    for (std::size_t si = 0; si < e.second.species.size(); ++si) {
-      const auto &x = e.second.species[si], &y = other.species[si];
-      okay = okay && x.count == y.count && x.step_count == y.step_count;
-      ledger_error = std::max({ledger_error, std::abs(x.absorbed - y.absorbed), std::abs(x.emitted - y.emitted)});
+      ledger_error = std::max(ledger_error, std::abs(face.integral[k] - other.integral[k]));
+  }
+  okay = okay && a.observables.total.size() == b.observables.total.size();
+  for (std::size_t j = 0; j < a.observables.total.size() && okay; ++j) {
+    const auto &x = a.observables.window[j], &y = b.observables.window[j];
+    ledger_error = std::max({ledger_error, std::abs(x.absorbed - y.absorbed), std::abs(x.emitted - y.emitted)});
+    for (const auto table : {&SurfaceObservables::total, &SurfaceObservables::step}) {
+      const auto &events = (a.observables.*table)[j], &others = (b.observables.*table)[j];
+      okay = okay && events.count == others.count;
       for (int k = 0; k < surface_event_count; ++k)
-        ledger_error = std::max({ledger_error, std::abs(x.charge[k] - y.charge[k]),
-                                              std::abs(x.step_charge[k] - y.step_charge[k])});
+        ledger_error = std::max(ledger_error, std::abs(events.charge[k] - others.charge[k]));
     }
   }
   check(okay && global_max(ledger_error, a.mesh.comm) < (exact ? 1e-15 : 1e-9),

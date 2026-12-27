@@ -24,6 +24,8 @@ public:
   MPI_Comm open();
   // Collective over the simulation, like publish: the tables and grids that connections can name.
   void define(const Mesh &);
+  // Whether a connection takes velocities at this step: publish then needs particles with their closing kick.
+  bool needs_velocities(int step);
   // What the connections take of the state at the end of a step.
   void publish(const Field &, const ParticleSet &, int step, double time);
   // Collective over the job, after the receiving programs took what was sent.

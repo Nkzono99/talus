@@ -179,6 +179,7 @@ struct DataExport::Link {
   }
   void send_surface(const Field &field, const ParticleSet &particles, int step, double time) {
     const auto &mesh = field.mesh;
+    const auto &observables = particles.observables;
     SurfaceFields fields;
     if (needs("surface", surface_columns, {"sigma", "charge", "normal_electric_flux"}))
       fields = surface_fields(field, particles, false); // sums over the ranks
@@ -214,7 +215,7 @@ struct DataExport::Link {
         f.potential = values[0];
         f.normal_electric_raw = values[1];
         f.normal_electric_flux = values[2];
-        f.lit_fraction = particles.observables.faces.at(f.id).lit_fraction;
+        f.lit_fraction = observables.faces[observables.index(c, side)].lit_fraction;
       }
     const auto &face = front(faces);
     Columns columns;
@@ -229,14 +230,24 @@ struct DataExport::Link {
       columns.add(*value, sizeof face);
     send_rows("surface", step, time, columns, faces.size());
   }
-  void send_particles(const std::vector<Particle> &particles, int step, double time) {
-    const auto &particle = front(particles);
+  void send_particles(const ParticleStore &particles, int step, double time) {
+    struct Label {
+      std::uint64_t id = 0;
+      int species = 0;
+    };
+    std::vector<Label> labels(particles.size());
+    if (needs("particles", particle_columns, {"id", "species"}))
+      parallel_for(labels.size(), [&](std::size_t i) {
+        labels[i] = {particles.record(particles.tag[i]).id, particles.species(i)};
+      });
+    static const double none = 0; // for a rank without particles
+    const auto &label = front(labels);
     Columns columns;
-    columns.add(particle.id, sizeof particle);
-    columns.add(particle.species, sizeof particle);
-    columns.add(particle.x, sizeof particle);
-    columns.add(particle.v, sizeof particle);
-    columns.add(particle.weight, sizeof particle);
+    columns.add(label.id, sizeof label);
+    columns.add(label.species, sizeof label);
+    for (const auto *vector : {&particles.x, &particles.v})
+      for (const auto &component : *vector) columns.add(particles.empty() ? none : component[0], sizeof(double));
+    columns.add(particles.empty() ? none : particles.weight[0], sizeof(double));
     send_rows("particles", step, time, columns, particles.size());
   }
 };
@@ -290,6 +301,9 @@ void DataExport::define(const Mesh &mesh) {
                               &error), error);
   link->defined = true;
 }
+bool DataExport::needs_velocities(int step) {
+  return link && link->wants("particles", step) && link->needs("particles", particle_columns, {"vx", "vy", "vz"});
+}
 void DataExport::publish(const Field &field, const ParticleSet &particles, int step, double time) {
   if (!link) return;
   // A receiver that takes the frames in the order of sending has the shape before the potential on it.
@@ -336,6 +350,7 @@ MPI_Comm DataExport::open() {
   return MPI_COMM_WORLD;
 }
 void DataExport::define(const Mesh &) {}
+bool DataExport::needs_velocities(int) { return false; }
 void DataExport::publish(const Field &, const ParticleSet &, int, double) {}
 void DataExport::close() {}
 void DataExport::abort(const std::string &, int) {}
