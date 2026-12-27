@@ -65,7 +65,7 @@ struct Columns {
     for (const auto &item : first) add(item, stride);
   }
 };
-// What the columns of an empty table point to; nothing reads it.
+// What the columns of an empty table point to, and those that no connection takes; nothing reads it.
 template <class Record> const Record &front(const std::vector<Record> &records) {
   static const Record none{};
   return records.empty() ? none : records.front();
@@ -151,9 +151,10 @@ struct DataExport::Link {
       std::array<double, 4> potential{};
       double charge_density = 0;
     };
-    std::vector<Values> values(cells.size());
+    std::vector<Values> values;
     if (needs("cells", cell_columns, {"x", "y", "z", "potential1", "potential2", "potential3", "potential4",
-                                      "charge_density"}))
+                                      "charge_density"})) {
+      values.resize(cells.size());
       parallel_for(cells.size(), [&](std::size_t i) {
         const auto &c = cells[i];
         auto &v = values[i];
@@ -162,6 +163,7 @@ struct DataExport::Link {
         const auto &q = field.plasma_load[i];
         v.charge_density = (q[0] + q[1] + q[2] + q[3]) / c.volume;
       });
+    }
     const auto &cell = front(cells);
     const auto &value = front(values);
     const auto &electric = front(field.electric);
@@ -235,11 +237,13 @@ struct DataExport::Link {
       std::uint64_t id = 0;
       int species = 0;
     };
-    std::vector<Label> labels(particles.size());
-    if (needs("particles", particle_columns, {"id", "species"}))
+    std::vector<Label> labels;
+    if (needs("particles", particle_columns, {"id", "species"})) {
+      labels.resize(particles.size());
       parallel_for(labels.size(), [&](std::size_t i) {
         labels[i] = {particles.record(particles.tag[i]).id, particles.species(i)};
       });
+    }
     static const double none = 0; // for a rank without particles
     const auto &label = front(labels);
     Columns columns;

@@ -266,12 +266,57 @@ class DataExportTests(unittest.TestCase):
         self.accept(2, "-case", "export.toml", "-output", "export", "-output_every", "6")
         self.accept(1, "-case", "plain.toml", "-output", "plain", "-output_every", "1")
         self.compare(Received(directory), "plain", range(7))
-        with h5py.File(self.directory / "export/state_00000006.h5") as a, h5py.File(self.directory / "plain/state_00000006.h5") as b:
+        self.assert_same_state("export/state_00000006.h5", "plain/state_00000006.h5")
+
+    def assert_same_state(self, first, second):
+        with h5py.File(self.directory / first) as a, h5py.File(self.directory / second) as b:
             names = []
             b.visititems(lambda name, item: names.append(name) if isinstance(item, h5py.Dataset) else None)
             for name in names:
                 if not name.startswith("configuration/"):  # holds the text of the case
                     np.testing.assert_array_equal(a[name][()], b[name][()], name)
+
+    def test_velocities_at_some_steps(self):
+        """The closing kick is done early only where a connection takes velocities; particles are split and merged."""
+        directory = self.write_case("""
+[[export.connections]]
+from = "particles"
+to = "receiver.places"
+columns = ["x", "z"]
+[[export.connections]]
+from = "particles"
+to = "receiver.rising"
+every = 2
+selection = "vz > 0"
+columns = ["id"]
+[[export.connections]]
+from = "particles"
+to = "receiver.latest"
+every = 3
+delivery = "latest"
+sample = 4
+columns = ["id", "vx", "weight"]
+""", "export.toml")
+        self.write_case("", "plain.toml")
+        weights = ("-weight_control", "split_merge", "-weight_target_ppc", "4", "-weight_max_ppc", "6", "-weight_every", "3")
+        self.accept(2, "-case", "export.toml", "-output", "export", "-output_every", "6", *weights)
+        self.accept(1, "-case", "plain.toml", "-output", "plain", "-output_every", "1", *weights)
+        received = Received(directory)
+        self.assertEqual((received.steps("places"), received.steps("rising")), (list(range(7)), [0, 2, 4, 6]))
+        self.assertTrue(received.steps("latest") and set(received.steps("latest")) <= {0, 3, 6})
+        expected = {step: state_tables(self.directory / f"plain/state_{step:08d}.h5")[0]["particles"] for step in range(7)}
+        for step, particles in expected.items():
+            for column, values in received.values("places", step).items():
+                np.testing.assert_array_equal(values, particles[column], f"{column} at step {step}")
+        for step in received.steps("rising"):
+            np.testing.assert_array_equal(received.values("rising", step)["id"], expected[step]["id"][expected[step]["vz"] > 0])
+        for step in received.steps("latest"):
+            table, particles = received.values("latest", step), expected[step]
+            chosen = np.isin(particles["id"], table["id"])
+            self.assertTrue(0 < chosen.sum() == len(table["id"]) < len(chosen))
+            for column, values in table.items():
+                np.testing.assert_array_equal(values, particles[column][chosen], f"{column} at step {step}")
+        self.assert_same_state("export/state_00000006.h5", "plain/state_00000006.h5")
 
     def test_restart(self):
         self.write_case("", "plain.toml")
