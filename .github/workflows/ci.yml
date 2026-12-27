@@ -63,6 +63,8 @@ jobs:
   exchanges-with-mpich:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      UCX_TLS: self,tcp # leaves the network card alone, as above
     defaults:
       run:
         shell: bash -el {0}
@@ -81,4 +83,4 @@ jobs:
             -DPETSC_DIR="$CONDA_PREFIX" -DPython3_EXECUTABLE="$(command -v python)"
           cmake --build build -j4 --target exchange_test
       - name: Tests
-        run: ctest --test-dir build -R '^exchange_rank2$' --output-on-failure --timeout 300
+        run: ctest --test-dir build -R '^exchange_rank2$' --no-tests=error --output-on-failure --timeout 300
