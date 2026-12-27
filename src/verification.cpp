@@ -718,6 +718,45 @@ void best_cuts(MPI_Comm comm) {
           "another partition gives the busiest rank less work", comm);
   }
 }
+// The cells may move while the closing kick of the step is still due: the particles take along what they lack, also
+// those that lack another part of a step than the rest.
+void moves_before_kick(MPI_Comm comm) {
+  auto m = test_mesh(4, comm), n = test_mesh(4, comm);
+  const auto potential = [](const Node &node) { return node.boundary == 10 ? -3. : 2.; };
+  Field f(m, 4, potential), g(n, 4, potential);
+  ParticleSet due(m), done(n);
+  due.initialize(6, 1, 25, .5, 111);
+  done.initialize(6, 1, 25, .5, 111);
+  BalanceOptions options;
+  options.threshold = 1;
+  options.min_improvement = 0;
+  std::uint64_t moved = 0;
+  constexpr int steps = 4;
+  for (int step = 1; step <= steps; ++step) {
+    for (auto *p : {&due, &done}) {
+      p->advance(p == &due ? f : g, .03, step);
+      p->particles.modify([](Particle &a) { a.end_kick *= a.id % 3 ? 1 : .3; });
+    }
+    due.deposit(f);
+    f.solve();
+    PS_PETSC(VecCopy(f.phi, g.phi));
+    g.refresh_mesh();
+    done.finish_step(g);
+    options.cell_weight = step % 2 ? 1 : 100;
+    options.particle_weight = step % 2;
+    const auto result = rebalance(m, due, f, options);
+    rebalance(n, done, g, options);
+    moved += result.moved_particles;
+    check(m.cell_offsets == n.cell_offsets && f.electric == g.electric, "the same cells move", comm);
+    if (step == steps) due.finish_step(f);
+    const auto a = due.particles.list(), b = done.particles.list();
+    bool same = a.size() == b.size();
+    for (std::size_t i = 0; same && i < a.size(); ++i)
+      same = a[i].id == b[i].id && a[i].cell == b[i].cell && a[i].x == b[i].x && (step < steps || a[i].v == b[i].v);
+    check(same, "a particle that moves with its cell loses its closing kick", comm);
+  }
+  check(m.size == 1 || moved > 0, "no particle moved with its cell", comm);
+}
 // When the cells move during a run, for working times that this test makes up. They are meant in seconds.
 void measured_balance(MPI_Comm comm) {
   auto m = test_mesh(6, comm);
@@ -799,6 +838,7 @@ void load_balancing(MPI_Comm comm, const std::string &directory) {
   check(!rebalance(m, empty, f, options, true).changed, "indivisible cell obeys minimum gain",
         comm);
   best_cuts(comm);
+  moves_before_kick(comm);
   measured_balance(comm);
   if (m.rank == 0)
     std::cout << "PASS load_balancing (migration, persistent surface loads, fixed field, repeated PIC, "

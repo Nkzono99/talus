@@ -210,6 +210,8 @@ one("B03", "price of a move ignored", "src/balance.cpp", "|| lost <= patience * 
 one("B04", "waiting for the solver counts as work", "include/talus/phases.hpp", "Phase::kick, Phase::sample, Phase::diagnostics}", "Phase::kick, Phase::sample, Phase::diagnostics, Phase::poisson}", "ranks")
 one("B05", "cuts for a load that is higher than necessary", "src/balance.cpp", "    fill(high);", "    fill(mean + heaviest);", "ranks")
 one("B06", "particles that arrive from other ranks leave no charge", "src/particles.cpp", "    settle();\n  }\n  deposit_rest();\n}", "    settle();\n  }\n}", "hybrid")
+one("B07", "a particle that moves to another rank loses its closing kick", "src/balance.cpp", "outgoing_particles[destination].push_back(p);", "{ p.end_kick = 0; outgoing_particles[destination].push_back(p); }", "ranks")
+one("B08", "all particles get the common closing kick when cells move", "src/balance.cpp", "p.cell = static_cast<int>(order - cuts[destination]);", "p.cell = static_cast<int>(order - cuts[destination]), p.end_kick = particles.particles.end_kick;", "ranks")
 one("D01", "every rank reports the field energy of all ranks", "src/run_report.cpp", "sums.field_energy = field.energy_share();", "sums.field_energy = field.energy();", "ranks")
 one("D02", "the shares of a surface node are not added up", "src/surface.cpp", "  field.add_shares(sum);\n", "")
 one("G01", "residual norm of the solver from its own last value", "src/node_solver.cpp", "dots[2] - 2 * step * products[1]", "size * size - 2 * step * products[1]", "solver")

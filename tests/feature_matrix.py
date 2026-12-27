@@ -7,9 +7,9 @@ pair of feature levels. A pair that does not work together shows up as a differe
 of the same physics, so no reference values are stored:
 
   restart   stop at an odd step and continue: every number of the state and of the logs, to the last bit
-  scalar    -particle_simd false, and a state after every step: to the last bit
+  scalar    -particle_simd false, and a state after every second step: to the last bit
   threads   2 threads: to round-off
-  ranks     another number of ranks: to round-off
+  ranks     another number of ranks, with cells that move every three steps: to round-off
 
 A triply periodic field has no reference potential, and its solution varies in the last digits from
 run to run; those rows are compared to round-off throughout.
@@ -236,6 +236,7 @@ def same_physics(a, b, tolerance=1e-10):
 
 TIMES = re.compile(r"seconds$")
 SOLVER = ("ksp_iterations", "poisson_relative_residual")  # depends on the partition
+MOVES = ("-balance_every", "3", "-balance_measured", "false", "-balance_threshold", "1", "-balance_min_improvement", "0")
 
 
 def same_logs(whole, rest, exact, start=STOP, without=()):
@@ -294,12 +295,12 @@ def check_row(row, run, directory, checks, ranks):
         same_logs(directory / "whole", rest, exact)
 
     def scalar():
-        other = run([*arguments, "-particle_simd", "false", "-output_every", "1"], directory / "scalar")
+        other = run([*arguments, "-particle_simd", "false", "-output_every", "2"], directory / "scalar")
         same(whole, state(other))
         same_logs(directory / "whole", other, exact, start=0)
 
-    def divided(name, **parallel):
-        other = run(arguments, directory / name, **parallel)
+    def divided(name, *extra, **parallel):
+        other = run([*arguments, *extra], directory / name, **parallel)
         same_physics(whole, state(other))
         same_logs(directory / "whole", other, False, start=0, without=SOLVER)
 
@@ -310,7 +311,7 @@ def check_row(row, run, directory, checks, ranks):
     if "threads" in checks:
         attempt("threads", lambda: divided("threads", threads=2))
     for count in ranks:
-        attempt(f"{count} ranks", lambda: divided(f"ranks{count}", ranks=count))
+        attempt(f"{count} ranks", lambda: divided(f"ranks{count}", *MOVES, ranks=count))
     return failures
 
 

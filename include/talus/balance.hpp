@@ -26,7 +26,7 @@ struct BalanceResult {
   double seconds = 0;
 };
 LoadStats load_stats(const Mesh &, const ParticleSet &, const BalanceOptions &);
-// Collective; only call between completed timesteps, with no in-flight drift.
+// Collective; only call between two steps, with no flight under way. The closing kick may still be due.
 // Global field DOFs stay on their original ranks; cells/particles/surface loads move.
 // seconds: the time that this rank worked with its present cells, or zero on all ranks to go by the
 // estimated work alone. The estimate then tells how the time spreads over the cells of the rank.

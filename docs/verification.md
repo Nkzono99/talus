@@ -24,7 +24,7 @@ ctest --output-on-failure             # 全部（slow を含む）
 | `io_mpi4`、`weights_mpi2_omp4`、`averages_*` | HDF5 と再開、粒子の分割と併合、時間平均 |
 | `sheath_serial`、`_mpi4` | 外側のシースとの接合。流入の分布、面で戻る条件、面の電場、更新、再開（`TALUS_SHEATH_MODEL` を付けた build だけ） |
 | `command_line` | 本体の option がケースより優先されること、再開で変えられない値・つづりの誤り・効かない option で止まること、組込の解法に効かない設定の知らせ |
-| `feature_matrix`、`feature_matrix_mpi` | 本体を、機能の組み合わせ 32 通り（どの 2 つの機能の組も 1 度は入る）で流し、再開・通常の処理（毎 step の書き出しも）・2 thread・2 か 4 rank の結果（state と CSV のログ）が、止めない 1 rank の計算と一致すること |
+| `feature_matrix`、`feature_matrix_mpi` | 本体を、機能の組み合わせ 32 通り（どの 2 つの機能の組も 1 度は入る）で流し、再開・通常の処理（書き出しは 2 step ごと）・2 thread・2 か 4 rank（セルは 3 step ごとに移す）の結果（state と CSV のログ）が、止めない 1 rank の計算と一致すること |
 | `case_*` | ケースの読み取り、単位、エラー |
 | `builtin_*`、`python_geometry`、`python_terrain` | 格子の生成 |
 | `python_package`、`python_sheath_reservoir` | Python の解析、流入の準備 |
@@ -46,7 +46,7 @@ CMake に `-DPython3_EXECUTABLE=... -DTALUS_PYTHON_FIXTURES=...` で渡す。見
 
 ## 変異テスト
 
-試験が誤りを見つけられるかを、わざと壊したコードで確かめる。`tests/physics_mutants.py` に、符号の取り違えや項の抜けなど 178 か所を定義してある。
+試験が誤りを見つけられるかを、わざと壊したコードで確かめる。`tests/physics_mutants.py` に、符号の取り違えや項の抜けなど 180 か所を定義してある。
 
 ```bash
 python3 -B tests/mutation_campaign.py --check              # 置き換える場所が今のコードに 1 つずつあるか（数秒）
