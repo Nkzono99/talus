@@ -2,6 +2,7 @@
 """[export]: what another program of the job receives, against the HDF5 states of the same steps, and the fields that
 it gives to the calculation."""
 import argparse
+import csv
 import json
 import os
 from pathlib import Path
@@ -134,6 +135,10 @@ def wave(time, position=None):
     return np.array([.3 * swing, -.2, .5 * swing]), np.array([.5, 0, -.4 * swing])
 
 
+# Cells move after every step that lets another partition look better, however little.
+MOVING = ("-balance_every", "1", "-balance_threshold", "1", "-balance_min_improvement", "0", "-balance_measured", "false")
+
+
 class Received:
     """The frames in a directory that tests/export_receiver.c wrote."""
 
@@ -240,6 +245,12 @@ class Job(unittest.TestCase):
                 if not name.startswith("configuration/"):  # holds the text of the case
                     np.testing.assert_array_equal(a[name][()], b[name][()], name)
 
+    def assert_cells_move(self, output):
+        """More than once, not counting the move before the first step."""
+        with open(self.directory / output / "load_balance.csv", newline="") as file:
+            steps = [int(row["step"]) for row in csv.DictReader(file) if row["changed"] == "1"]
+        self.assertGreater(len(set(steps) - {0}), 2, steps)
+
     def refuse(self, message, processes, *arguments, **options):
         done = self.run_program(processes, *arguments, **options)
         self.assertNotEqual(done.returncode, 0, done.stdout)
@@ -263,14 +274,13 @@ class DataExportTests(Job):
                                                err_msg=f"{name}.{column} at step {step}")
 
     def test_values_while_cells_move(self):
-        """Three ranks that hand cells to each other at every step, with two threads."""
+        """Three ranks that hand cells to each other again and again, with two threads."""
         directory = self.write_case(ALL + SELECTED)
-        log = self.accept(4, "-case", "case.toml", "-output", "run", "-balance_every", "1", "-balance_threshold", "1",
-                          "-balance_min_improvement", "0", threads=2)
+        log = self.accept(4, "-case", "case.toml", "-output", "run", *MOVING, threads=2)
         self.assertRegex(log, r"data export: waited \S+ s")
         summary = dict(line.split("=", 1) for line in (self.directory / "run/summary.txt").read_text().splitlines())
         self.assertEqual(summary["ranks"], "3")
-        self.assertGreater(int(summary["balance_moved_cells"]), 0)
+        self.assert_cells_move("run")
         received = Received(directory)
         self.assertEqual([(frame["step"], frame["port"]) for frame in received.frames if frame["port"] in TABLES],
                          [(step, name) for step in (0, 2, 4, 6) for name in TABLES])
@@ -540,8 +550,8 @@ reduce = "max"
         connections = given("e0", "b0", "potential")
         self.write_case(connections, receiver=" wave", case=DIELECTRIC)
         self.accept(2, "-case", "case.toml", "-output", "run", "-output_every", "1")
-        self.accept(4, "-case", "case.toml", "-output", "ranks", "-balance_every", "1", "-balance_threshold", "1",
-                    "-balance_min_improvement", "0")
+        self.accept(4, "-case", "case.toml", "-output", "ranks", *MOVING)
+        self.assert_cells_move("ranks")
         rest = self.write_case(connections, "rest.toml", receiver=" wave",
                                case='[run]\nrestart = "run/state_00000003.h5"\nsteps = 6\n[output]\nevery = 6\n')
         self.accept(2, "-case", "rest.toml", "-output", "rest", "-ksp_rtol", "1e-9")

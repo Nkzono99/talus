@@ -11,6 +11,7 @@ of the same physics, so no reference values are stored:
   threads   2 threads: to round-off
   ranks     another number of ranks, with cells that move every three steps, and in half of the rows with
             groups of ranks that count as two nodes: to round-off
+  measured  the same, but the cells move by the measured times; half of the rows
 
 A triply periodic field has no reference potential, and its solution varies in the last digits from
 run to run; those rows are compared to round-off throughout.
@@ -239,7 +240,15 @@ def same_physics(a, b, tolerance=1e-10):
 
 TIMES = re.compile(r"seconds$")
 SOLVER = ("ksp_iterations", "poisson_relative_residual")  # depends on the partition
-MOVES = ("-balance_every", "3", "-balance_measured", "false", "-balance_threshold", "1", "-balance_min_improvement", "0")
+# Cells move whenever another partition looks better: by the estimated work after every third step, or by the measured
+# times after the sixth step, and later when the time lost since then is worth another move.
+MOVES = ("-balance_every", "3", "-balance_threshold", "1", "-balance_min_improvement", "0", "-balance_measured")
+
+
+def moves(directory):
+    """During the run; the partition at its start always goes by the estimate."""
+    with open(directory / "load_balance.csv", newline="") as handle:
+        return sum(line["changed"] == "1" and line["step"] != "0" for line in csv.DictReader(handle))
 
 
 def same_logs(whole, rest, exact, start=STOP, without=()):
@@ -276,7 +285,7 @@ def charge_ledger(s):
     assert abs(charge - s["run/parameters"][4]) < 1e-10 * (1 + scale), "charge is not conserved"
 
 
-def check_row(row, run, directory, checks, ranks, nodes):
+def check_row(row, run, directory, checks, ranks, nodes, measured):
     failures, exact = [], row["domain"] != "triply_periodic"
     same = same_bits if exact else same_physics
     directory.mkdir(parents=True)
@@ -314,7 +323,10 @@ def check_row(row, run, directory, checks, ranks, nodes):
     if "threads" in checks:
         attempt("threads", lambda: divided("threads", threads=2))
     for count in ranks:
-        attempt(f"{count} ranks on {nodes} nodes", lambda: divided(f"ranks{count}", *MOVES, ranks=count, nodes=nodes))
+        name = f"{count} ranks on {nodes} nodes"
+        attempt(name, lambda: divided(f"ranks{count}", *MOVES, "false", ranks=count, nodes=nodes))
+        if measured:
+            attempt(name + ", by measured times", lambda: divided(f"measured{count}", *MOVES, "true", ranks=count, nodes=nodes))
     return failures
 
 
@@ -336,6 +348,7 @@ def main():
         return 0
     run, work = Runner(args.talus.resolve(), args.mpiexec), args.work.resolve()
     numbers = args.only or range(len(table))
+    timed = []  # the moves in each run that goes by measured times
 
     def check(number):
         directory = work / f"{number:02d}"
@@ -343,7 +356,11 @@ def main():
             shutil.rmtree(directory)
         try:
             turn, place = divmod(number, max(1, len(args.ranks)))
-            return check_row(table[number], run, directory, args.checks, args.ranks[place:place + 1], 1 + turn % 2)
+            ranks, measured = args.ranks[place:place + 1], turn // 2 % 2 == 1
+            failures = check_row(table[number], run, directory, args.checks, ranks, 1 + turn % 2, measured)
+            if measured and not failures:
+                timed.extend(moves(directory / f"measured{count}") for count in ranks)
+            return failures
         except AssertionError as error:
             return [str(error)]
 
@@ -354,8 +371,11 @@ def main():
             print("FAIL" if failures else "PASS", number, " ".join(f"{k}={v}" for k, v in table[number].items()), flush=True)
             for text in failures:
                 print("    ", text, flush=True)
+    still = bool(timed) and not any(timed)
+    if timed:
+        print(f"{'FAIL ' * still}{sum(timed)} moves by measured times in {len(timed)} runs")
     print(f"{bad} of {len(numbers)} rows failed")
-    return bad != 0
+    return bad != 0 or still
 
 
 if __name__ == "__main__":

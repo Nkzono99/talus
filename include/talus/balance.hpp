@@ -51,8 +51,12 @@ private:
   double lost = 0;     // seconds of excess since the last attempt to move cells
   double price = 0;    // seconds that this attempt took
   double tried_at = 0; // the excess that led to it, until the next check has judged it
+  double left = 0;     // the excess at that check, but at most twice what it was after the attempt before
   // How many times the price must be lost before the next attempt: twice as many after one that did not
-  // help. An excess that no move takes away then costs few moves, and a new one still leads to a move.
+  // help. An excess that no move takes away then costs few moves. Once is enough while the excess is more
+  // than twice what was left, as after something that held up some ranks for a while. An attempt made by the
+  // times of such a while can leave more than it found. That does not count in full, so that the next one,
+  // which repairs it, comes at once too.
   double patience = 1;
 };
 } // namespace ps

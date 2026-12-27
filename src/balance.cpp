@@ -114,10 +114,12 @@ BalanceResult LoadBalancer::check(Mesh &mesh, ParticleSet &particles, Field &fie
   if (tried_at > 0) { // the last attempt helped if it took away half of the excess
     patience = excess < .5 * tried_at ? std::max(1., patience / 2) : std::min(most_patience, 2 * patience);
     tried_at = 0;
+    left = left > 0 ? std::min(excess, 2 * left) : excess;
   }
   lost += loss;
-  const bool uneven = result.before.work_imbalance >= options.threshold;
-  if (uneven && timing && lost > patience * price) {
+  const bool uneven = result.before.work_imbalance >= options.threshold, fresh = excess > 2 * left;
+  const auto due = [&](double sum) { return uneven && sum > (fresh ? 1 : patience) * price; };
+  if (timing && due(lost)) {
     result = rebalance(mesh, particles, field, options, false, seconds);
     price = result.seconds;
     tried_at = excess;
@@ -125,7 +127,7 @@ BalanceResult LoadBalancer::check(Mesh &mesh, ParticleSet &particles, Field &fie
   } else
     result.seconds = MPI_Wtime() - start;
   // Only the steps before a check that may move cells time each of them.
-  timing = uneven && lost + loss > patience * price;
+  timing = due(lost + loss);
   particles.cell_seconds.assign(timing ? mesh.cells.size() : 0, 0.);
   return result;
 }

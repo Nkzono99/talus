@@ -1,8 +1,10 @@
 #include "talus/output.hpp"
 #include "talus/parallel.hpp"
 #include <algorithm>
+#include <chrono>
 #include <iostream>
 #include <numeric>
+#include <thread>
 
 namespace ps {
 namespace {
@@ -327,13 +329,22 @@ void cell_times(MPI_Comm comm) {
     for (std::size_t c = 0; all && c < count; ++c) all = right(c, p.cell_seconds[c]);
     return all;
   };
-  const auto total = [&]() { return std::accumulate(p.cell_seconds.begin(), p.cell_seconds.end(), 0.); };
+  // What the cells get lies in the phases that count as work, not in the waiting for a rank that comes 20 ms late.
+  phase_clock().start();
+  const auto only_work = [&](int late, const std::function<void()> &step) {
+    p.cell_seconds.assign(count, 0.);
+    if (mesh.rank == late) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const double before = phase_clock().work();
+    step();
+    return std::accumulate(p.cell_seconds.begin(), p.cell_seconds.end(), 0.) < phase_clock().work() - before + 1e-5;
+  };
   p.inject_sources(field, .1, 1);
   check(p.cell_seconds.empty(), "cells are timed although nobody wants to know", comm);
   p.born.clear();
-  p.cell_seconds.assign(count, 0.);
-  double start = clock_seconds();
-  p.inject_sources(field, .1, 2);
+  bool work = only_work(0, [&]() {
+    const PhaseScope scope(Phase::sources);
+    p.inject_sources(field, .1, 2);
+  });
   for (const auto &birth : p.born) ++births[birth.cell];
   std::array<double, 2> rate{1e9, 0}; // the least and the most time for a face or half a birth
   for (std::size_t c = 0; c < count; ++c)
@@ -342,15 +353,12 @@ void cell_times(MPI_Comm comm) {
       rate = {std::min(rate[0], share), std::max(rate[1], share)};
     }
   check(booked([&](std::size_t c, double seconds) { return (seconds > 0) == (top[c] == 1); }) &&
-            rate[1] < 1.001 * rate[0] + 1e-15 && total() <= clock_seconds() - start,
+            rate[1] < 1.001 * rate[0] + 1e-15 && work,
         "time of the sources by cell", comm);
   check(global_sum(static_cast<double>(p.born.size()), comm) > 100, "no births to time", comm);
   // The others stay where they are, and the births do not get to the cells below.
-  p.cell_seconds.assign(count, 0.);
-  start = clock_seconds();
-  p.drift(.1);
-  check(booked([&](std::size_t c, double seconds) { return births[c] ? seconds > 0 : seconds == 0 || height[c] > .3; }) &&
-            total() <= clock_seconds() - start,
+  work = only_work(0, [&]() { p.drift(.1); });
+  check(booked([&](std::size_t c, double seconds) { return births[c] ? seconds > 0 : seconds == 0 || height[c] > .3; }) && work,
         "time of the births by cell", comm);
   double seconds = 0;
   int residents = 0;
@@ -360,14 +368,24 @@ void cell_times(MPI_Comm comm) {
       ++residents;
     }
   check((seconds > 0) == (residents > 0), "time of the flights by cell", comm);
-  // Everything falls to the bottom. Only hits happen in the cells there.
-  p.particles.modify([](Particle &a) { a.v = {0, 0, -20}; });
-  p.cell_seconds.assign(count, 0.);
-  p.drift(.1);
-  seconds = 0;
-  for (std::size_t c = 0; c < count; ++c) seconds += bottom[c] * p.cell_seconds[c];
-  check(global_sum(seconds, comm) > 0 && global_sum(static_cast<double>(p.electrode_hits), comm) > 100,
-        "time of the hits by cell", comm);
+  // Everything falls to the bottom. Only hits happen in the cells there. Once any surface emits secondary
+  // electrons, all hits wait until the flights have ended.
+  for (int late = 0; late < mesh.size; ++late)
+    for (const double yield : {0., 1.}) {
+      const auto hits = p.electrode_hits;
+      p.physics.surfaces[20].yield_max = yield;
+      for (std::size_t c = 0; c < count; ++c)
+        if (occupied(c)) p.particles.push_back(p.create_particle(static_cast<int>(c), 0, mesh.cells[c].center(), {}, .01));
+      p.particles.modify([](Particle &a) { a.v = {0, 0, -20}; });
+      work = only_work(late, [&]() { p.drift(.1); });
+      seconds = 0;
+      for (std::size_t c = 0; c < count; ++c) seconds += bottom[c] * p.cell_seconds[c];
+      const auto fallen = p.electrode_hits - hits;
+      check((seconds > 0 || !fallen) && work, "time of the hits by cell", comm);
+      check(global_sum(static_cast<double>(fallen), comm) > 100, "no hits to time", comm);
+    }
+  phase_clock().stop();
+  phase_clock().seconds.fill(0);
   if (!mesh.rank) std::cout << "PASS cell_times\n";
 }
 } // namespace
