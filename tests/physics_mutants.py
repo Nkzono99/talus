@@ -12,7 +12,7 @@ def one(mid, description, file, old, new, suite="physics", control=False):
     MUTANTS[mid] = dict(description=description, edits=[(file, old, new)], suite=suite, control=control)
 
 
-one("M01", "surface deposition sign", "src/particles.cpp", "with_surface[c][i] += f[i];", "with_surface[c][i] -= f[i];", "verify")
+one("M01", "surface deposition sign", "src/particles.cpp", "load[i] += f[i];", "load[i] -= f[i];", "verify")
 one("M02", "dielectric permittivity omitted", "src/field.cpp", "= epsilon(c) * c.volume * dot(c.grad[i], c.grad[j]);", "= c.volume * dot(c.grad[i], c.grad[j]);", "verify")
 one("M03", "surface charge goes to one node", "src/sources.cpp", "weights[i] = i == face ? 0 : std::max(0., weights[i]);", "weights[i] = i == (face == 0 ? 1 : 0) ? 1 : 0;", "verify")
 one("M04", "hit velocity correction omitted", "src/particles.cpp", "charge_mass(p), p.end_kick - p.remaining)", "charge_mass(p), 0.)")
@@ -78,7 +78,7 @@ one("E09", "EMA temperature omits mass", "src/averages.cpp", "mass * std::max(0.
 one("E10", "EMA current uses one step duration", "src/averages.cpp", "pending_time * field.mesh.cells[ci].area(face)", "dt * field.mesh.cells[ci].area(face)", "averages")
 one("E11", "EMA current omits face area", "src/averages.cpp", "pending_time * field.mesh.cells[ci].area(face)", "pending_time", "averages")
 one("E12", "EMA current loses charge on skipped steps", "src/averages.cpp", "pending_time += dt;", "pending_time += dt;\n  if (!due(step, time)) for (std::size_t i = 0; i < faces.size(); ++i) if (i % face_width() >= 2 + 2 * ns) faces[i] = 0;", "averages")
-one("E13", "EMA density omits cell volume", "src/averages.cpp", "deposition[ci * 7 * ns + j] / field.mesh.cells[ci].volume", "deposition[ci * 7 * ns + j]", "averages")
+one("E13", "EMA density omits cell volume", "src/averages.cpp", "deposition[ci * 7 * ns + j] / cell.volume", "deposition[ci * 7 * ns + j]", "averages")
 one("E14", "EMA sigma sign reversed", "src/averages.cpp", "accumulate(row[0], face_sigma", "accumulate(row[0], -face_sigma", "averages")
 one("E15", "EMA flux uses raw cell field", "src/averages.cpp", "face_fields(field, values, ci, face)[2]", "face_fields(field, values, ci, face)[1]", "averages")
 one("E16", "EMA bias weight held at one", "src/averages.cpp", "accumulate(weight, 1, a);", "weight = 1;", "averages")
@@ -101,11 +101,11 @@ one("P201", "P2 reverse scatter drops ghost contributions", "src/field.cpp",
     "  VecRestoreArray(local_load, &a);\n"
     "  // The gather graph includes ghost nodes and maps geometric (not reduced", "hybrid")
 one("P202", "P2 reverse scatter overwrites shared contributions", "src/field.cpp",
-    "VecScatterBegin(scatter, local_load, nodal, ADD_VALUES, SCATTER_REVERSE)",
-    "VecScatterBegin(scatter, local_load, nodal, INSERT_VALUES, SCATTER_REVERSE)", "hybrid")
+    "VecScatterBegin(scatter, local, nodal, ADD_VALUES, SCATTER_REVERSE)",
+    "VecScatterBegin(scatter, local, nodal, INSERT_VALUES, SCATTER_REVERSE)", "hybrid")
 MUTANTS["P202"]["edits"].append(("src/field.cpp",
-    "VecScatterEnd(scatter, local_load, nodal, ADD_VALUES, SCATTER_REVERSE)",
-    "VecScatterEnd(scatter, local_load, nodal, INSERT_VALUES, SCATTER_REVERSE)"))
+    "VecScatterEnd(scatter, local, nodal, ADD_VALUES, SCATTER_REVERSE)",
+    "VecScatterEnd(scatter, local, nodal, INSERT_VALUES, SCATTER_REVERSE)"))
 one("P203", "P2 stable index duplicates the block's first particle", "src/particles.cpp",
     "indices[next[ParticleStore::cell_of(tag[i])]++] = static_cast<std::uint32_t>(i);",
     "indices[next[ParticleStore::cell_of(tag[i])]++] = static_cast<std::uint32_t>(begin);", "hybrid")
@@ -190,6 +190,7 @@ one("L05", "leakage into a body booked on the electrodes", "src/particles.cpp", 
 one("L06", "surface density of the output without the conducted charge", "src/surface.cpp", "result.sigma[i] += conducted[i];", ";", "conduction")
 one("L07", "conducted charge not restored", "src/state_io.cpp", 'if (field.conducted) restore("/nodes/conducted_charge", field.conducted);', "", "conduction")
 one("L08", "particle charge stays on the line between a dielectric and metal", "src/field.cpp", "      left -= charge;\n      reached[at.tag] += charge;\n      values[mesh.cells[at.cell].node[at.corner]] -= charge;\n", "", "conduction")
+one("L09", "conducted charge missing in the first record of a restart", "src/field.cpp", "double q = conducted_added ? 0 : conducted_charge();", "double q = 0;", "conduction")
 one("X01", "electrodes without the external potential", "src/field.cpp", "if (tag == 0) values[node] = given[node];", "if (tag == 0) values[node] = 0;", "external")
 one("X02", "no polarization in a uniform external field", "src/field.cpp", "const auto source = epsilon(c) * known - vacuum[ci];", "const auto source = known - vacuum[ci];", "external")
 one("X03", "a uniform external field drives no current", "src/field.cpp", "if (conducted && c.material > 1) loads[ci][i] +=", "if (false) loads[ci][i] +=", "external")
@@ -197,6 +198,9 @@ one("X04", "external potential has to go to zero far away", "src/field.cpp", "if
 one("X05", "energy outside counts the external potential", "src/exterior.cpp", "energy -= external;", "", "external")
 one("X06", "external field through a wall counts as charge of the body", "src/surface.cpp", "a[i] += c.area(f) / 3 * dot(external[ci], c.outward(f));", "a[i] += 0;", "external")
 one("X07", "uniform external field missing from the total", "src/field.cpp", "electric[c] = external_field;", "electric[c] = {0, 0, 0};", "external")
+one("X08", "built-in solver of several ranks without the external field", "src/field.cpp", "(external ? external[i] : 0)", "0", "external_ranks")
+one("X09", "built-in solver of several ranks keeps an old external field", "src/field.cpp", "after they have set the given potentials of the fixed rows.\n  constant_changed = true;", "after they have set the given potentials of the fixed rows.", "external_ranks")
+one("X10", "charge of the step counted again with an external field", "src/field.cpp", "  PS_PETSC(VecSet(local, 0));\n  add_loads(all_cells, local,", "  PS_PETSC(VecCopy(local_load, local));\n  add_loads(all_cells, local,", "external_ranks")
 one("S01", "barrier of the outer sheath halved", "src/outer_sheath.cpp", "options_.barrier_reflection && energy < barrier", "options_.barrier_reflection && energy < .5 * barrier", "sheath")
 one("S02", "barrier compared with the total energy", "src/particles.cpp", "const double speed = dot(hit_velocity, normal);", "const double speed = norm(hit_velocity);", "sheath")
 one("S03", "outer sheath inflow doubled", "src/sources.cpp", "stochastic_count(sheath->inflow_flux(static_cast<int>(si))", "stochastic_count(2 * sheath->inflow_flux(static_cast<int>(si))", "sheath")
@@ -234,3 +238,19 @@ one("G10", "coarse unknowns without a coupling worth one", "src/multigrid.cpp", 
 one("G11", "the solver goes on without a residual", "src/node_solver.cpp", "    if (std::sqrt(dots[2]) <= limit) break; // the residual is below its estimate\n", "", "solver")
 one("G12", "a group of ranks missing from the sums of the solver", "src/node_team.cpp", "for (int group = 0; group < size_; group += group_) {", "for (int group = group_; group < size_; group += group_) {", "solver")
 one("G13", "amplification from single entries of the inverse", "src/node_solver.cpp", "return sum + std::abs(v);", "return std::max(sum, std::abs(v));", "solver")
+one("C01", "shares from the round before count again", "src/row_exchange.cpp", "i < (all ? g.count : g.often)", "i < g.count", "exchange")
+one("C02", "a row that seldom has a share taken for one that always has", "src/row_exchange.cpp", "numbers[i]), i >= often, numbers[i], i);", "numbers[i]), i > often, numbers[i], i);", "exchange")
+one("C03", "what comes with the solution does not reach the other nodes", "src/row_exchange.cpp", "    std::copy_n(in_.data(), heading_, box.heading);\n", "", "exchange")
+one("C04", "all particles of a message between nodes go to the same rank", "src/flight_exchange.cpp", "put(boxes_[relay], from, destination[i])", "put(boxes_[relay], from, destination[0])", "exchange")
+one("C05", "particles from another node without room for them arrive later", "src/flight_exchange.cpp", "    exchange_between_nodes(sums);\n    if (sums[2] > 0) grow();\n", "    exchange_between_nodes(sums);\n", "exchange")
+one("C06", "every message between two nodes tells about the whole node", "src/flight_exchange.cpp", "const bool tells = lane.first == 0;", "const bool tells = true;", "exchange")
+one("C07", "a rank that waits is not seen on other nodes", "src/flight_exchange.cpp", "for (int i = 0; i < 2; ++i) sums[i] += others[i];", "sums[0] += others[0];", "exchange")
+one("C08", "the longest times of a step added up over the ranks", "src/run_report.cpp", "to = i % values.size() < sums ? to + value : std::max(to, value);", "to += value;", "ranks")
+one("C09", "one corner of a cell gets all its charge", "src/field.cpp", "values[cell.node[i]] += q[i];", "values[cell.node[0]] += q[i];", "verify")
+one("C10", "several threads take the charge of the wrong corner", "src/field.cpp", "= {cell.load, i};", "= {cell.load, 3 - i};", "hybrid")
+one("C11", "the sums at the nodes miss the shares of other nodes", "src/row_exchange.cpp", "  if (map_->node == home_) {\n    add(own_sums_.data());", "  if (map_->node == home_) {\n    std::copy(sums_.begin(), sums_.end(), own_sums_.begin());", "exchange")
+one("C12", "shares written again while others still read them", "src/row_exchange.cpp", "  team_->barrier(); // others may still be reading what this rank gave\n", "", "exchange")
+one("C13", "late flights written over those of the turn before", "include/talus/flight_exchange.hpp", "return boxes_[turns + turn_ % 2];", "return boxes_[turns];", "exchange")
+MUTANTS["C13"]["edits"] += [("src/flight_exchange.cpp", "  empty_box(boxes_[turns + (turn_ + 1) % 2]);\n", ""), ("src/flight_exchange.cpp", "  return {static_cast<std::uint64_t>(sums[0]), sums[1] > 0};\n", "  empty_box(late());\n  return {static_cast<std::uint64_t>(sums[0]), sums[1] > 0};\n")]
+one("C14", "a flight for a rank that is no neighbor goes on", "src/flight_exchange.cpp", " && way_[destination] != nowhere,", ",", "exchange")
+one("C15", "a rank that waits in common memory leaves its messages alone", "include/talus/node_team.hpp", "      if (turns % 16 == 0) carry_messages();\n", "", "exchange")

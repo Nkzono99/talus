@@ -573,6 +573,10 @@ bool passes(const WalkCell &c, int face) {
 }
 } // namespace
 void Mesh::refresh_walk_cells() {
+  tagged_cells.clear();
+  for (std::size_t c = 0; c < cells.size(); ++c)
+    if (std::any_of(cells[c].boundary.begin(), cells[c].boundary.end(), [](int tag) { return tag > 0; }))
+      tagged_cells.push_back(static_cast<int>(c));
   walk_cells.clear();
   halo_home.clear();
   walk_cells.reserve(cells.size());
@@ -580,7 +584,7 @@ void Mesh::refresh_walk_cells() {
   require(halo_layers >= 0, "halo_layers must be nonnegative");
   if (size == 1 || halo_layers == 0) {
     link_walk_cells();
-    return find_flight_neighbors();
+    return find_flight_neighbors(0);
   }
   require(cell_offsets.size() == static_cast<std::size_t>(size + 1) &&
               cell_offsets[rank + 1] - cell_offsets[rank] == static_cast<PetscInt>(cells.size()),
@@ -601,7 +605,7 @@ void Mesh::refresh_walk_cells() {
   neighbor_orders.reserve(cells.size());
   for (const auto &c : cells) neighbor_orders.push_back(c.neighbor_order);
   std::unordered_map<PetscInt, int> halo; // order -> index in walk_cells
-  std::size_t scanned = 0;
+  std::size_t scanned = 0, near_halo = 0;
   for (int layer = 0; layer < halo_layers; ++layer) {
     std::set<PetscInt> missing;
     for (; scanned < walk_cells.size(); ++scanned)
@@ -633,6 +637,7 @@ void Mesh::refresh_walk_cells() {
       neighbor_orders.push_back(reply.neighbor_order);
       halo_home.push_back(home(reply.order));
     }
+    if (layer < near_layers) near_halo = halo_home.size();
   }
   for (std::size_t i = 0; i < walk_cells.size(); ++i)
     for (int f = 0; f < 4; ++f) {
@@ -644,22 +649,27 @@ void Mesh::refresh_walk_cells() {
       walk_cells[i].neighbor_cell[f] = owner.cell;
     }
   link_walk_cells();
-  find_flight_neighbors();
+  find_flight_neighbors(near_halo);
 }
-void Mesh::find_flight_neighbors() {
-  flight_targets.clear();
-  flight_sources.clear();
+void Mesh::find_flight_neighbors(std::size_t near_halo) {
+  flight_neighbors = {};
   if (size == 1) return;
-  std::vector<int> sends(size), receives(size);
-  for (const auto &home : halo_home) sends.at(home.rank) = 1;
+  enum { none, distant, close };
+  std::vector<int> sends(size, none), receives(size);
   for (const auto &c : walk_cells)
     for (int f = 0; f < 4; ++f)
-      if (passes(c, f) && c.neighbor_rank[f] >= 0) sends.at(c.neighbor_rank[f]) = 1;
-  sends[rank] = 0;
+      if (passes(c, f) && c.neighbor_rank[f] >= 0) sends.at(c.neighbor_rank[f]) = distant;
+  for (std::size_t i = 0; i < halo_home.size(); ++i) sends.at(halo_home[i].rank) = distant;
+  for (std::size_t i = 0; i < near_halo; ++i) sends[halo_home[i].rank] = close;
+  if (halo_home.empty()) std::replace(sends.begin(), sends.end(), int(distant), int(close));
+  sends[rank] = none;
   MPI_Alltoall(sends.data(), 1, MPI_INT, receives.data(), 1, MPI_INT, comm);
+  auto &found = flight_neighbors;
   for (int r = 0; r < size; ++r) {
-    if (sends[r]) flight_targets.push_back(r);
-    if (receives[r]) flight_sources.push_back(r);
+    if (sends[r]) found.targets.push_back(r);
+    if (sends[r] == close) found.near_targets.push_back(r);
+    if (receives[r]) found.sources.push_back(r);
+    if (receives[r] == close) found.near_sources.push_back(r);
   }
 }
 void Mesh::link_walk_cells() {

@@ -52,6 +52,13 @@ public:
     RandomState random_state{};
     double end_kick = 0;
   };
+  // A particle by itself: a value from each column, and its record. The tag counts up to the species.
+  struct Row {
+    std::array<double, 3> x, v;
+    double weight;
+    std::uint64_t tag;
+    Record record;
+  };
   // A tag has the cell in its lowest bits; then come the species, own_kick and the place of the record.
   static constexpr int cell_bits = 26, species_bits = 6, record_bits = 31;
   static constexpr std::uint64_t own_kick = std::uint64_t{1} << (cell_bits + species_bits);
@@ -88,6 +95,7 @@ public:
   // So many new particles instead of the present ones; set then fills in each, on any thread.
   void resize(std::size_t);
   void push_back(const Particle &);
+  void push_back(const Row &);
   // The particle with this tag has left. It disappears with the next keep.
   void release(std::uint64_t tag) { unused_.push_back(record_of(tag)); }
   // Only what is in these ranges, given by begin and end, in this order.
@@ -125,6 +133,7 @@ public:
 
 private:
   std::size_t size_ = 0, capacity_ = 0;
+  std::uint64_t next_place(); // for one more particle: makes room and returns the number of its record
   std::vector<Record> records_;
   std::vector<std::uint32_t> unused_; // records of particles that have left
   Column<double> spare_{56};          // for arrange, which allocates them

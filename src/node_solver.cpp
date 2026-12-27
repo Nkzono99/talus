@@ -191,7 +191,9 @@ template <class T> struct NodeSolver::Multigrid : Preconditioner {
   void solve_coarsest(T *solution);
 };
 
-NodeSolver::NodeSolver(Mat matrix, Mat preconditioned, const std::vector<V3> &points, const Shape &shape) {
+NodeSolver::NodeSolver(Mat matrix, Mat preconditioned, const std::vector<V3> &points,
+                       const std::vector<PetscInt> &common, const Shape &shape)
+    : followed_(common) {
   PS_PETSC(PetscObjectGetComm(reinterpret_cast<PetscObject>(matrix), &comm_));
   int rank, size;
   MPI_Comm_rank(comm_, &rank);
@@ -202,23 +204,20 @@ NodeSolver::NodeSolver(Mat matrix, Mat preconditioned, const std::vector<V3> &po
   // The team: ranks of the first node, spread evenly over it.
   MatInfo info;
   PS_PETSC(MatGetInfo(matrix, MAT_GLOBAL_SUM, &info));
-  MPI_Comm node, solving;
-  MPI_Comm_split_type(comm_, MPI_COMM_TYPE_SHARED, rank, MPI_INFO_NULL, &node);
-  int first = rank, place, cores;
-  MPI_Bcast(&first, 1, MPI_INT, 0, node);
-  MPI_Comm_rank(node, &place);
-  MPI_Comm_size(node, &cores);
+  const auto node = team_of_node(comm_);
+  MPI_Comm solving;
+  int first = rank;
+  MPI_Bcast(&first, 1, MPI_INT, 0, node->comm());
+  const int place = node->rank(), cores = node->size();
   const std::int64_t wanted = workers(info.nz_used, cores);
   const bool solves = first == 0 && (place * wanted + cores - 1) / cores < ((place + 1) * wanted + cores - 1) / cores;
-  MPI_Comm_split(node, solves ? 0 : MPI_UNDEFINED, place, &solving);
+  MPI_Comm_split(node->comm(), solves ? 0 : MPI_UNDEFINED, place, &solving);
   if (solves) {
     team_ = std::make_unique<NodeTeam>(solving);
     ranks_ = team_->size();
     MPI_Comm_free(&solving);
   }
-  MPI_Comm_free(&node);
   MPI_Bcast(&ranks_, 1, MPI_INT, 0, comm_);
-  alone_ = ranks_ == size;
 
   // The first rank builds everything and hands out the parts.
   const auto order = curve_order(collect(points, comm_));
@@ -238,7 +237,6 @@ NodeSolver::NodeSolver(Mat matrix, Mat preconditioned, const std::vector<V3> &po
   sizes_.resize(depth);
   MPI_Bcast(sizes_.data(), depth, MPI_INT, 0, comm_);
 
-  std::vector<PetscInt> mine; // the rows of the matrix that this rank solves for
   if (team_) {
     auto &team = *team_;
     const int me = team.rank();
@@ -260,9 +258,15 @@ NodeSolver::NodeSolver(Mat matrix, Mat preconditioned, const std::vector<V3> &po
     auto part = hand_out(whole, finest, team);
     common_ = SharedVector<double>(team, finest, part.column, 2);
     matrix_ = SlicedRows<double>(part);
-    for (auto *v : {&b_, &r_, &z_, &w_}) v->assign(rows_, 0);
+    for (auto *v : {&b_, &r_, &z_, &w_, &constant_}) v->assign(rows_, 0);
+    free_.assign(rows_, 1);
     const auto owned = hand_out(order, finest, team);
-    mine.assign(owned.begin(), owned.end());
+    mine_.assign(owned.begin(), owned.end());
+    if (!followed_.empty()) followed_values_ = team.allocate<double>(followed_.size());
+    for (std::size_t k = 0; k < followed_.size(); ++k) {
+      const auto at = std::find(mine_.begin(), mine_.end(), followed_[k]);
+      if (at != mine_.end()) followed_here_.push_back({mpi_count(k), static_cast<int>(at - mine_.begin())});
+    }
 
     auto &coarsest = hierarchy.coarsest;
     int entries = mpi_count(coarsest.column.size());
@@ -300,36 +304,43 @@ NodeSolver::NodeSolver(Mat matrix, Mat preconditioned, const std::vector<V3> &po
   }
   MPI_Bcast(&amplification_, 1, MPI_DOUBLE, 0, comm_);
   single_ = amplification_ <= shape.amplification;
-  const auto count = static_cast<PetscInt>(mine.size());
-  PS_PETSC(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, count, b_.data(), &b_part_));
-  PS_PETSC(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, count, team_ ? common_.own(1) : nullptr, &x_part_));
-  IS rows;
-  PS_PETSC(ISCreateGeneral(PETSC_COMM_SELF, count, mine.data(), PETSC_COPY_VALUES, &rows));
-  Vec like;
-  PS_PETSC(MatCreateVecs(matrix, &like, nullptr));
-  PS_PETSC(VecScatterCreate(like, rows, b_part_, nullptr, &hand_in_));
-  PS_PETSC(VecDestroy(&like));
-  PS_PETSC(ISDestroy(&rows));
+  exchange_ = std::make_unique<RowExchange>(comm_, sizes_.front(), mine_, 3 + mpi_count(followed_.size()));
 }
-NodeSolver::~NodeSolver() {
-  VecScatterDestroy(&hand_in_);
-  VecDestroy(&b_part_);
-  VecDestroy(&x_part_);
+NodeSolver::~NodeSolver() = default;
+void NodeSolver::connect(const std::vector<PetscInt> &rows, int often) {
+  exchange_->connect(rows, often);
 }
-NodeSolver::Report NodeSolver::solve(Vec b, Vec x, const Limits &limits) {
-  PS_PETSC(VecScatterBegin(hand_in_, b, b_part_, INSERT_VALUES, SCATTER_FORWARD));
-  PS_PETSC(VecScatterEnd(hand_in_, b, b_part_, INSERT_VALUES, SCATTER_FORWARD));
-  PS_PETSC(VecScatterBegin(hand_in_, x, x_part_, INSERT_VALUES, SCATTER_FORWARD));
-  PS_PETSC(VecScatterEnd(hand_in_, x, x_part_, INSERT_VALUES, SCATTER_FORWARD));
-  Report report;
-  if (team_) report = iterate(limits);
-  PS_PETSC(VecScatterBegin(hand_in_, x_part_, x, INSERT_VALUES, SCATTER_REVERSE));
-  PS_PETSC(VecScatterEnd(hand_in_, x_part_, x, INSERT_VALUES, SCATTER_REVERSE));
-  if (!alone_) {
-    const MpiRecord<Report> type;
-    MPI_Bcast(&report, 1, type, 0, comm_);
+// The sums of the shares, on the ranks that solve.
+void NodeSolver::collect_shares(const std::vector<double> &shares, bool all, double *sums) {
+  exchange_->give(shares.data(), all);
+  if (team_) exchange_->add(sums);
+}
+void NodeSolver::set_constant(const std::vector<double> &shares, const std::vector<double> &fixed) {
+  collect_shares(fixed, true, free_.data());
+  for (auto &v : free_) v = v == 0;
+  exchange_->pass();
+  collect_shares(shares, true, constant_.data());
+  exchange_->pass();
+}
+void NodeSolver::set_start(const std::vector<double> &shares) {
+  collect_shares(shares, true, team_ ? common_.own(1) : nullptr);
+  exchange_->pass();
+}
+NodeSolver::Report NodeSolver::solve(const std::vector<double> &shares, bool all, const std::vector<double> &charges,
+                                     const Limits &limits, std::vector<double> &values, std::vector<double> &common) {
+  collect_shares(shares, all, b_.data());
+  std::vector<double> heading(3 + followed_.size());
+  if (team_) {
+    for (const auto &f : followed_here_) b_[f.row] += charges[f.number];
+    for (int i = 0; i < rows_; ++i) b_[i] = constant_[i] + free_[i] * b_[i];
+    const auto report = iterate(limits);
+    heading = {static_cast<double>(report.iterations), report.residual, report.load};
+    heading.insert(heading.end(), followed_values_, followed_values_ + followed_.size());
+    exchange_->hand_out(common_.own(1), heading.data());
   }
-  return report;
+  exchange_->take(values.data(), heading.data());
+  common.assign(heading.begin() + 3, heading.end());
+  return {static_cast<int>(heading[0]), heading[1], heading[2]};
 }
 NodeSolver::Report NodeSolver::iterate(const Limits &limits) {
   auto &team = *team_;
@@ -376,7 +387,8 @@ NodeSolver::Report NodeSolver::iterate(const Limits &limits) {
     // The next residual, without another sum. To more than half of the digits this is not an estimate.
     size = std::sqrt(std::max(1e-14 * dots[2], dots[2] - 2 * step * products[1] + step * step * products[2]));
   }
-  find_residual();
+  for (const auto &f : followed_here_) followed_values_[f.number] = x[f.row];
+  find_residual(); // its sum also lets the others see these values
   return report;
 }
 

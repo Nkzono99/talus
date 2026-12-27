@@ -59,3 +59,28 @@ jobs:
       # The solver fixtures of the Python integration tests and sheath_model are not in this repository.
       - name: Tests
         run: ctest --test-dir build -j2 --output-on-failure --timeout 300 -E "python_package|python_sheath_reservoir|averages_python"
+  # MPICH moves messages at other times than Open MPI. Its ranks spin while they wait, so that only a test on two ranks runs with it.
+  exchanges-with-mpich:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      UCX_TLS: self,tcp # leaves the network card alone, as above
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: talus-mpich
+          cache-environment: true
+          create-args: >-
+            python=3.12 cmake make pkg-config cxx-compiler c-compiler mpich
+            petsc=3.22.*=real* hdf5=*=mpi_mpich* openssl numpy h5py
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=mpicxx -DCMAKE_C_COMPILER=mpicc \
+            -DPETSC_DIR="$CONDA_PREFIX" -DPython3_EXECUTABLE="$(command -v python)"
+          cmake --build build -j4 --target exchange_test
+      - name: Tests
+        run: ctest --test-dir build -R '^exchange_rank2$' --no-tests=error --output-on-failure --timeout 300

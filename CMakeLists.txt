@@ -55,8 +55,10 @@ add_library(talus_core
   src/distributed_mesh.cpp
   src/exterior.cpp
   src/field.cpp
+  src/flight_exchange.cpp
   src/free_space.cpp
   src/log_files.cpp
+  src/memory_policy.cpp
   src/mesh.cpp
   src/models.cpp
   src/multigrid.cpp
@@ -69,6 +71,7 @@ add_library(talus_core
   src/particle_store.cpp
   src/particles.cpp
   src/reservoir.cpp
+  src/row_exchange.cpp
   src/shadow.cpp
   src/slab_geometry.cpp
   src/sources.cpp
@@ -231,9 +234,17 @@ target_link_libraries(log_files_test PRIVATE talus_core)
 ps_check(log_files_test 1 1 FALSE $<TARGET_FILE:log_files_test>)
 add_executable(node_solver_test tests/node_solver_test.cpp)
 target_link_libraries(node_solver_test PRIVATE talus_core)
+add_executable(exchange_test tests/exchange_test.cpp)
+target_link_libraries(exchange_test PRIVATE talus_core)
 foreach(ranks 1 2 4 7)
   ps_check(node_solver_rank${ranks} ${ranks} 1 TRUE $<TARGET_FILE:node_solver_test>)
+  ps_check(exchange_rank${ranks} ${ranks} 1 TRUE $<TARGET_FILE:exchange_test>)
 endforeach()
+# As if the ranks were on two nodes.
+ps_check(node_solver_nodes 4 1 TRUE $<TARGET_FILE:node_solver_test>)
+ps_check(verification_nodes 4 1 TRUE $<TARGET_FILE:talus> -verify)
+ps_check(conduction_nodes 4 1 TRUE $<TARGET_FILE:talus> -verify_conduction)
+set_property(TEST node_solver_nodes verification_nodes conduction_nodes APPEND PROPERTY ENVIRONMENT "TALUS_RANKS_PER_NODE=2")
 # Explicit two-rank stress harness; never allocate millions of records in CTest.
 add_executable(particle_transfer_test EXCLUDE_FROM_ALL tests/particle_transfer_test.cpp)
 target_link_libraries(particle_transfer_test PRIVATE talus_core)

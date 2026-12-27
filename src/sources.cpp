@@ -75,16 +75,13 @@ void ParticleSet::configure(Physics model) {
 }
 void ParticleSet::refresh_mesh() {
   require(mesh.cells.size() <= std::size_t{1} << ParticleStore::cell_bits, "Too many cells on one rank");
-  tagged_cells.clear();
   inflow.clear();
   source_faces.clear();
   source_flux.clear();
   source_cells.clear();
   for (const auto &s : physics.species) inflow.push_back(s.inflow());
-  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) {
+  for (const int ci : mesh.tagged_cells) {
     const auto &c = mesh.cells[ci];
-    if (std::none_of(c.boundary.begin(), c.boundary.end(), [](int tag) { return tag > 0; })) continue;
-    tagged_cells.push_back(static_cast<int>(ci));
     if (c.material != 1) continue;
     const auto first = source_faces.size();
     for (int face = 0; face < 4; ++face) {
@@ -114,7 +111,7 @@ void ParticleSet::refresh_mesh() {
   source_cells.push_back(source_faces.size());
 }
 Particle ParticleSet::create_particle(int ci, int si, const V3 &x, const V3 &v, double weight) {
-  const auto &s = physics.species.at(si);
+  require(si >= 0 && static_cast<std::size_t>(si) < physics.species.size(), "Unknown particle species");
   auto &counter = birth_counter.at(ci);
   require(counter < (std::uint64_t{1} << 32), "Cell exhausted its 32-bit particle birth counter");
   Particle p;

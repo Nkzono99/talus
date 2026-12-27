@@ -115,8 +115,15 @@ void scatter_load(MPI_Comm comm) {
     field.clear_load();
     if (pass == 1)
       for (std::size_t ci = 0; ci < cells.size(); ++ci) field.add(mesh.cells[ci], cells[ci]);
-    else
-      field.add_cell_loads(cells);
+    else {
+      field.plasma_load = cells;
+      field.tagged_load.clear();
+      for (int c : mesh.tagged_cells) { // here only tagged_load counts
+        field.tagged_load.push_back(cells[c]);
+        field.plasma_load[c].fill(1000);
+      }
+      field.add_cell_loads();
+    }
     field.assemble_load();
     // An assembly with no new additions must not deposit the old local load.
     field.assemble_load();

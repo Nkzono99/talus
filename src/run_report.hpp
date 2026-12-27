@@ -1,6 +1,7 @@
 #pragma once
 #include "run_options.hpp"
 #include "talus/log_files.hpp"
+#include "talus/message_buffer.hpp"
 #include "talus/phases.hpp"
 #include <optional>
 
@@ -54,27 +55,40 @@ struct StepRecord {
 };
 // Fills in what follows from the state after a step: the shares of this rank, and what every rank knows.
 void measure(const Run &, StepRecord &);
-// The reduction of one step ends while the next one is computed: no rank waits for the others to
-// report. Every rank calls every function.
+// The reduction of one step ends while the next one is computed: no rank waits for the others to report. The ranks
+// form groups. At the start every rank sends its shares to the first one of its group. That one adds them up in
+// pass_on, which comes after a point where all ranks have met, and sends the sums to rank 0, which needs them in
+// finish. A reduction of MPI would take its steps only while the ranks call MPI. Every rank calls every function.
 class StepReduction {
 public:
-  explicit StepReduction(MPI_Comm c) : comm(c) {}
+  explicit StepReduction(MPI_Comm);
   // An exception that leaves a reduction under way ends the run: do not wait for it, and leave it its memory.
   ~StepReduction() { if (record) buffers.release(); }
   StepReduction(const StepReduction &) = delete;
   StepReduction &operator=(const StepReduction &) = delete;
   void start(StepRecord); // after finish has returned the previous one
+  void pass_on();         // before finish, which does it at the latest
   // The record of the last start; complete on rank 0. Empty if there is none.
   std::optional<StepRecord> finish();
 
 private:
+  struct Incoming { // from the ranks of the group, or from the first ranks of the other groups
+    MessageBuffer<double> values;
+    std::vector<MPI_Request> requests;
+  };
   struct Buffers {
-    std::vector<double> sums, maxima;
-    std::array<MPI_Request, 2> requests{MPI_REQUEST_NULL, MPI_REQUEST_NULL};
+    MessageBuffer<double> values; // the sums, and behind them the maxima
+    Incoming members, groups;
+    std::vector<MPI_Request> sends;
   };
   MPI_Comm comm;
+  int rank, size, group;
+  bool passed_on = false;
   std::optional<StepRecord> record; // while its reduction is under way
   std::unique_ptr<Buffers> buffers = std::make_unique<Buffers>();
+  void send(int destination);
+  void expect(Incoming &, int end, int stride);
+  void add(Incoming &);
 };
 
 // Resolution, noise and heating estimates with their warnings, as key=value lines. Collective.

@@ -9,7 +9,8 @@ of the same physics, so no reference values are stored:
   restart   stop at an odd step and continue: every number of the state and of the logs, to the last bit
   scalar    -particle_simd false, and a state after every second step: to the last bit
   threads   2 threads: to round-off
-  ranks     another number of ranks, with cells that move every three steps: to round-off
+  ranks     another number of ranks, with cells that move every three steps, and in half of the rows with
+            groups of ranks that count as two nodes: to round-off
 
 A triply periodic field has no reference potential, and its solution varies in the last digits from
 run to run; those rows are compared to round-off throughout.
@@ -173,12 +174,14 @@ class Runner:
     def __init__(self, talus, mpiexec):
         self.talus, self.mpiexec = talus, shlex.split(mpiexec)
 
-    def __call__(self, arguments, output, ranks=1, threads=1):
+    def __call__(self, arguments, output, ranks=1, threads=1, nodes=1):
         launcher = [*self.mpiexec, "-n", str(ranks)] if self.mpiexec else []
         assert launcher or ranks == 1, "more than one rank needs --mpiexec"
         command = [*launcher, str(self.talus), *arguments, "-output", str(output), "-checkpoint_every", str(STOP)]
-        done = subprocess.run(command, env=dict(os.environ, OMP_NUM_THREADS=str(threads)), stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, text=True)
+        environment = dict(os.environ, OMP_NUM_THREADS=str(threads))
+        if nodes > 1:
+            environment["TALUS_RANKS_PER_NODE"] = str(ranks // nodes)
+        done = subprocess.run(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         (output.parent / (output.name + ".log")).write_text(shlex.join(command) + "\n" + done.stdout)
         if done.returncode:
             lines = [line for line in done.stdout.splitlines() if line.startswith("talus rank")] or done.stdout.splitlines()[-3:]
@@ -273,7 +276,7 @@ def charge_ledger(s):
     assert abs(charge - s["run/parameters"][4]) < 1e-10 * (1 + scale), "charge is not conserved"
 
 
-def check_row(row, run, directory, checks, ranks):
+def check_row(row, run, directory, checks, ranks, nodes):
     failures, exact = [], row["domain"] != "triply_periodic"
     same = same_bits if exact else same_physics
     directory.mkdir(parents=True)
@@ -311,7 +314,7 @@ def check_row(row, run, directory, checks, ranks):
     if "threads" in checks:
         attempt("threads", lambda: divided("threads", threads=2))
     for count in ranks:
-        attempt(f"{count} ranks", lambda: divided(f"ranks{count}", *MOVES, ranks=count))
+        attempt(f"{count} ranks on {nodes} nodes", lambda: divided(f"ranks{count}", *MOVES, ranks=count, nodes=nodes))
     return failures
 
 
@@ -339,8 +342,8 @@ def main():
         if directory.exists():
             shutil.rmtree(directory)
         try:
-            ranks = args.ranks and [args.ranks[number % len(args.ranks)]]
-            return check_row(table[number], run, directory, args.checks, ranks)
+            turn, place = divmod(number, max(1, len(args.ranks)))
+            return check_row(table[number], run, directory, args.checks, args.ranks[place:place + 1], 1 + turn % 2)
         except AssertionError as error:
             return [str(error)]
 

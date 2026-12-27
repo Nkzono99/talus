@@ -1,20 +1,32 @@
 #pragma once
 #include "types.hpp"
 #include <atomic>
+#include <memory>
 #include <thread>
 #if defined(__x86_64__)
 #include <immintrin.h>
 #endif
 
 namespace ps {
-// Until the counter, which another rank raises, has reached the value.
+// Lets MPI carry on with the messages that are under way: some move only while their sender is inside MPI. It has to
+// look around for a message that nobody sends. MPICH would not for one in a communicator of this rank alone.
+inline void carry_messages() {
+  constexpr int unused_tag = 32767; // the highest tag that every MPI allows
+  int found;
+  MPI_Iprobe(MPI_ANY_SOURCE, unused_tag, MPI_COMM_WORLD, &found, MPI_STATUS_IGNORE);
+}
+// Until the counter, which another rank raises, has reached the value. That rank may be waiting for a message itself,
+// and in the end for one from here, also of a library that shares MPI with us.
 inline void await(const std::atomic<std::uint64_t> &counter, std::uint64_t value) {
-  for (int turns = 0; counter.load(std::memory_order_acquire) < value; ++turns) {
-    if (turns > 500) std::this_thread::yield(); // more ranks than cores
+  for (unsigned turns = 0; counter.load(std::memory_order_acquire) < value; ++turns)
+    if (turns > 500) {
+      std::this_thread::yield(); // more ranks than cores
+      if (turns % 16 == 0) carry_messages();
+    }
 #if defined(__x86_64__)
-    else if (turns > 20) _mm_pause();
+    else if (turns > 20)
+      _mm_pause();
 #endif
-  }
 }
 
 // Ranks of one node that work on common arrays, without messages.
@@ -49,6 +61,16 @@ public:
     sum(values.data(), static_cast<int>(N));
   }
   void barrier() { sum(nullptr, 0); }
+};
+// The team of all ranks of this node, in the order of the ranks of the communicator. Collective. If the environment
+// has TALUS_RANKS_PER_NODE, groups of so many ranks count as nodes: a single one then tests the messages between nodes.
+std::unique_ptr<NodeTeam> team_of_node(MPI_Comm comm);
+// The ranks of a communicator by the nodes that they run on, which are numbered by their first ranks.
+struct NodeMap {
+  int node = 0;                        // of this rank
+  std::vector<int> node_of, place_of;  // by rank; the place is the rank in the team of the node
+  std::vector<std::vector<int>> ranks; // by node and place
+  NodeMap(MPI_Comm comm, const NodeTeam &team);
 };
 
 // A vector that the ranks of a team have in parts, and entries of which they read from each other at some

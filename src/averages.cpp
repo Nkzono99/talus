@@ -72,6 +72,10 @@ void ExponentialAverages::sample(const Field &field, const ParticleSet &p, int s
   require(a > 0 && a <= 1, "EMA alpha underflow; reduce -ema_tau or increase -ema_every");
   require(deposition.size() == field.mesh.cells.size() * 7 * ns,
           "EMA sample requires particle moments from this step's deposition");
+  // Consistent flux is an unfiltered residual diagnostic, evaluated only here. It comes first: all ranks meet in it,
+  // and the work on the cells that follows is not the same for all.
+  const bool cached = surface_geometry.area.size() == field.mesh.nodes.size();
+  const auto values = surface_fields(field, p, false, cached ? &surface_geometry : nullptr);
   const double *phi;
   PS_PETSC(VecGetArrayRead(field.phi, &phi));
   for (std::size_t i = 0; i < potential.size(); ++i) accumulate(potential[i], phi[i], a);
@@ -79,12 +83,10 @@ void ExponentialAverages::sample(const Field &field, const ParticleSet &p, int s
   parallel_for(field.mesh.cells.size(), [&](std::size_t ci) {
     auto *row = cells.data() + ci * cell_width();
     for (int d = 0; d < 3; ++d) accumulate(row[d], field.electric[ci][d], a);
-    for (std::size_t j = 0; j < 7 * ns; ++j)
-      accumulate(row[3 + j], deposition[ci * 7 * ns + j] / field.mesh.cells[ci].volume, a);
+    const auto &cell = field.mesh.cells[ci];
+    if (cell.material != 1) return; // no particles
+    for (std::size_t j = 0; j < 7 * ns; ++j) accumulate(row[3 + j], deposition[ci * 7 * ns + j] / cell.volume, a);
   });
-  // Consistent flux is an unfiltered residual diagnostic, evaluated only here.
-  const bool cached = surface_geometry.area.size() == field.mesh.nodes.size();
-  const auto values = surface_fields(field, p, false, cached ? &surface_geometry : nullptr);
   if (!cached) {
     surface_geometry.area = values.area;
     surface_geometry.body_area = values.body_area;

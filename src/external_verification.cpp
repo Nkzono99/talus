@@ -71,12 +71,12 @@ void vacuum(MPI_Comm comm) {
   const auto wave = [](const V3 &x) { return std::sin(3 * x[0] + x[2]) + x[1] * x[1]; };
   Field f(m, 1, bc), g(m, 1, bc);
   ParticleSet p(m);
-  std::vector<std::array<double, 4>> charge(m.cells.size());
-  for (std::size_t ci = 0; ci < charge.size(); ++ci) charge[ci].fill(m.cells[ci].volume * m.cells[ci].center()[1]);
-  for (auto *field : {&f, &g}) {
-    field->add_cell_loads(charge);
-    field->assemble_load();
-  }
+  for (auto *field : {&f, &g}) // it stays with this rank until the solve, also while the external potential changes
+    for (const auto &c : m.cells) {
+      std::array<double, 4> charge;
+      charge.fill(c.volume * c.center()[1]);
+      field->add(c, charge);
+    }
   f.solve();
   for (const double amplitude : {3., 1.}) { // the last one holds
     set_potential(g, [&](const V3 &x) { return amplitude * wave(x); });

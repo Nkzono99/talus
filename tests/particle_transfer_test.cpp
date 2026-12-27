@@ -66,8 +66,8 @@ int main(int argc, char **argv) {
               global_sum(set.migrations, mesh.comm) == number, "Transfer trajectory mismatch");
       const double peak = global_max(peak_rss_bytes(), mesh.comm);
       if (rank == 0)
-        std::cout << "PASS particle_transfer count=" << number << " record_bytes=" << sizeof(Flight)
-                  << " message_bytes=" << number * sizeof(Flight) << " peak_rss=" << peak << '\n';
+        std::cout << "PASS particle_transfer count=" << number << " record_bytes=" << sizeof(Parcel)
+                  << " message_bytes=" << number * sizeof(Parcel) << " peak_rss=" << peak << '\n';
     }
     PetscFinalize();
     return 0;

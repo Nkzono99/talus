@@ -10,7 +10,7 @@ void ParticleStore::reserve(std::size_t n) {
   records_.reserve(n);
   capacity_ = n;
 }
-void ParticleStore::push_back(const Particle &p) {
+std::uint64_t ParticleStore::next_place() {
   if (size_ == capacity_) reserve(std::max<std::size_t>(256, capacity_ + capacity_ / 2));
   std::uint64_t record;
   if (unused_.empty()) {
@@ -21,8 +21,23 @@ void ParticleStore::push_back(const Particle &p) {
     record = unused_.back();
     unused_.pop_back();
   }
+  return record;
+}
+void ParticleStore::push_back(const Particle &p) {
+  const auto record = next_place();
   tag[size_] = record << (64 - record_bits);
   set(size_++, p);
+}
+void ParticleStore::push_back(const Row &row) {
+  const auto record = next_place();
+  for (int d = 0; d < 3; ++d) {
+    x[d][size_] = row.x[d];
+    v[d][size_] = row.v[d];
+  }
+  weight[size_] = row.weight;
+  records_[record] = row.record;
+  tag[size_++] = record << (64 - record_bits) | (row.record.end_kick == end_kick ? 0 : own_kick) |
+                 (row.tag & (own_kick - 1));
 }
 void ParticleStore::set(std::size_t i, const Particle &p) {
   require(p.cell >= 0 && p.cell < (1 << cell_bits), "Invalid particle cell");
