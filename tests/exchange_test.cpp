@@ -280,6 +280,33 @@ void check_flights(MPI_Comm comm, Choice &common, Choice &delay) {
   MPI_Allreduce(MPI_IN_PLACE, record.here.data(), static_cast<int>(record.here.size()), MPI_UINT64_T, MPI_SUM, comm);
   check(record.here == record.told, "number of flights that an exchange tells");
 }
+// A rank that waits in common memory still lets MPI carry its messages: the rank that it waits for may need them first.
+void check_waiting(MPI_Comm comm) {
+  const auto team = team_of_node(comm);
+  const int rank = team->rank();
+  if (team->size() < 2) return;
+  // Letters of all sizes, and more of them than MPI takes over at once.
+  constexpr int letters = 3000, sizes = 19;
+  const auto length = [](int letter) { return 1 << letter % sizes; };
+  std::vector<char> text(rank < 2 ? length(sizes - 1) : 0);
+  std::vector<MPI_Request> requests;
+  if (rank == 0)
+    for (int i = 0; i < letters; ++i)
+      MPI_Isend(text.data(), length(i), MPI_BYTE, 1, 0, team->comm(), &requests.emplace_back());
+  if (rank == 1) {
+    const auto now = [] { return std::chrono::steady_clock::now(); };
+    for (int i = 0; i < letters; ++i) {
+      MPI_Request request;
+      MPI_Irecv(text.data(), length(i), MPI_BYTE, 0, 0, team->comm(), &request);
+      const auto end = now() + std::chrono::seconds(20);
+      int done = 0;
+      while (!done && now() < end) MPI_Test(&request, &done, MPI_STATUS_IGNORE);
+      check(done, "messages move while their sender waits in common memory");
+    }
+  }
+  team->barrier();
+  MPI_Waitall(mpi_count(requests.size()), requests.data(), MPI_STATUSES_IGNORE);
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -292,6 +319,7 @@ int main(int argc, char **argv) {
       if (group >= size) continue;
       setenv("TALUS_RANKS_PER_NODE", std::to_string(group).c_str(), 1);
       Choice common(100 + group), delay(mixed(1000 * (rank + 1) + group)); // the same for all ranks, and not
+      check_waiting(comm);
       for (const int rows : {1, 3, 50, 2000, 20000}) check_rows(comm, rows, common, delay);
       check_flights(comm, common, delay);
     }

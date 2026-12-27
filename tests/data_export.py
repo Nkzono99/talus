@@ -309,6 +309,25 @@ class DataExportTests(Job):
         self.compare(Received(directory), "plain", range(7))
         self.assert_same_state("export/state_00000006.h5", "plain/state_00000006.h5")
 
+    def test_large_tables_as_messages(self):
+        """As if the receiver were on another node. It is slower than the ranks, which wait for each other in memory."""
+        directory = self.write_case("""
+[[export.connections]]
+from = "particles"
+to = "receiver.particles"
+every = 2
+columns = ["x", "y", "z"]
+[[export.connections]]
+from = "potential"
+to = "receiver.potential"
+""", case=CASE.replace("ppc = 6", "ppc = 200"))
+        self.accept(8, "-case", "case.toml", "-output", "run", "-output_format", "none", "-steps", "20",
+                    COTOCOA_TEST_NO_SHARED_MEMORY="1")
+        received = Received(directory)
+        self.assertEqual(received.steps("particles"), list(range(0, 21, 2)))
+        self.assertEqual(received.steps("potential"), list(range(21)))
+        self.assertGreater(received.values("particles", 20)["x"].nbytes, 3e6)
+
     def test_velocities_at_some_steps(self):
         """The closing kick is done early only where a connection takes velocities; particles are split and merged."""
         directory = self.write_case("""

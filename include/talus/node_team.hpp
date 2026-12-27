@@ -8,17 +8,26 @@
 #endif
 
 namespace ps {
-// Until the counter, which another rank raises, has reached the value. Calls idle() now and then.
-template <class Idle> void await(const std::atomic<std::uint64_t> &counter, std::uint64_t value, Idle idle) {
-  for (unsigned turns = 0; counter.load(std::memory_order_acquire) < value; ++turns) {
-    if (turns > 500) std::this_thread::yield(); // more ranks than cores
-#if defined(__x86_64__)
-    else if (turns > 20) _mm_pause();
-#endif
-    if (turns % 16 == 15) idle();
-  }
+// Lets MPI carry on with the messages that are under way: some move only while their sender is inside MPI. It has to
+// look around for a message that nobody sends. MPICH would not for one in a communicator of this rank alone.
+inline void carry_messages() {
+  constexpr int unused_tag = 32767; // the highest tag that every MPI allows
+  int found;
+  MPI_Iprobe(MPI_ANY_SOURCE, unused_tag, MPI_COMM_WORLD, &found, MPI_STATUS_IGNORE);
 }
-inline void await(const std::atomic<std::uint64_t> &counter, std::uint64_t value) { await(counter, value, [] {}); }
+// Until the counter, which another rank raises, has reached the value. That rank may be waiting for a message itself,
+// and in the end for one from here, also of a library that shares MPI with us.
+inline void await(const std::atomic<std::uint64_t> &counter, std::uint64_t value) {
+  for (unsigned turns = 0; counter.load(std::memory_order_acquire) < value; ++turns)
+    if (turns > 500) {
+      std::this_thread::yield(); // more ranks than cores
+      if (turns % 16 == 0) carry_messages();
+    }
+#if defined(__x86_64__)
+    else if (turns > 20)
+      _mm_pause();
+#endif
+}
 
 // Ranks of one node that work on common arrays, without messages.
 class NodeTeam {

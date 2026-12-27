@@ -165,10 +165,6 @@ void FlightExchange::start() {
     MPI_Isend(queues_[i].data(), mpi_count(queues_[i].size()), type, message_targets_[i], first_tag, comm_, &sends_[i]);
   post(boxes_[first], ++round_);
 }
-void FlightExchange::progress() {
-  int done;
-  if (!sends_.empty()) MPI_Testall(mpi_count(sends_.size()), sends_.data(), &done, MPI_STATUSES_IGNORE);
-}
 // All messages of the first exchange, in the order of their sources. Returns the number of records.
 std::size_t FlightExchange::receive_messages() {
   const MpiRecord<Parcel> type;

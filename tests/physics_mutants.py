@@ -198,6 +198,9 @@ one("X04", "external potential has to go to zero far away", "src/field.cpp", "if
 one("X05", "energy outside counts the external potential", "src/exterior.cpp", "energy -= external;", "", "external")
 one("X06", "external field through a wall counts as charge of the body", "src/surface.cpp", "a[i] += c.area(f) / 3 * dot(external[ci], c.outward(f));", "a[i] += 0;", "external")
 one("X07", "uniform external field missing from the total", "src/field.cpp", "electric[c] = external_field;", "electric[c] = {0, 0, 0};", "external")
+one("X08", "built-in solver of several ranks without the external field", "src/field.cpp", "(external ? external[i] : 0)", "0", "external_ranks")
+one("X09", "built-in solver of several ranks keeps an old external field", "src/field.cpp", "after they have set the given potentials of the fixed rows.\n  constant_changed = true;", "after they have set the given potentials of the fixed rows.", "external_ranks")
+one("X10", "charge of the step counted again with an external field", "src/field.cpp", "  PS_PETSC(VecSet(local, 0));\n  add_loads(all_cells, local,", "  PS_PETSC(VecCopy(local_load, local));\n  add_loads(all_cells, local,", "external_ranks")
 one("S01", "barrier of the outer sheath halved", "src/outer_sheath.cpp", "options_.barrier_reflection && energy < barrier", "options_.barrier_reflection && energy < .5 * barrier", "sheath")
 one("S02", "barrier compared with the total energy", "src/particles.cpp", "const double speed = dot(hit_velocity, normal);", "const double speed = norm(hit_velocity);", "sheath")
 one("S03", "outer sheath inflow doubled", "src/sources.cpp", "stochastic_count(sheath->inflow_flux(static_cast<int>(si))", "stochastic_count(2 * sheath->inflow_flux(static_cast<int>(si))", "sheath")
@@ -250,3 +253,4 @@ one("C12", "shares written again while others still read them", "src/row_exchang
 one("C13", "late flights written over those of the turn before", "include/talus/flight_exchange.hpp", "return boxes_[turns + turn_ % 2];", "return boxes_[turns];", "exchange")
 MUTANTS["C13"]["edits"] += [("src/flight_exchange.cpp", "  empty_box(boxes_[turns + (turn_ + 1) % 2]);\n", ""), ("src/flight_exchange.cpp", "  return {static_cast<std::uint64_t>(sums[0]), sums[1] > 0};\n", "  empty_box(late());\n  return {static_cast<std::uint64_t>(sums[0]), sums[1] > 0};\n")]
 one("C14", "a flight for a rank that is no neighbor goes on", "src/flight_exchange.cpp", " && way_[destination] != nowhere,", ",", "exchange")
+one("C15", "a rank that waits in common memory leaves its messages alone", "include/talus/node_team.hpp", "      if (turns % 16 == 0) carry_messages();\n", "", "exchange")

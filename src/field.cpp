@@ -823,7 +823,7 @@ void Field::solve_by_team() {
       return (is_fixed[i] ? given[i] : -lifted[i]) + (external ? external[i] : 0);
     };
     node_solver->set_constant(of_owner(constant), of_owner([&](std::size_t i) { return is_fixed[i]; }));
-    if (external) PS_PETSC(VecRestoreArrayRead(external_load, &external));
+    if (external_load) PS_PETSC(VecRestoreArrayRead(external_load, &external));
     PS_PETSC(VecRestoreArrayRead(lift, &lifted));
     PS_PETSC(VecRestoreArrayRead(boundary_values, &given));
     constant_changed = false;

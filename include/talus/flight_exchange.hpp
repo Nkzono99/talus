@@ -121,7 +121,6 @@ private:
   void grow();
   bool put(Box &, const Parcel *, int destination);
   void post(Box &, std::uint64_t round);
-  void progress();
   std::size_t receive_messages();
   Left gather_rest(bool waiting);
   void exchange_between_nodes(std::array<double, 3> &sums);
@@ -147,7 +146,7 @@ template <class Take> void FlightExchange::receive(Take take) {
     const auto &round = slips(boxes_[first], place)[team_->rank()].round;
     if (round.load(std::memory_order_acquire) < round_) {
       clock.enter(Phase::exchange);
-      await(round, round_, [this] { progress(); });
+      await(round, round_);
     }
     clock.enter(Phase::route);
     read(boxes_[first], place, take);
