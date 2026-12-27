@@ -24,8 +24,9 @@
 
 ## rank と thread
 
-PETSc の反復は 1 つの rank の中では並列にならないので、**同じコア数なら MPI の rank を増やすほうが速い。** 16 コアで比べた例では、16 rank × 1 thread が
-1 rank × 16 thread の 2.7 倍速かった。rank ごとのメモリが足りないときに thread を使う。
+1 rank の中では、PETSc の反復は並列にならず、電荷の割り付けも thread を増やした分ほどは速くならない。**同じコア数なら MPI の rank を増やすほうが速い。**
+16 コアで 20 万セルと 25 万セルの例を比べると、16 rank × 1 thread を 1 として、1 step の時間は 4 rank × 4 thread で約 2.2、1 rank × 16 thread で約 10 だった。
+rank ごとのメモリが足りないときに thread を使う。
 
 ```bash
 OMP_NUM_THREADS=1 srun --mpi=pmi2 talus -case case.toml -options_file cases/production.opts -o runs/example
