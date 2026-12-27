@@ -319,7 +319,8 @@ void DataExport::close() {
 void DataExport::abort(const std::string &message, int rank) {
   if (!link || !link->context) return;
   cotocoa_error error{};
-  std::snprintf(error.message, sizeof error.message, "talus rank %d: %s", rank, message.c_str());
+  const int length = std::snprintf(error.message, sizeof error.message, "talus rank %d: %s", rank, message.c_str());
+  if (length >= static_cast<int>(sizeof error.message)) std::cerr << message << std::endl; // cut in the report
   cotocoa_abort(link->context, &error);
 }
 #else

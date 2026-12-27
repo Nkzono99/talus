@@ -324,7 +324,7 @@ class DataExportTests(unittest.TestCase):
 
     def test_waiting_time_includes_the_last_frames(self):
         self.write_case('[[export.connections]]\nfrom = "potential"\nto = "receiver.last"\nstart = 6\n', receiver=" slow")
-        log = self.accept(2, "-case", "case.toml", "-output", "run")
+        log = self.accept(2, "-case", "case.toml", "-output", "run", "-output_format", "none")
         self.assertGreater(float(re.search(r"data export: waited (\S+) s", log)[1]), .5)
 
     def test_programs_that_cotocoa_run_started(self):
