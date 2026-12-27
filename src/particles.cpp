@@ -303,6 +303,8 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       [](const auto &entry) { return entry.second.yield_max > 0; });
   struct Event { Flight particle; int face; };
   std::vector<Event> deferred;
+  const bool timed = !cell_seconds.empty();
+  std::vector<int> busy; // the cells of the births and of the hits, which share the time until settle has ended
   auto handle = [&](Flight p, int face, std::vector<Flight> &retry) {
     auto wall = p.wall_state < 0 ? ParticleWallState{} : walls.at(p.wall_state);
     auto release_wall = [&]() {
@@ -353,6 +355,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       return;
     }
     const auto &c = mesh.cells.at(p.cell);
+    if (timed) busy.push_back(p.cell);
     const int boundary = c.boundary[face];
     const auto hit_velocity = field
                                   ? boris_velocity(p.v, p.segment_electric, magnetic(),
@@ -512,6 +515,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     auto *sampled = load && moments ? moments->data() : nullptr;
     clock.enter(Phase::trace);
     parallel_for(chunks.size(), [&](std::size_t c) {
+      double since = clock_seconds();
       auto &chunk = chunks[c];
       auto &[begin, end] = chunk.kept;
       begin = end = std::min(size, blocks * c / chunks.size() * sum_block);
@@ -520,6 +524,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       Flight p;
       for (auto from = begin; from < stop_at; from += flight_block) {
         const int count = static_cast<int>(std::min<std::size_t>(flight_block, stop_at - from));
+        const int middle = particles.cell(from + count / 2);
         push_particles(push, from, count, block, sums[from / sum_block]);
         for (int s = 0; s < block.stopped; ++s) {
           const auto &stop = block.stops[s];
@@ -559,6 +564,14 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
           else chunk.migrants.emplace_back(p, face - 4);
         }
         end += settle_particles(block, count, particles, end, load, sampled, physics.species.size());
+        if (!timed) continue;
+        // One reading of the clock and one cell for the block: more of them would cost more than they tell.
+        const double now = clock_seconds(), share = (now - since) / chunks.size();
+#ifdef _OPENMP
+#pragma omp atomic
+#endif
+        cell_seconds[middle] += share;
+        since = now;
       }
     }, 0);
     clock.enter(Phase::route);
@@ -597,8 +610,8 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     }
   };
   // Follow the active flights until each has come to rest, is queued for another rank or
-  // waits for its turn among the births.
-  const auto settle = [&]() {
+  // waits for its turn among the births. This began at `start` with what made them active.
+  const auto settle = [&](double start) {
     while (!active.empty()) {
       std::vector<Flight> retry;
       if (walls.empty()) {
@@ -617,6 +630,9 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       }
       active.swap(retry);
     }
+    const double share = (clock_seconds() - start) / std::max<std::size_t>(1, busy.size());
+    for (const int cell : busy) cell_seconds.at(cell) += share;
+    busy.clear();
   };
   // Most of what arrives is at rest. The others go on from here.
   const auto arrive = [&](const Parcel *records) {
@@ -650,17 +666,20 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     if (loaded) add_deposit(*loaded, deposited, moments);
     deposited = particles.size();
   };
+  const double start = clock_seconds();
+  if (timed)
+    for (const auto &p : born) busy.push_back(p.cell);
   trace(born, events);
   born.clear();
   for (const auto &event : events) route(event.particle, event.face, active);
-  settle();
+  settle(start);
   if (mesh.size > 1) {
     clock.enter(Phase::exchange);
     outgoing.start();
     deposit_rest(); // of what is at rest by now, while the others come up
     outgoing.receive(arrive);
     clock.enter(Phase::route);
-    settle();
+    settle(clock_seconds());
     clock.enter(Phase::exchange);
     outgoing.complete();
     clock.enter(Phase::route);
@@ -673,19 +692,20 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       const auto left = outgoing.pass_on(waiting, arrive);
       clock.enter(Phase::route);
       if (left.flights > 0) {
-        settle();
+        settle(clock_seconds());
         ++exchange_rounds;
         continue;
       }
       waiting = left.waiting;
     }
     if (!waiting) break;
+    const double turn = clock_seconds();
     std::sort(deferred.begin(), deferred.end(),
               [](const Event &a, const Event &b) { return a.particle.id < b.particle.id; });
     for (const auto &event : deferred)
       handle(event.particle, event.face, active);
     deferred.clear();
-    settle();
+    settle(turn);
   }
   deposit_rest();
 }

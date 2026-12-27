@@ -110,23 +110,67 @@ BalanceResult LoadBalancer::check(Mesh &mesh, ParticleSet &particles, Field &fie
   worked = total;
   BalanceResult result;
   result.before = result.after = collect_loads(mesh, seconds, particles.particles.size());
-  const double excess = result.before.work_imbalance - 1;
+  const double excess = result.before.work_imbalance - 1, loss = excess * result.before.total_work / mesh.size;
   if (tried_at > 0) { // the last attempt helped if it took away half of the excess
     patience = excess < .5 * tried_at ? std::max(1., patience / 2) : std::min(most_patience, 2 * patience);
     tried_at = 0;
+    left = left > 0 ? std::min(excess, 2 * left) : excess;
   }
-  lost += excess * result.before.total_work / mesh.size;
-  if (result.before.work_imbalance < options.threshold || lost <= patience * price) {
+  lost += loss;
+  const bool uneven = result.before.work_imbalance >= options.threshold, fresh = excess > 2 * left;
+  const auto due = [&](double sum) { return uneven && sum > (fresh ? 1 : patience) * price; };
+  if (timing && due(lost)) {
+    result = rebalance(mesh, particles, field, options, false, seconds);
+    price = result.seconds;
+    tried_at = excess;
+    lost = 0;
+  } else
     result.seconds = MPI_Wtime() - start;
-    return result;
-  }
-  result = rebalance(mesh, particles, field, options, false, seconds);
-  price = result.seconds;
-  tried_at = excess;
-  lost = 0;
+  // Only the steps before a check that may move cells time each of them.
+  timing = due(lost + loss);
+  particles.cell_seconds.assign(timing ? mesh.cells.size() : 0, 0.);
   return result;
 }
 
+std::uint64_t hand_over(ParticleStore &particles, const Mesh &mesh, const std::vector<PetscInt> &cuts, std::size_t part) {
+  const auto first = mesh.cell_offsets[mesh.rank];
+  std::vector<int> owners;
+  for (const auto &cell : mesh.cells) owners.push_back(owner(cuts, cell.order));
+  const auto count = particles.size();
+  // Those that stay keep their places in the store, and those that arrive take the places of those that left.
+  std::vector<std::size_t> left;
+  std::size_t next = 0, filled = 0;
+  int more = 1;
+  while (more) {
+    std::vector<std::vector<Particle>> leaving(mesh.size);
+    for (const auto most = left.size() + part; next < count && left.size() < most; ++next) {
+      const int cell = particles.cell(next), to = owners.at(cell);
+      const auto there = static_cast<int>(first + cell - cuts[to]);
+      if (to == mesh.rank) particles.tag[next] = ParticleStore::with_cell(particles.tag[next], there);
+      else {
+        leaving[to].push_back(particles[next]);
+        leaving[to].back().cell = there;
+        left.push_back(next);
+      }
+    }
+    for (const auto &p : exchange_records(std::move(leaving), mesh.comm))
+      if (filled < left.size()) particles.set(left[filled++], p);
+      else particles.push_back(p);
+    more = next < count;
+    MPI_Allreduce(MPI_IN_PLACE, &more, 1, MPI_INT, MPI_MAX, mesh.comm);
+  }
+  if (filled < left.size()) { // more left than arrived
+    std::vector<std::array<std::size_t, 2>> kept;
+    std::size_t begin = 0;
+    for (; filled < left.size(); begin = left[filled++] + 1) {
+      particles.release(particles.tag[left[filled]]);
+      kept.push_back({begin, left[filled]});
+    }
+    kept.push_back({begin, particles.size()});
+    particles.keep(kept);
+  }
+  return left.size();
+}
 BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
                         const BalanceOptions &options, bool initial, double seconds) {
   const PhaseScope scope(Phase::balance);
@@ -134,10 +178,8 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   require(&particles.mesh == &mesh && &field.mesh == &mesh, "Mismatched mesh in rebalance");
   BalanceResult result;
   const double start = MPI_Wtime();
-  const double estimate = estimated_work(mesh, particles, options);
-  // What this rank spends on a unit of the estimated work.
-  const double rate = seconds > 0 ? seconds / estimate : 1;
-  result.before = result.after = collect_loads(mesh, rate * estimate, particles.particles.size());
+  const double estimate = estimated_work(mesh, particles, options), work = seconds > 0 ? seconds : estimate;
+  result.before = result.after = collect_loads(mesh, work, particles.particles.size());
   require(is_finite(result.before.total_work) && result.before.total_work > 0, "Nonfinite balance cost");
   const auto finish = [&]() {
     result.seconds = global_max(MPI_Wtime() - start, mesh.comm);
@@ -148,7 +190,11 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   require(mesh.cells.size() == static_cast<std::size_t>(mesh.cell_offsets[mesh.rank + 1] -
                                                         mesh.cell_offsets[mesh.rank]),
           "Invalid local Morton interval");
-  std::vector<double> weights(mesh.cells.size(), rate * options.cell_weight);
+  // What each cell is known to have taken, and the rest of the work of this rank as the estimate spreads it.
+  auto weights = seconds > 0 ? particles.cell_seconds : std::vector<double>();
+  const double rate = std::max(0., work - std::accumulate(weights.begin(), weights.end(), 0.)) / estimate;
+  weights.resize(mesh.cells.size());
+  for (auto &w : weights) w += rate * options.cell_weight;
   for (std::size_t i = 0; i < particles.particles.size(); ++i)
     weights.at(particles.particles.cell(i)) += rate * options.particle_weight;
   for (std::size_t i = 0; i < particles.crossings.size(); ++i)
@@ -165,6 +211,7 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   if (peak >= result.before.max_work * (1 - options.min_improvement))
     return finish();
 
+  result.moved_particles = hand_over(particles.particles, mesh, cuts);
   particles.crossings.resize(mesh.cells.size());
   std::vector<std::vector<CellPacket>> outgoing_cells(mesh.size);
   std::vector<CellPacket> retained_cells;
@@ -181,26 +228,10 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
       ++result.moved_cells;
     }
   }
-  std::vector<std::vector<Particle>> outgoing_particles(mesh.size);
-  std::vector<Particle> retained_particles;
-  for (auto p : particles.particles) {
-    const auto order = mesh.cells.at(p.cell).order;
-    const int destination = owner(cuts, order);
-    p.cell = static_cast<int>(order - cuts[destination]);
-    if (destination == mesh.rank)
-      retained_particles.push_back(p);
-    else {
-      outgoing_particles[destination].push_back(p);
-      ++result.moved_particles;
-    }
-  }
   auto received_cells = exchange_records(std::move(outgoing_cells), mesh.comm);
   retained_cells.insert(retained_cells.end(), received_cells.begin(), received_cells.end());
   std::sort(retained_cells.begin(), retained_cells.end(),
             [](const auto &a, const auto &b) { return a.cell.order < b.cell.order; });
-  auto received_particles = exchange_records(std::move(outgoing_particles), mesh.comm);
-  retained_particles.insert(retained_particles.end(), received_particles.begin(),
-                            received_particles.end());
   require(retained_cells.size() == static_cast<std::size_t>(cuts[mesh.rank + 1] - cuts[mesh.rank]),
           "Lost or duplicated cells in rebalance");
   particles.averages.redistribute(mesh, particles.observables, cuts);
@@ -231,7 +262,6 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
     field.plasma_load[i] = packet.plasma_load;
   }
   mesh.cell_offsets = cuts;
-  particles.particles.assign(retained_particles);
   mesh.refresh_local_nodes();
   field.refresh_mesh();
   particles.refresh_mesh();

@@ -78,6 +78,9 @@ struct ParticleSet {
   std::array<double, 2> finished{};
   // By cell: the other cells that the particles now in it crossed in the last step.
   std::vector<int> crossings;
+  // By cell: the seconds that this rank spends on its sources, its particles and their hits, about. For the load
+  // balance, which sets it to zeros. Empty when nobody wants to know.
+  std::vector<double> cell_seconds;
   FlightExchange outgoing; // of drift, and empty outside it
   std::vector<CellSurface> surface;
   std::vector<std::uint64_t> birth_counter;

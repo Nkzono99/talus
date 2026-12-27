@@ -720,6 +720,69 @@ void best_cuts(MPI_Comm comm) {
           "another partition gives the busiest rank less work", comm);
   }
 }
+// Each particle must arrive once, as it was, at the rank that gets its cell, however many travel at a time.
+void hand_over_in_parts(MPI_Comm comm) {
+  auto m = test_mesh(4, comm);
+  ParticleSet p(m);
+  p.initialize(5, 1, 25, .5, 111);
+  p.particles.end_kick = .1;
+  p.particles.modify([](Particle &a) { a.end_kick = a.id % 3 ? .1 : .2 * a.weight + a.x[0]; });
+  // All particles on the first rank, with the numbers that their cells have in the whole mesh.
+  const auto gathered = [&](const ParticleStore &store, const std::vector<PetscInt> &cuts) {
+    std::vector<std::vector<Particle>> to(m.size);
+    for (auto a : store) {
+      a.cell = a.cell < cuts[m.rank + 1] - cuts[m.rank] ? a.cell + static_cast<int>(cuts[m.rank]) : -1;
+      to[0].push_back(a);
+    }
+    auto all = exchange_records(std::move(to), comm);
+    std::sort(all.begin(), all.end(), [](const Particle &a, const Particle &b) { return a.id < b.id; });
+    return all;
+  };
+  const auto same = [](const Particle &a, const Particle &b) {
+    return a.id == b.id && a.random_state == b.random_state && a.x == b.x && a.v == b.v && a.weight == b.weight &&
+           a.end_kick == b.end_kick && a.cell == b.cell && a.species == b.species;
+  };
+  const auto before = gathered(p.particles, m.cell_offsets);
+  for (const std::size_t part : {1, 10, 1 << 16})
+    for (int shape = 0; shape < (m.size < 4 ? 4 : 5); ++shape) {
+      // Nearly all cells for the last rank or for the first one, half of the cells for the rank before, or no change.
+      std::vector<PetscInt> cuts = m.cell_offsets;
+      for (int r = 1; r < m.size; ++r)
+        cuts[r] = shape == 0 ? r : shape == 1 ? m.global_cells - m.size + r : shape == 2 ? (cuts[r] + cuts[r + 1]) / 2 : cuts[r];
+      auto store = p.particles;
+      Mesh old; // with the cuts before the move
+      old.comm = comm;
+      old.rank = m.rank;
+      old.size = m.size;
+      old.cell_offsets = m.cell_offsets;
+      // Or the second rank gives nearly all to the first one, and gets cells from two others. Some of these particles
+      // arrive before enough of its own have left.
+      if (shape == 4) {
+        const auto rest = m.global_cells - m.size + 4; // from here on one cell for each rank from the fifth on
+        const auto with_rest = [&](std::vector<PetscInt> first) {
+          for (auto cell = rest; cell <= m.global_cells; ++cell) first.push_back(cell);
+          return first;
+        };
+        old.cell_offsets = with_rest({0, 1, rest - 4, rest - 3});
+        cuts = with_rest({0, rest - 5, rest - 2, rest - 1});
+        hand_over(store, m, old.cell_offsets);
+      }
+      const auto first = old.cell_offsets[m.rank];
+      old.cells.resize(old.cell_offsets[m.rank + 1] - first);
+      for (std::size_t c = 0; c < old.cells.size(); ++c) old.cells[c].order = first + static_cast<PetscInt>(c);
+      std::uint64_t expected = 0;
+      for (const auto &a : store) expected += first + a.cell < cuts[m.rank] || first + a.cell >= cuts[m.rank + 1];
+      const auto size = store.size();
+      const auto left = hand_over(store, old, cuts, part);
+      const auto after = gathered(store, cuts);
+      check(left == expected && std::equal(before.begin(), before.end(), after.begin(), after.end(), same),
+            "particles are lost or changed on the way to another rank", comm);
+      // The records of those that left are free for the next ones. Those that arrive early get new ones.
+      const auto records = shape < 4 ? std::max(size, store.size()) : store.records();
+      while (store.size() < records) store.push_back(Particle{});
+      check(store.records() == records, "records of particles that have left stay in use", comm);
+    }
+}
 // The cells may move while the closing kick of the step is still due: the particles take along what they lack, also
 // those that lack another part of a step than the rest.
 void moves_before_kick(MPI_Comm comm) {
@@ -783,38 +846,83 @@ void measured_balance(MPI_Comm comm) {
   };
   phase_clock().seconds.fill(0);
   LoadBalancer balancer(options);
-  check(!per_cell(balancer, 10, 10).changed && !per_cell(balancer, 10, 10.4).changed, "cells move without need", comm);
+  // Cells move only after some steps that have timed each of them, from zero.
+  const auto timed = [&]() {
+    return p.cell_seconds == std::vector<double>(m.cells.size(), 0.) && !p.cell_seconds.empty();
+  };
+  check(!per_cell(balancer, 10, 10).changed && !per_cell(balancer, 10, 10.4).changed && p.cell_seconds.empty(),
+        "cells move without need", comm);
+  check(!per_cell(balancer, 10, 40).changed && timed(), "cells move before they have been timed", comm);
   auto result = per_cell(balancer, 10, 40);
   check(result.changed && result.before.work_imbalance > 1.3 && result.after.work_imbalance < 1.05,
         "a rank keeps the cells that take it long", comm);
-  check(!after(balancer, 1000).changed, "cells move without need", comm);
+  check(!after(balancer, 1000).changed && p.cell_seconds.empty(), "cells move without need", comm);
   result = per_cell(balancer, 1e-9, 1e-9);
-  check(!result.changed && result.before.work_imbalance > 1.07, "a move costs more than it saves", comm);
+  check(!result.changed && result.before.work_imbalance > 1.07 && p.cell_seconds.empty(),
+        "a move costs more than it saves", comm);
   result = per_cell(balancer, 10, 40);
   check(!result.changed && result.before.work_imbalance < 1.05, "the move did not even out the times", comm);
-  check(per_cell(balancer, 10, 10).changed && load_stats(m, p, options).work_imbalance < 1.05,
+  check(!per_cell(balancer, 10, 10).changed && per_cell(balancer, 10, 10).changed &&
+            load_stats(m, p, options).work_imbalance < 1.05,
         "cells that are no longer heavy stay where they are", comm);
   // The last rank works longer than the others whatever it has to do. A move that does not help doubles
   // the time that must be lost before the next one.
   phase_clock().seconds.fill(0);
   LoadBalancer another(options);
-  const auto slow_last = [&](double lost) {
-    return after(another, 4 * lost + (m.rank == m.size - 1 ? lost * m.size / (m.size - 1) : 0));
+  const auto slow_last = [&](double lost, double common = 4) {
+    return after(another, common * lost + (m.rank == m.size - 1 ? lost * m.size / (m.size - 1) : 0));
   };
+  slow_last(1);
   result = slow_last(1);
   check(result.changed, "a slow rank keeps its cells", comm);
-  const auto checks_until_move = [&]() {
+  const auto checks_until_move = [&](double common = 4) {
     const double price = result.seconds;
+    rebalance(m, p, f, options, true); // the slow rank has cells to give away again
     int checks = 0;
     do {
-      result = slow_last(.75 * price);
+      result = slow_last(.75 * price, common);
       ++checks;
     } while (!result.changed && checks < 100);
     return checks;
   };
   for (const int prices : {2, 4, 8, 16, 32, 64, 64})
     check(checks_until_move() == prices * 4 / 3 + 1, "the wait after a useless move is wrong", comm);
-  check(!after(another, 1).changed && checks_until_move() == 32 * 4 / 3 + 1, "the wait after a useful move is wrong", comm);
+  // The next check finds less than half of the excess, and those after it not much more than that.
+  check(!slow_last(1e-6 * result.seconds, 10).changed && checks_until_move(8) == 32 * 4 / 3 + 1,
+        "the wait after a useful move is wrong", comm);
+  // An excess that is more than twice as high does not wait like this, unless the next check no longer finds it.
+  double price = result.seconds;
+  rebalance(m, p, f, options, true);
+  slow_last(1e-3 * price);
+  check(!slow_last(2 * price, 1).changed && !slow_last(2 * price).changed && !slow_last(2 * price, 1).changed,
+        "a new excess counts too early", comm);
+  result = slow_last(2 * price, 1);
+  check(result.changed, "a new excess waits as long as the old one", comm);
+  // That move can have gone by times that no longer hold, and leave more than it found. Its repair does not wait.
+  rebalance(m, p, f, options, true);
+  price = result.seconds;
+  result = slow_last(2 * price, .1);
+  if (!result.changed) result = slow_last(2 * price, .1); // now they have been timed for sure
+  check(result.changed, "a move that made it worse is not repaired at once", comm);
+  // The wait is 32 prices again. If the loss gets less, more than one interval times the cells before they move.
+  slow_last(1e-3 * result.seconds);
+  check(!slow_last(20 * result.seconds).changed && timed(), "cells are not timed before they move", comm);
+  std::fill(p.cell_seconds.begin(), p.cell_seconds.end(), 1.);
+  check(!slow_last(10 * result.seconds).changed && timed(), "times of an earlier interval count again", comm);
+  // Within a rank the times of the cells count, where they are known, and the estimate for the rest.
+  rebalance(m, p, f, options, true);
+  const auto taken = [&](const Cell &c) { return c.order < .9 * m.global_cells ? 1. : 10.; };
+  const auto work = [&]() {
+    double sum = .5 * m.cells.size(); // this part is not known by cell
+    for (const auto &c : m.cells) sum += taken(c);
+    return sum;
+  };
+  p.cell_seconds.clear();
+  for (const auto &c : m.cells) p.cell_seconds.push_back(taken(c));
+  result = rebalance(m, p, f, options, false, work());
+  check(result.changed && result.after.work_imbalance < 1.05 && p.cell_seconds.empty() &&
+            global_max(work(), comm) < 1.05 * global_sum(work(), comm) / m.size,
+        "the cells that take long do not decide", comm);
   // The estimate alone decides.
   rebalance(m, p, f, options, true);
   options.measured = false;
@@ -840,6 +948,7 @@ void load_balancing(MPI_Comm comm, const std::string &directory) {
   check(!rebalance(m, empty, f, options, true).changed, "indivisible cell obeys minimum gain",
         comm);
   best_cuts(comm);
+  hand_over_in_parts(comm);
   moves_before_kick(comm);
   measured_balance(comm);
   if (m.rank == 0)
