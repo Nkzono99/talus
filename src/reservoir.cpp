@@ -83,11 +83,13 @@ void ParticleSet::update_reservoirs(double dt) {
     std::vector<long double> unequal_weight(ns);
     const bool controlled_weights=physics.weights.mode!="none";
     std::vector<WeightSum> exact(ns);
-    for (const auto &p : particles) if (selected[p.cell]) {
-      if(controlled_weights) { exact[p.species].add(p.weight); continue; }
+    for (std::size_t i = 0; i < particles.size(); ++i) if (selected[particles.cell(i)]) {
+      const int si = particles.species(i);
+      const double weight = particles.weight[i];
+      if(controlled_weights) { exact[si].add(weight); continue; }
       // Equal-weight runs reduce integer counts; legacy weights use extended precision.
-      if (p.weight == physics.species[p.species].macro_weight) ++counts[p.species];
-      else unequal_weight[p.species] += p.weight;
+      if (weight == physics.species[si].macro_weight) ++counts[si];
+      else unequal_weight[si] += weight;
     }
     MPI_Allreduce(MPI_IN_PLACE, counts.data(), static_cast<int>(ns), MPI_UINT64_T, MPI_SUM, mesh.comm);
     MPI_Allreduce(MPI_IN_PLACE, unequal_weight.data(), static_cast<int>(ns), MPI_LONG_DOUBLE, MPI_SUM, mesh.comm);

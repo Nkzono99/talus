@@ -105,23 +105,19 @@ void announce(const Run &run, const std::string &resolution) {
   if (run.options.state.dt * plasma_frequency(run.options.physics) > .2)
     std::cout << "Numerical resolution note: dt * omega_p > 0.2; run a timestep convergence study.\n";
 }
-// One time step: move and exchange the particles, solve the field, and sample the averages.
-// Fills in what the step itself measures.
-void advance(Run &run, LoadBalancer &balancer, RunLogs &logs, int step, StepRecord &now) {
+double seconds_since(double start) { return MPI_Wtime() - start; }
+// The two parts of a time step fill in what they measure. The first one closes the step before with its
+// second half kick, moves and exchanges the particles, and deposits them.
+void move_particles(Run &run, int step, StepRecord &now) {
   const auto &options = run.options;
-  auto &mesh = run.mesh;
-  auto &field = run.field;
   auto &particles = run.particles;
-  auto &totals = run.totals;
-  const double dt = options.state.dt, time = run.time(step);
-  const auto seconds_since = [](double start) { return MPI_Wtime() - start; };
   const double step_start = MPI_Wtime();
-  const bool ema_update = particles.averages.due(step, time);
-  particles.advance_and_deposit(field, dt, static_cast<std::uint64_t>(step),
+  const bool ema_update = particles.averages.due(step, run.time(step));
+  particles.advance_and_deposit(run.field, options.state.dt, static_cast<std::uint64_t>(step),
                                 ema_update ? &particles.averages.deposition : nullptr);
   if (options.physics.weights.due(static_cast<std::uint64_t>(step))) {
     now.seconds.weight_control = particles.weight_control_seconds;
-    ++totals.weight_control_steps;
+    ++run.totals.weight_control_steps;
   }
   if (options.particle_sort_every > 0 && step % options.particle_sort_every == 0) {
     const double sort_start = MPI_Wtime();
@@ -129,13 +125,18 @@ void advance(Run &run, LoadBalancer &balancer, RunLogs &logs, int step, StepReco
     now.seconds.sort = seconds_since(sort_start);
   }
   now.seconds.drift = seconds_since(step_start);
-  const double solve_start = MPI_Wtime();
+}
+// The second one solves the field, samples the averages and balances the load.
+void solve_and_sample(Run &run, LoadBalancer &balancer, RunLogs &logs, int step, StepRecord &now) {
+  const auto &options = run.options;
+  auto &mesh = run.mesh;
+  auto &field = run.field;
+  auto &particles = run.particles;
+  auto &totals = run.totals;
+  const double dt = options.state.dt, time = run.time(step), solve_start = MPI_Wtime();
   field.solve();
   particles.conduct(field);
   now.seconds.solve = seconds_since(solve_start);
-  const auto finished = particles.finish_step_share(field);
-  now.sums.plasma_charge = finished[0];
-  now.sums.kinetic_energy = finished[1];
   if (particles.sheath && particles.sheath->end_step(field, step, dt)) logs.sheath(step);
   {
     const PhaseScope scope(Phase::sample);
@@ -148,7 +149,6 @@ void advance(Run &run, LoadBalancer &balancer, RunLogs &logs, int step, StepReco
     totals.add(result);
     logs.balance(step, result);
   }
-  now.seconds.advance = seconds_since(step_start);
 }
 // Rank 0 has the sums of a step: it writes the lines of the logs, and stops the run where the
 // charge that left the plasma does not arrive on a surface, an electrode or outside the box.
@@ -241,27 +241,39 @@ void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_
   phase_clock().start();
   const auto initial_rounds = particles.exchange_rounds;
   StepReduction reduction(mesh.comm);
+  std::optional<StepRecord> last; // of the last step, as long as its particles lack the closing kick
+  const auto reduce_last = [&]() {
+    if (!last) return;
+    last->sums.plasma_charge = particles.finished[0];
+    last->sums.kinetic_energy = particles.finished[1];
+    reduction.start(std::move(*last));
+    last.reset();
+  };
   const auto report_last = [&]() {
     if (const auto record = reduction.finish()) report(run, logs, *record, charge_scale);
   };
   for (int step = options.initial_step; step <= options.steps; ++step) {
     StepRecord now;
     now.step = step;
-    if (step > options.initial_step)
-      advance(run, balancer, logs, step, now);
-    const PhaseScope diagnostics_scope(Phase::diagnostics);
+    const bool written = snapshot_due(options, step) || checkpoint_due(options, step);
     if (step == options.initial_step) {
       const double charge = particles.plasma_charge(), energy = particles.kinetic_energy(); // of all ranks
-      if (mesh.rank == 0) {
-        now.sums.plasma_charge = charge;
-        now.sums.kinetic_energy = energy;
-      }
+      if (mesh.rank == 0) particles.finished = {charge, energy};
+    } else {
+      const double step_start = MPI_Wtime();
+      move_particles(run, step, now);
+      reduce_last();
+      solve_and_sample(run, balancer, logs, step, now);
+      if (written && particles.unfinished) particles.finish_step_share(field);
+      now.seconds.advance = seconds_since(step_start);
     }
+    const PhaseScope diagnostics_scope(Phase::diagnostics);
     measure(run, now);
     report_last();
-    reduction.start(std::move(now));
+    last = std::move(now);
+    if (!particles.unfinished) reduce_last();
     const PhaseScope output_scope(Phase::output);
-    if (snapshot_due(options, step) || checkpoint_due(options, step)) {
+    if (written) {
       report_last(); // the logs hold every step up to a state before the state is written
       logs.drain();
     } else

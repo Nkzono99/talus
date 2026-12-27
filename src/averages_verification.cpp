@@ -166,10 +166,11 @@ void verify_averages(MPI_Comm comm, const std::string &directory) {
   // above may differ by reduction roundoff before any redistribution occurs.
   write_state(restart_mesh, restart_field, restart, run, directory + "/fixture.h5");
   // Deliberately skew particle work, then require per-cell and face identity.
-  for (auto &particle : restart.particles)
-    if (restart_mesh.cells[particle.cell].order > restart_mesh.global_cells / 4) particle.weight = 0;
-  restart.particles.erase(std::remove_if(restart.particles.begin(), restart.particles.end(),
-      [](const Particle &p) { return p.weight == 0; }), restart.particles.end());
+  auto kept = restart.particles.list();
+  kept.erase(std::remove_if(kept.begin(), kept.end(), [&](const Particle &p) {
+    return restart_mesh.cells[p.cell].order > restart_mesh.global_cells / 4;
+  }), kept.end());
+  restart.particles.assign(kept);
   BalanceOptions balance;
   balance.threshold = 1; balance.min_improvement = 0;
   const auto moved = rebalance(restart_mesh, restart, restart_field, balance, true);

@@ -1671,7 +1671,7 @@
         },
         "cell_weight": {
           "type": "number",
-          "description": "セルの費用; default=1; normalized unit=none"
+          "description": "セルの費用; default=4; normalized unit=none"
         },
         "particle_weight": {
           "type": "number",
@@ -1679,7 +1679,7 @@
         },
         "walk_weight": {
           "type": "number",
-          "description": "追加セル訪問の費用; default=0.7; normalized unit=none"
+          "description": "追加セル訪問の費用; default=2.5; normalized unit=none"
         },
         "threshold": {
           "type": "number",

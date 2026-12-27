@@ -65,6 +65,7 @@ add_library(talus_core
   src/outer_sheath.cpp
   src/output.cpp
   src/particle_kernels.cpp
+  src/particle_store.cpp
   src/particles.cpp
   src/reservoir.cpp
   src/shadow.cpp
@@ -146,13 +147,17 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
   target_compile_options(talus_core PRIVATE -fp-model=precise)
   target_compile_options(talus PRIVATE -fp-model=precise)
 endif()
-# The vector kernels must round like the scalar code they replace. The loop vectorizer
-# has to leave them alone: icpx 2023.2 turned their row loads into gathers, at half the speed.
+# The vector kernels and the scalar code, or a kick on its own and one on the way, must round alike: no
+# multiplication is merged with an addition, on whatever processor (after -fp-model, which sets this too).
+if(CMAKE_CXX_COMPILER_ID MATCHES "IntelLLVM|Clang|GNU")
+  target_compile_options(talus_core PUBLIC -ffp-contract=off)
+endif()
+# The loop vectorizer has to leave the kernels alone: icpx 2023.2 turned their row loads into gathers, at half the speed.
 set(_kernels src/particle_kernels.cpp src/sparse_kernels.cpp)
 if(CMAKE_CXX_COMPILER_ID MATCHES "IntelLLVM|Clang")
-  set_source_files_properties(${_kernels} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fno-vectorize;-fno-slp-vectorize")
+  set_source_files_properties(${_kernels} PROPERTIES COMPILE_OPTIONS "-fno-vectorize;-fno-slp-vectorize")
 elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-  set_source_files_properties(${_kernels} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fno-tree-vectorize")
+  set_source_files_properties(${_kernels} PROPERTIES COMPILE_OPTIONS "-fno-tree-vectorize")
 endif()
 if(TALUS_XHOST)
   if(NOT CMAKE_CXX_COMPILER_ID MATCHES "^Intel")

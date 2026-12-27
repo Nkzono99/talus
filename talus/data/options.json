@@ -1531,7 +1531,7 @@
   {
     "option": "-balance_cell_weight",
     "type": "real",
-    "default": "1",
+    "default": "4",
     "unit": "none",
     "key": "balance.cell_weight",
     "physical": "",
@@ -1553,7 +1553,7 @@
   {
     "option": "-balance_walk_weight",
     "type": "real",
-    "default": "0.7",
+    "default": "2.5",
     "unit": "none",
     "key": "balance.walk_weight",
     "physical": "",

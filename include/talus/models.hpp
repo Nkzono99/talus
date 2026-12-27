@@ -5,6 +5,7 @@
 #include <optional>
 
 namespace ps {
+constexpr int most_species = 64;
 struct Species {
   std::string name;
   double charge = -1, mass = 1, density = 1, macro_weight = 0;

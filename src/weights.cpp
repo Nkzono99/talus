@@ -205,28 +205,31 @@ void ParticleSet::control_weights(const Field &field, double dt, std::uint64_t s
   if (!w.due(step)) return;
   const double start = MPI_Wtime();
   require(weight_selected.size() == mesh.cells.size(), "Unconfigured weight-control cell mask");
-  // Stable counting buckets, as in sort_by_cell(), but store indices only for
-  // selected cells. Outside the band retain the drift order without sorting or
-  // making species groups. Only cell-local birth decisions need canonical IDs.
+  // Take the particles of the selected cells out, by cell. Outside the band retain
+  // the drift order without sorting or making species groups. Only cell-local birth
+  // decisions need canonical IDs.
   std::vector<std::size_t> offsets(mesh.cells.size() + 1);
-  for (const auto &p : particles) {
-    require(p.cell >= 0 && static_cast<std::size_t>(p.cell) < mesh.cells.size(),
-            "Invalid weight-control cell");
-    if (weight_selected[p.cell])
-      ++offsets[p.cell + 1];
+  for (std::size_t i = 0; i < particles.size(); ++i) {
+    const auto cell = static_cast<std::size_t>(particles.cell(i));
+    require(cell < mesh.cells.size(), "Invalid weight-control cell");
+    if (weight_selected[cell]) ++offsets[cell + 1];
   }
   std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
-  std::vector<std::size_t> indices(offsets.back());
+  std::vector<Particle> taken(offsets.back()), result;
+  result.reserve(taken.size());
   auto cursor = offsets;
-  std::vector<Particle> result;
-  result.reserve(particles.size());
+  std::vector<std::array<std::size_t, 2>> others;
   for (std::size_t i = 0; i < particles.size(); ++i) {
-    const auto &p = particles[i];
-    if (weight_selected[p.cell])
-      indices[cursor[p.cell]++] = i;
+    const int cell = particles.cell(i);
+    if (weight_selected[cell]) {
+      taken[cursor[cell]++] = particles[i];
+      particles.release(particles.tag[i]);
+    } else if (others.empty() || others.back()[1] != i)
+      others.push_back({i, i + 1});
     else
-      result.push_back(p);
+      ++others.back()[1];
   }
+  particles.keep(others);
   std::vector<V3> widths(physics.species.size());
   for (std::size_t si = 0; si < widths.size(); ++si)
     for (int d = 0; d < 3; ++d)
@@ -235,17 +238,16 @@ void ParticleSet::control_weights(const Field &field, double dt, std::uint64_t s
   for (std::size_t cell = 0; cell < mesh.cells.size(); ++cell) {
     if (offsets[cell] == offsets[cell + 1])
       continue;
-    std::sort(indices.begin() + offsets[cell], indices.begin() + offsets[cell + 1],
-              [&](std::size_t a, std::size_t b) {
-                return std::tie(particles[a].species, particles[a].id) <
-                       std::tie(particles[b].species, particles[b].id);
+    std::sort(taken.begin() + offsets[cell], taken.begin() + offsets[cell + 1],
+              [](const Particle &a, const Particle &b) {
+                return std::tie(a.species, a.id) < std::tie(b.species, b.id);
               });
     const auto cell_start = result.size();
     for (auto begin = offsets[cell]; begin < offsets[cell + 1];) {
       auto end = begin + 1;
-      const auto &first = particles[indices[begin]];
+      const auto &first = taken[begin];
       const int ci = first.cell, si = first.species;
-      while (end < offsets[cell + 1] && particles[indices[end]].species == si)
+      while (end < offsets[cell + 1] && taken[end].species == si)
         ++end;
       const auto &c = mesh.cells[ci];
       const double density = w.reference_density.empty()
@@ -256,8 +258,7 @@ void ParticleSet::control_weights(const Field &field, double dt, std::uint64_t s
       std::vector<Particle> group;
       group.reserve(end - begin);
       for (auto i = begin; i < end; ++i) {
-        const auto &parent = particles[indices[i]];
-        require(parent.remaining == 0, "Weight control requires completed drift");
+        const auto &parent = taken[i];
         if (parent.weight <= w.split_factor * target) {
           group.push_back(parent);
           continue;
@@ -274,8 +275,6 @@ void ParticleSet::control_weights(const Field &field, double dt, std::uint64_t s
           auto child = create_particle(ci, si, parent.x, parent.v, parent.weight / number);
           // Retain the parent's unfinished final kick, including a surface/source substep.
           child.end_kick = parent.end_kick;
-          child.crossings = parent.crossings;
-          child.wall_state = parent.wall_state;
           group.push_back(child);
         }
         for (std::size_t j = 0; j + 1 < number; j += 2) {
@@ -298,7 +297,7 @@ void ParticleSet::control_weights(const Field &field, double dt, std::uint64_t s
         // durations. They may split, but never join a bulk merge in this step.
         std::vector<Particle> eligible;
         for (const auto &p : group) {
-          if (p.wall_state < 0 && p.end_kick == .5 * dt)
+          if (p.end_kick == .5 * dt)
             eligible.push_back(p);
           else
             result.push_back(p);
@@ -405,7 +404,7 @@ void ParticleSet::control_weights(const Field &field, double dt, std::uint64_t s
     std::sort(result.begin() + cell_start, result.end(),
               [](const Particle &a, const Particle &b) { return a.id < b.id; });
   }
-  particles = std::move(result);
+  for (const auto &p : result) particles.push_back(p);
   weight_control_seconds = MPI_Wtime() - start;
 }
 } // namespace ps

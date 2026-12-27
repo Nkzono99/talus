@@ -10,7 +10,7 @@ struct BalanceOptions {
   // are then on the same ranks in every run of a case.
   bool measured = true;
   // The estimated work of a cell, of a particle, and of each further cell that it crossed in the last step.
-  double cell_weight = 1, particle_weight = 1, walk_weight = .7;
+  double cell_weight = 4, particle_weight = 1, walk_weight = 2.5;
   double threshold = 1.05, min_improvement = .03;
   void validate() const;
 };
@@ -26,7 +26,7 @@ struct BalanceResult {
   double seconds = 0;
 };
 LoadStats load_stats(const Mesh &, const ParticleSet &, const BalanceOptions &);
-// Collective; only call between completed timesteps, with no in-flight drift.
+// Collective; only call between two steps, with no flight under way. The closing kick may still be due.
 // Global field DOFs stay on their original ranks; cells/particles/surface loads move.
 // seconds: the time that this rank worked with its present cells, or zero on all ranks to go by the
 // estimated work alone. The estimate then tells how the time spreads over the cells of the rank.

@@ -81,14 +81,11 @@ struct MeshOptions {
 // Compact traversal view. Cell remains the public construction/I/O/FEM record;
 // this derived cache is rebuilt with local nodes after topology/ownership edits.
 // Gradients are stored by component so that the four faces are evaluated
-// together; a flight reads the first three cache lines, periodic jumps the rest.
-// link[face] is the local cell behind a face that a flight passes without any
-// further action, and -1 where trace_to_event has to look closer.
+// together; the vector kernels read the first two cache lines, trace_to_event the rest.
 struct alignas(64) WalkCell {
   std::array<std::array<double, 4>, 3> slope{}; // slope[component][face]
   V3 x0{};
   double walk_error_scale = 0;
-  std::array<int, 4> link{{-1, -1, -1, -1}};
   std::array<int, 4> neighbor_rank{}, neighbor_cell{}, boundary{};
   int material = 1;
   int shifted = 0; // any nonzero neighbor_shift
@@ -141,6 +138,9 @@ struct Mesh {
   // holds geometry only: a particle may finish its flight there and is then sent
   // to the owner once, instead of once per rank boundary it crosses.
   std::vector<WalkCell> walk_cells;
+  // By walk cell and face: the walk cell behind a face that a flight passes without any further action,
+  // and -1 where trace_to_event has to look closer.
+  std::vector<std::array<int, 4>> walk_links;
   struct CellHome { int rank, cell; };
   std::vector<CellHome> halo_home; // owner of walk_cells[cells.size() + i]
   int halo_layers = 4;

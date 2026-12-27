@@ -307,14 +307,71 @@ void tracing(MPI_Comm comm) {
   check(edge.count() == 0 && std::abs(edge.surface_charge() - 1) < 1e-12,
         "trajectory through tetrahedral edges/vertices", comm);
 }
-// Scalar and vector kernels agree bit by bit: walls, periodic and rank boundaries,
-// a dielectric, sorted and unsorted particles, with and without a magnetic field.
-// The field is prescribed, since a parallel solve is not reproducible to the last bit.
+// The columns hold what is put in, wherever a particle goes, and take the records of lost particles again.
+void particle_columns(MPI_Comm comm) {
+  auto rng = Random::initial(5, 0, 0);
+  const auto made = [&](std::uint64_t id) {
+    Particle p;
+    p.id = id;
+    p.random_state = {id, ~id};
+    p.x = {rng.uniform(), rng.uniform(), rng.uniform()};
+    p.v = {rng.uniform(), -rng.uniform(), rng.uniform()};
+    p.weight = rng.uniform();
+    p.cell = static_cast<int>(rng.uniform() * (1 << ParticleStore::cell_bits));
+    p.species = static_cast<int>(id % (1 << ParticleStore::species_bits));
+    p.end_kick = id % 3 ? .5 : .25 * rng.uniform();
+    return p;
+  };
+  const auto same = [](const std::vector<Particle> &a, const std::vector<Particle> &b) {
+    return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(Particle)) == 0;
+  };
+  ParticleStore store;
+  store.end_kick = .5;
+  std::vector<Particle> expected;
+  std::uint64_t next = 0;
+  bool good = true;
+  std::size_t most = 0;
+  for (int round = 0; round < 50; ++round) {
+    for (int i = 0; i < 700; ++i) {
+      expected.push_back(made(next++));
+      store.push_back(expected.back());
+    }
+    most = std::max(most, store.size());
+    good = good && same(store.list(), expected);
+    // Particles leave one by one and in runs.
+    std::vector<std::array<std::size_t, 2>> kept;
+    std::vector<Particle> rest;
+    for (std::size_t i = 0; i < expected.size();) {
+      const auto end = std::min(expected.size(), i + 1 + static_cast<std::size_t>(20 * rng.uniform()));
+      if (rng.uniform() < .5) {
+        kept.push_back({i, end});
+        rest.insert(rest.end(), expected.begin() + i, expected.begin() + end);
+      } else
+        for (auto j = i; j < end; ++j) store.release(store.tag[j]);
+      i = end;
+    }
+    store.keep(kept);
+    expected = rest;
+    good = good && same(store.list(), expected);
+    std::vector<std::uint32_t> order(expected.size());
+    std::iota(order.begin(), order.end(), 0);
+    for (std::size_t i = order.size(); i > 1; --i) std::swap(order[i - 1], order[static_cast<std::size_t>(i * rng.uniform())]);
+    for (std::size_t i = 0; i < order.size(); ++i) expected[i] = rest[order[i]];
+    store.arrange(order);
+    good = good && same(store.list(), expected);
+  }
+  check(good, "particles change in their columns", comm);
+  check(store.records() == most, "records of lost particles are not used again", comm);
+}
+// Scalar and vector kernels agree bit by bit: walls, periodic and rank boundaries, a dielectric, sorted and
+// unsorted particles, with and without a magnetic field. So do the closing kick on its own and the one on the
+// way of the next step. The field is prescribed, since a parallel solve is not reproducible to the last bit.
 void kernel_agreement(MPI_Comm comm) {
   struct Result {
     std::vector<Particle> particles;
     std::vector<FaceLoad> load;
     std::vector<double> sums;
+    std::vector<int> crossings;
   };
   const auto same = [](const auto &a, const auto &b) {
     return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
@@ -336,31 +393,57 @@ void kernel_agreement(MPI_Comm comm) {
     start.initialize(5, 1, 25, .2, 17);
     auto physics = start.physics;
     physics.magnetic = {0, .5 * magnetic, magnetic};
-    Result result[2];
-    for (int vector = 0; vector < 2; ++vector) {
-      allow_vector_kernels(vector == 1);
+    Result result[4];
+    for (int variant = 0; variant < 4; ++variant) {
+      allow_vector_kernels(variant % 2 == 1);
+      const bool deferred = variant / 2 == 1;
       ParticleSet p(m);
       p.configure(physics);
       p.particles = start.particles;
-      auto &r = result[vector];
+      auto &r = result[variant];
+      const auto keep = [&](const std::array<double, 2> &sums) { r.sums.insert(r.sums.end(), sums.begin(), sums.end()); };
       for (int step = 0; step < 4; ++step) {
-        if (step == 2) p.sort_by_cell();
         p.advance(f, .06, step);
-        for (const auto &a : p.particles) crossings += static_cast<std::uint64_t>(a.crossings);
+        if (deferred && step > 0) keep(p.finished); // of the step before
+        // Some lack less than half a step, like those that were born on the way.
+        p.particles.modify([](Particle &a) { a.end_kick *= a.id % 5 ? 1 : .3; });
+        for (const int crossed : p.crossings) crossings += static_cast<std::uint64_t>(crossed);
+        r.crossings.insert(r.crossings.end(), p.crossings.begin(), p.crossings.end());
         p.deposit(f);
-        const auto sums = p.finish_step(f);
-        r.sums.insert(r.sums.end(), sums.begin(), sums.end());
+        if (step == 1) p.sort_by_cell();
+        if (!deferred || step == 3) keep(p.finish_step_share(f));
         r.load.insert(r.load.end(), f.plasma_load.begin(), f.plasma_load.end());
       }
       for (const auto &c : p.surface) r.load.insert(r.load.end(), c.begin(), c.end());
-      r.particles = p.particles;
+      r.particles = p.particles.list();
       migrations += p.migrations;
       hits += p.dielectric_hits;
     }
-    check(same(result[0].particles, result[1].particles), "vector kernels move the particles as the scalar code", comm);
-    check(same(result[0].load, result[1].load), "vector kernels deposit as the scalar code", comm);
-    check(same(result[0].sums, result[1].sums), "vector kernels sum charge and energy as the scalar code", comm);
+    for (int variant = 1; variant < 4; ++variant) {
+      const auto &a = result[0], &b = result[variant];
+      const std::string name = variant == 2 ? "one pass for both kicks " : "vector kernels ";
+      check(same(a.particles, b.particles), (name + "move the particles as the scalar code"), comm);
+      check(same(a.crossings, b.crossings), (name + "count the crossed cells as the scalar code"), comm);
+      check(same(a.load, b.load), (name + "deposit as the scalar code"), comm);
+      check(same(a.sums, b.sums), (name + "sum charge and energy as the scalar code"), comm);
+    }
   }
+  // What is born takes another way through drift than what was at rest; both count the cells that they crossed.
+  std::vector<int> counted[2];
+  for (const bool born : {false, true}) {
+    ParticleSet p(m);
+    p.initialize(5, 1, 25, .2, 17);
+    if (born) {
+      for (const auto &a : p.particles) {
+        p.born.emplace_back(a, V3{});
+        p.born.back().remaining = .06;
+      }
+      p.particles.clear();
+    }
+    p.drift(.06);
+    counted[born] = p.crossings;
+  }
+  check(counted[0] == counted[1], "births and particles at rest count the crossed cells alike", comm);
   check(global_sum(static_cast<double>(crossings), comm) > 0 && global_sum(static_cast<double>(hits), comm) > 0 &&
             (m.size == 1 || global_sum(static_cast<double>(migrations), comm) > 0),
         "kernel comparison exercised crossings, walls and migration", comm);
@@ -368,10 +451,10 @@ void kernel_agreement(MPI_Comm comm) {
   const auto refused = [&](auto &&damage, auto &&use) {
     ParticleSet p(m);
     p.initialize(1, 1, 25, .2, 17);
-    p.particles.resize(std::min<std::size_t>(p.particles.size(), 1));
     if (p.particles.empty()) return true;
-    damage(p.particles[0]);
+    p.particles.assign({p.particles[0]});
     try {
+      p.particles.modify(damage);
       use(p);
     } catch (const std::exception &) {
       return true;
@@ -379,9 +462,12 @@ void kernel_agreement(MPI_Comm comm) {
     return false;
   };
   const double infinity = std::numeric_limits<double>::infinity();
-  const auto move = [&](ParticleSet &p) { p.drift(.01, true, &f, p.particles.size()); };
+  const auto move = [&](ParticleSet &p) { p.drift(.01, &f); };
   const auto deposit = [&](ParticleSet &p) { p.deposit(f); };
-  const auto finish = [&](ParticleSet &p) { p.finish_step(f); };
+  const auto finish = [&](ParticleSet &p) {
+    p.unfinished = true; // the kick needs the cell
+    p.finish_step(f);
+  };
   bool strict = true;
   for (int vector = 0; vector < 2; ++vector) {
     allow_vector_kernels(vector == 1);
@@ -391,12 +477,10 @@ void kernel_agreement(MPI_Comm comm) {
       strict = strict && refused([bad](Particle &a) { a.cell = bad; }, deposit);
       strict = strict && refused([bad](Particle &a) { a.cell = bad; }, finish);
     }
-    // The scalar code trusts the species index.
     for (const int bad : {-1, 2, 8}) {
-      if (!vector_kernels()) break;
       strict = strict && refused([bad](Particle &a) { a.species = bad; }, move);
-      // Several threads deposit with the scalar code.
-      if (thread_count() == 1) strict = strict && refused([bad](Particle &a) { a.species = bad; }, deposit);
+      // The scalar deposition, also that of several threads, trusts the species.
+      if (vector_kernels() && thread_count() == 1) strict = strict && refused([bad](Particle &a) { a.species = bad; }, deposit);
       strict = strict && refused([bad](Particle &a) { a.species = bad; }, finish);
     }
     strict = strict && refused([](Particle &a) { a.x[2] += .5; }, move);
@@ -612,7 +696,9 @@ void best_cuts(MPI_Comm comm) {
   p.initialize(8, 1, 100, .2, 111);
   // Particles in one part of the box, which have crossed different numbers of cells.
   const auto outside = [](const Particle &a) { return a.x[0] > .3 + .5 * a.x[1] * a.x[2]; };
-  p.particles.erase(std::remove_if(p.particles.begin(), p.particles.end(), outside), p.particles.end());
+  auto inside = p.particles.list();
+  inside.erase(std::remove_if(inside.begin(), inside.end(), outside), inside.end());
+  p.particles.assign(inside);
   p.drift(.05);
   BalanceOptions options;
   options.threshold = 1;
@@ -620,9 +706,9 @@ void best_cuts(MPI_Comm comm) {
   for (const double weight : {.1, 1., 7.}) {
     options.cell_weight = weight;
     std::vector<double> loads(m.global_cells);
-    for (const auto &c : m.cells) loads[c.order] = weight;
-    for (const auto &a : p.particles)
-      loads[m.cells[a.cell].order] += options.particle_weight * (1 + options.walk_weight * std::max(0, a.crossings - 1));
+    for (std::size_t c = 0; c < m.cells.size(); ++c)
+      loads[m.cells[c].order] = weight + options.particle_weight * options.walk_weight * p.crossings[c];
+    for (const auto &a : p.particles) loads[m.cells[a.cell].order] += options.particle_weight;
     MPI_Allreduce(MPI_IN_PLACE, loads.data(), static_cast<int>(loads.size()), MPI_DOUBLE, MPI_SUM, comm);
     const double total = std::accumulate(loads.begin(), loads.end(), 0.), least = least_peak(loads, m.size);
     rebalance(m, p, f, options);
@@ -631,6 +717,45 @@ void best_cuts(MPI_Comm comm) {
               result.max_work < least + 2e-3 * total / m.size,
           "another partition gives the busiest rank less work", comm);
   }
+}
+// The cells may move while the closing kick of the step is still due: the particles take along what they lack, also
+// those that lack another part of a step than the rest.
+void moves_before_kick(MPI_Comm comm) {
+  auto m = test_mesh(4, comm), n = test_mesh(4, comm);
+  const auto potential = [](const Node &node) { return node.boundary == 10 ? -3. : 2.; };
+  Field f(m, 4, potential), g(n, 4, potential);
+  ParticleSet due(m), done(n);
+  due.initialize(6, 1, 25, .5, 111);
+  done.initialize(6, 1, 25, .5, 111);
+  BalanceOptions options;
+  options.threshold = 1;
+  options.min_improvement = 0;
+  std::uint64_t moved = 0;
+  constexpr int steps = 4;
+  for (int step = 1; step <= steps; ++step) {
+    for (auto *p : {&due, &done}) {
+      p->advance(p == &due ? f : g, .03, step);
+      p->particles.modify([](Particle &a) { a.end_kick *= a.id % 3 ? 1 : .3; });
+    }
+    due.deposit(f);
+    f.solve();
+    PS_PETSC(VecCopy(f.phi, g.phi));
+    g.refresh_mesh();
+    done.finish_step(g);
+    options.cell_weight = step % 2 ? 1 : 100;
+    options.particle_weight = step % 2;
+    const auto result = rebalance(m, due, f, options);
+    rebalance(n, done, g, options);
+    moved += result.moved_particles;
+    check(m.cell_offsets == n.cell_offsets && f.electric == g.electric, "the same cells move", comm);
+    if (step == steps) due.finish_step(f);
+    const auto a = due.particles.list(), b = done.particles.list();
+    bool same = a.size() == b.size();
+    for (std::size_t i = 0; same && i < a.size(); ++i)
+      same = a[i].id == b[i].id && a[i].cell == b[i].cell && a[i].x == b[i].x && (step < steps || a[i].v == b[i].v);
+    check(same, "a particle that moves with its cell loses its closing kick", comm);
+  }
+  check(m.size == 1 || moved > 0, "no particle moved with its cell", comm);
 }
 // When the cells move during a run, for working times that this test makes up. They are meant in seconds.
 void measured_balance(MPI_Comm comm) {
@@ -713,6 +838,7 @@ void load_balancing(MPI_Comm comm, const std::string &directory) {
   check(!rebalance(m, empty, f, options, true).changed, "indivisible cell obeys minimum gain",
         comm);
   best_cuts(comm);
+  moves_before_kick(comm);
   measured_balance(comm);
   if (m.rank == 0)
     std::cout << "PASS load_balancing (migration, persistent surface loads, fixed field, repeated PIC, "
@@ -750,8 +876,7 @@ std::array<double, 2> plasma_mode(int n, MPI_Comm comm, const std::string &direc
   // A half sine would require a nonzero voltage drop and is not this eigenmode.
   // Displace a cold electron fluid against a fixed, equal quadrature ion background.
   p.drift(.001);
-  for (auto &a : p.particles)
-    a.v = {0, 0, 0};
+  for (std::size_t i = 0; i < p.particles.size(); ++i) p.particles.set_velocity(i, {});
   p.deposit(f);
   f.solve();
   const auto moment = [&]() {
@@ -887,6 +1012,7 @@ void verify(MPI_Comm comm) {
   tracing(comm);
   if (rank == 0)
     std::cout << "PASS particle_tracing\n";
+  particle_columns(comm);
   kernel_agreement(comm);
   charge_ledger_rounding(comm);
   coupled_pic(comm, directory);

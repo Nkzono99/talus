@@ -72,7 +72,7 @@ state を書く前と計算の終わりには、それまでの行を書き終�
 | `kinetic_energy`、`field_energy` | 粒子の運動エネルギー、場のエネルギー |
 | `absorbed_kinetic_energy`、`external_energy`、`emitted_energy`、`reflection_heat` | 吸収、流出入、放出、反射の損失の累積 |
 | `ksp_iterations`、`poisson_relative_residual` | Poisson の反復の回数と、解いた後に測った残差 |
-| `solve_seconds`、`drift_seconds` | Poisson にかかった時間と、流入・放出、粒子の移動、電荷の割り付けにかかった時間。最も長い rank の値 |
+| `solve_seconds`、`drift_seconds` | Poisson にかかった時間と、流入・放出、粒子の移動、電荷の割り付けにかかった時間。前の step の最後の加速も、粒子の移動に入る。最も長い rank の値 |
 | `surface_hops`、`surface_slides`、`sliding_heat` | 電場で壁に引き戻された粒子の回数と、失ったエネルギー（[design.md](design.md#壁に引き戻される粒子)） |
 | `floating_<タグ>_charge`、`floating_<タグ>_potential` | 浮遊導体ごとの電荷と電位 |
 | `weight_*` | 粒子の分割と併合（[weight_control.md](weight_control.md)） |
