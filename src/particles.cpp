@@ -245,13 +245,40 @@ void ParticleSet::come_to_rest(const Particle &p) {
   crossings.at(p.cell) += std::max(0, p.crossings - 1);
   particles.push_back(p);
 }
+namespace {
+// What a flight that is still under way takes along behind its record. The state comes last: without a wall it
+// stays behind.
+struct UnderWay {
+  V3 segment_electric;
+  double remaining;
+  ParticleWallState wall;
+};
+static_assert(offsetof(UnderWay, wall) <= sizeof(Parcel) && sizeof(UnderWay) <= 2 * sizeof(Parcel),
+              "A flight takes one more record, or two with the state of its wall");
+} // namespace
+void ParticleSet::send(const Flight &p, const ParticleWallState *wall, int rank) {
+  std::array<Parcel, 3> records;
+  const int more = wall ? 2 : p.remaining > 0 ? 1 : 0;
+  auto &first = records[0];
+  first.x = p.x;
+  first.v = p.v;
+  first.weight = p.weight;
+  first.tag = Parcel::make_tag(p.cell, p.species, p.crossings, more);
+  first.record = {p.id, p.random_state, p.end_kick};
+  if (more > 0) {
+    const UnderWay rest{p.segment_electric, p.remaining, wall ? *wall : ParticleWallState{}};
+    std::memcpy(static_cast<void *>(&records[1]), &rest, wall ? sizeof(rest) : offsetof(UnderWay, wall));
+  }
+  outgoing.push(records.data(), rank);
+  ++migrations;
+}
 void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vector<double> *moments) {
   require(mesh.walk_cells.size() == mesh.cells.size() + mesh.halo_home.size(), "Refresh walk cells after changing mesh topology");
   require(is_finite(dt) && dt > 0, "dt must be positive and finite");
   require(field || !unfinished, "The closing kick of the last step needs a field");
   const PhaseScope scope(Phase::route);
   auto &clock = phase_clock();
-  outgoing.connect(mesh.flight_targets, mesh.flight_sources, mesh.comm);
+  if (mesh.size > 1) outgoing.connect(mesh.flight_neighbors, mesh.comm);
   crossings.assign(mesh.cells.size(), 0);
   std::vector<ParticleWallState> walls;
   std::vector<int> free_walls;
@@ -319,15 +346,8 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       return;
     }
     if (face >= 4) {
-      outgoing.push(p, face - 4);
-      ++migrations;
-      if (p.wall_state >= 0) {
-        static_assert(sizeof(ParticleWallState) <= sizeof(Flight), "A wall state travels in the place of a flight");
-        Flight record;
-        std::memcpy(static_cast<void *>(&record), &wall, sizeof(wall));
-        outgoing.push(record, face - 4);
-        release_wall();
-      }
+      send(p, p.wall_state < 0 ? nullptr : &wall, face - 4);
+      release_wall();
       return;
     }
     const auto &c = mesh.cells.at(p.cell);
@@ -533,7 +553,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
           }
           chunk.released.push_back(tag);
           if (face < 4) chunk.events.push_back({p, face});
-          else if (single) outgoing.push(p, face - 4), ++migrations;
+          else if (single) send(p, nullptr, face - 4);
           else chunk.migrants.emplace_back(p, face - 4);
         }
         end += settle_particles(block, count, particles, end, load, sampled, physics.species.size());
@@ -550,8 +570,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     for (const auto &chunk : chunks) {
       kept.push_back(chunk.kept);
       for (const auto tag : chunk.released) particles.release(tag);
-      for (const auto &migrant : chunk.migrants) outgoing.push(migrant.first, migrant.second);
-      migrations += chunk.migrants.size();
+      for (const auto &migrant : chunk.migrants) send(migrant.first, nullptr, migrant.second);
       events.insert(events.end(), chunk.events.begin(), chunk.events.end());
     }
     particles.keep(kept);
@@ -572,10 +591,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     for (std::size_t i = 0; i < moved.size(); ++i) {
       if (terminal[i] < 0) come_to_rest(moved[i]);
       else if (terminal[i] < 4) events.push_back({moved[i], terminal[i]});
-      else {
-        outgoing.push(moved[i], terminal[i] - 4);
-        ++migrations;
-      }
+      else send(moved[i], nullptr, terminal[i] - 4);
     }
   };
   // Follow the active flights until each has come to rest, is queued for another rank or
@@ -600,18 +616,31 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       active.swap(retry);
     }
   };
-  // The flights in one message are those of the pushes, each wall state behind its flight.
-  const auto unpack = [&]() {
-    std::size_t flights = 0;
-    for (std::size_t i = 0; i < active.size(); ++i) {
-      if (flights != i) active[flights] = active[i];
-      auto &p = active[flights++];
-      if (p.wall_state < 0) continue;
-      ParticleWallState wall;
-      std::memcpy(&wall, &active.at(++i), sizeof(wall));
-      p.wall_state = keep_wall(wall);
+  // Most of what arrives is at rest. The others go on from here.
+  const auto arrive = [&](const Parcel *records) {
+    const auto &first = *records;
+    const int cell = ParticleStore::cell_of(first.tag);
+    if (first.more() == 0) {
+      crossings.at(cell) += std::max(0, first.crossings() - 1);
+      particles.push_back(first);
+      return;
     }
-    active.resize(flights);
+    UnderWay rest;
+    std::memcpy(static_cast<void *>(&rest), records + 1, first.more() == 2 ? sizeof(rest) : offsetof(UnderWay, wall));
+    Flight p;
+    p.id = first.record.id;
+    p.random_state = first.record.random_state;
+    p.x = first.x;
+    p.v = first.v;
+    p.weight = first.weight;
+    p.remaining = rest.remaining;
+    p.end_kick = first.record.end_kick;
+    p.cell = cell;
+    p.species = ParticleStore::species_of(first.tag);
+    p.crossings = first.crossings();
+    p.segment_electric = rest.segment_electric;
+    if (first.more() == 2) p.wall_state = keep_wall(rest.wall);
+    active.push_back(p);
   };
   auto events = push_residents();
   std::size_t deposited = thread_count() == 1 ? particles.size() : 0;
@@ -623,31 +652,32 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
   born.clear();
   for (const auto &event : events) route(event.particle, event.face, active);
   settle();
-  // Nearly every step has migrants, so the first exchange takes place without asking. Later ones
-  // carry what the surfaces send on from there, until no rank has anything left.
-  bool exchange = mesh.size > 1;
+  if (mesh.size > 1) {
+    clock.enter(Phase::exchange);
+    outgoing.start();
+    deposit_rest(); // of what is at rest by now, while the others come up
+    outgoing.receive(arrive);
+    clock.enter(Phase::route);
+    settle();
+    clock.enter(Phase::exchange);
+    outgoing.complete();
+    clock.enter(Phase::route);
+    ++exchange_rounds;
+  }
   for (;;) {
-    if (exchange) {
-      clock.enter(Phase::exchange);
-      outgoing.start();
-      deposit_rest(); // of what is at rest by now, while the messages are under way
-      outgoing.receive(active);
-      clock.enter(Phase::route);
-      unpack();
-      settle();
-      clock.enter(Phase::exchange);
-      outgoing.complete();
-      ++exchange_rounds;
-    }
-    int waiting[2]{!outgoing.empty(), !deferred.empty()};
+    bool waiting = !deferred.empty(); // on any rank
     if (mesh.size > 1) {
       clock.enter(Phase::exchange);
-      MPI_Allreduce(MPI_IN_PLACE, waiting, 2, MPI_INT, MPI_MAX, mesh.comm);
+      const auto left = outgoing.pass_on(waiting, arrive);
+      clock.enter(Phase::route);
+      if (left.flights > 0) {
+        settle();
+        ++exchange_rounds;
+        continue;
+      }
+      waiting = left.waiting;
     }
-    clock.enter(Phase::route);
-    exchange = waiting[0];
-    if (exchange) continue;
-    if (!waiting[1]) break;
+    if (!waiting) break;
     std::sort(deferred.begin(), deferred.end(),
               [](const Event &a, const Event &b) { return a.particle.id < b.particle.id; });
     for (const auto &event : deferred)

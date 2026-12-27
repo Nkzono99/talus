@@ -126,6 +126,16 @@ inline bool valid_floating_tag(int tag) {
   return tag > 0 && tag != 1 && tag != 2 && tag != 10 && tag != 11 &&
          tag != 20 && tag != 30 && tag != 40 && tag != 50;
 }
+// The other ranks that flights can go to at first, and those that can send some here; ascending. Something goes to
+// the near ones in almost every step.
+struct FlightNeighbors {
+  std::vector<int> targets, sources, near_targets, near_sources;
+  bool operator==(const FlightNeighbors &other) const {
+    return targets == other.targets && sources == other.sources && near_targets == other.near_targets &&
+           near_sources == other.near_sources;
+  }
+};
+
 struct Mesh {
   MPI_Comm comm = MPI_COMM_WORLD;
   int rank = 0, size = 1;
@@ -144,8 +154,8 @@ struct Mesh {
   struct CellHome { int rank, cell; };
   std::vector<CellHome> halo_home; // owner of walk_cells[cells.size() + i]
   int halo_layers = 4;
-  // The other ranks that a flight of this rank can be sent to, and those that can send one here.
-  std::vector<int> flight_targets, flight_sources;
+  static constexpr int near_layers = 2; // whose owners get flights in almost every step
+  FlightNeighbors flight_neighbors;
   std::vector<Node> nodes;
   // Algebraic ownership stays fixed when cells/particles are rebalanced.
   std::vector<Node> field_nodes;
@@ -159,7 +169,7 @@ struct Mesh {
   void refresh_walk_cells();
 private:
   void link_walk_cells();
-  void find_flight_neighbors();
+  void find_flight_neighbors(std::size_t near_halo); // so many cells of the halo lie near this rank
 };
 RawMesh make_slab(int n, double amplitude = 0, double grading = 1, bool dielectric = true);
 namespace detail {

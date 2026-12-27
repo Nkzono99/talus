@@ -7,15 +7,17 @@
 #endif
 
 namespace ps {
-// Until the counter, which another rank raises, has reached the value.
-inline void await(const std::atomic<std::uint64_t> &counter, std::uint64_t value) {
-  for (int turns = 0; counter.load(std::memory_order_acquire) < value; ++turns) {
+// Until the counter, which another rank raises, has reached the value. Calls idle() now and then.
+template <class Idle> void await(const std::atomic<std::uint64_t> &counter, std::uint64_t value, Idle idle) {
+  for (unsigned turns = 0; counter.load(std::memory_order_acquire) < value; ++turns) {
     if (turns > 500) std::this_thread::yield(); // more ranks than cores
 #if defined(__x86_64__)
     else if (turns > 20) _mm_pause();
 #endif
+    if (turns % 16 == 15) idle();
   }
 }
+inline void await(const std::atomic<std::uint64_t> &counter, std::uint64_t value) { await(counter, value, [] {}); }
 
 // Ranks of one node that work on common arrays, without messages.
 class NodeTeam {

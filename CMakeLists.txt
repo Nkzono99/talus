@@ -55,6 +55,7 @@ add_library(talus_core
   src/distributed_mesh.cpp
   src/exterior.cpp
   src/field.cpp
+  src/flight_exchange.cpp
   src/free_space.cpp
   src/log_files.cpp
   src/memory_policy.cpp

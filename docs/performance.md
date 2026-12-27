@@ -37,6 +37,11 @@ OMP_NUM_THREADS=4 OMP_PLACES=cores OMP_PROC_BIND=close mpiexec -n 2 talus -case 
 rank はコアに固定する（Slurm の `srun` は固定する）。1 コアに 2 つの hardware thread がある CPU では、使っていないほうが深く眠ると、コアがメモリを読む速さが
 3 分の 2 ほどに落ちることがある。計算の間、各 rank の補助の thread が、割り当てられた hardware thread を 0.1 秒ごとに起こして、これを防ぐ。
 
+Linux は、メモリのページを使っている CPU の近くへ自動で移そうとする（`kernel.numa_balancing`）。だれが使っているかを調べるためにページへのアクセスを時々止めるので、
+1 つの rank が 1〜3 ms 止まり、ほかの rank がそれを待つ。上の表の計算では、1 step が 112 rank で 4〜11%、448 rank で 0〜7% 延びた。rank の CPU がすべて 1 つの NUMA node にあれば、
+TALUS は始めに自分のメモリ方針を「近くに置く」（`numactl -l` と同じ）にして、これを避ける。方針を自分で指定した（`numactl`）ときは変えない。
+`run_config.txt` の `pages_can_move` が 1 なら、ページが移されることがある。
+
 ## Poisson の設定
 
 2 つ以上の rank では、組込の共役勾配法と多重格子で解く。最初のノードの rank が、共有メモリの上で計算する。1 rank では PETSc の CG と GAMG を使う。

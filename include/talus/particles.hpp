@@ -4,6 +4,7 @@
 #include "surface.hpp"
 #include "averages.hpp"
 #include "distributed.hpp"
+#include "flight_exchange.hpp"
 #include "outer_sheath.hpp"
 #include "particle_store.hpp"
 
@@ -77,8 +78,7 @@ struct ParticleSet {
   std::array<double, 2> finished{};
   // By cell: the other cells that the particles now in it crossed in the last step.
   std::vector<int> crossings;
-  // Migrants queued in drift, each followed by its wall state if it has one; empty outside it.
-  NeighborExchange<Flight> outgoing;
+  FlightExchange outgoing; // of drift, and empty outside it
   std::vector<CellSurface> surface;
   std::vector<std::uint64_t> birth_counter;
   std::vector<unsigned char> weight_selected;
@@ -176,6 +176,8 @@ private:
   void end_deposit(Field &field) const;
   void advance(const Field &, double dt, std::uint64_t step, Field *loaded, std::vector<double> *moments);
   void come_to_rest(const Particle &);
+  // Queues the flight for the rank whose cell it has come to.
+  void send(const Flight &, const ParticleWallState *, int rank);
 };
 void verify_weights(MPI_Comm, const std::string &directory);
 } // namespace ps
