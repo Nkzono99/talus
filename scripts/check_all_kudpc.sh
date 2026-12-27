@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build one commit and run the whole CTest suite inside a single allocation (about 4 min on 32 cores).
+# Build one commit and run the whole CTest suite inside a single allocation (about 10 min on 32 cores).
 #   sbatch -p PARTITION -t 0:40:00 --rsc p=32:t=1:c=1 -o LOG scripts/check_all_kudpc.sh REPOSITORY WORKDIR [COMMIT] [ctest options]
 # COMMIT (default HEAD) is unpacked into WORKDIR, so edits in the repository do not leak into the run.
 # TALUS_PYTHON: Python with numpy, h5py, matplotlib, jsonschema and gmsh. TALUS_FIXTURES, PETSC_DIR: optional.

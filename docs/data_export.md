@@ -157,6 +157,8 @@ CoToCoA の[設定で選べること](https://github.com/Nkzono99/cotocoa/blob/m
 - 受け手が遅いと、計算が待つ。待った時間は終わりに `data export: waited … s` と出る。`delivery = "latest"` にすると、
   受け手が追いつかない step を送らずに進む
 - `surface` の `sigma`、`charge`、`normal_electric_flux` を送る step では、面の値を求めるための通信が加わる
+- `particles` の `vx`、`vy`、`vz` を送る step では、step の終わりの加速を次の移動と分けて行うので、粒子を 1 回多くたどる。
+  結果は変わらない。位置だけでよければ `columns` から外す
 - 書いた接続は、受け手がすべて受け取る。受け取らない接続があると、計算がそこで待つ
 
 `-check_case`、`-mesh_only`、`-help`、`-version` を付けた起動は、受け手を始めない。計算の分の process だけで起動する。
