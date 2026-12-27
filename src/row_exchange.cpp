@@ -20,12 +20,26 @@ int part_with(const std::vector<int> &first, int number) {
 } // namespace
 
 RowExchange::RowExchange(MPI_Comm comm, PetscInt rows, const std::vector<PetscInt> &solved, int heading)
-    : comm_(comm), heading_(heading), solves_(mpi_count(solved.size())), team_(team_of_node(comm)),
-      map_(std::make_unique<NodeMap>(comm, *team_)) {
+    : comm_(comm), heading_(heading), team_(team_of_node(comm)), map_(std::make_unique<NodeMap>(comm, *team_)) {
+  number_rows(rows, solved);
+}
+RowExchange::RowExchange(MPI_Comm comm, PetscInt rows)
+    : comm_(comm), heading_(0), team_(team_of_node(comm)), map_(std::make_unique<NodeMap>(comm, *team_)) {
+  std::vector<PetscInt> solved;
+  if (map_->node == 0) {
+    const std::int64_t me = team_->rank(), members = team_->size();
+    solved.resize(rows * (me + 1) / members - rows * me / members);
+    std::iota(solved.begin(), solved.end(), static_cast<PetscInt>(rows * me / members));
+  }
+  number_rows(rows, solved);
+}
+void RowExchange::number_rows(PetscInt rows, const std::vector<PetscInt> &solved) {
+  solves_ = mpi_count(solved.size());
+  own_sums_.resize(solves_);
   int size;
-  MPI_Comm_size(comm, &size);
+  MPI_Comm_size(comm_, &size);
   std::vector<int> count(size);
-  MPI_Allgather(&solves_, 1, MPI_INT, count.data(), 1, MPI_INT, comm);
+  MPI_Allgather(&solves_, 1, MPI_INT, count.data(), 1, MPI_INT, comm_);
   home_ = map_->node_of[std::find_if(count.begin(), count.end() - 1, [](int n) { return n > 0; }) - count.begin()];
   part_.push_back(0);
   for (int rank : map_->ranks[home_]) part_.push_back(part_.back() + count[rank]);
@@ -41,7 +55,7 @@ RowExchange::RowExchange(MPI_Comm comm, PetscInt rows, const std::vector<PetscIn
   team_->barrier();
   // One rank of each node gets the numbers.
   MPI_Comm between;
-  MPI_Comm_split(comm, team_->rank() == 0 ? 0 : MPI_UNDEFINED, map_->node, &between);
+  MPI_Comm_split(comm_, team_->rank() == 0 ? 0 : MPI_UNDEFINED, map_->node, &between);
   if (between != MPI_COMM_NULL) {
     MPI_Bcast(number_, mpi_count(rows), MPI_INT, home_, between);
     MPI_Comm_free(&between);
@@ -250,6 +264,14 @@ void RowExchange::take(double *values, double *heading) {
   }
   std::copy_n(boxes_[slices_.front().place].heading, heading_, heading);
   finish_sends();
+}
+void RowExchange::sum(double *values) {
+  give(values, true);
+  if (map_->node == home_) {
+    add(own_sums_.data());
+    hand_out(own_sums_.data(), nullptr);
+  }
+  take(values, nullptr);
 }
 void RowExchange::pass() {
   team_->barrier(); // others may still be reading what this rank gave

@@ -356,32 +356,71 @@ void measure(const Run &run, StepRecord &now) {
   now.floating_potential = field.floating_potential;
   now.reservoirs = p.reservoir_feedback;
 }
+namespace {
+constexpr std::size_t sums_width = sizeof(StepSums) / sizeof(double), seconds_width = sizeof(StepSeconds) / sizeof(double);
+constexpr int reduction_tag = 6;
+}
+StepReduction::StepReduction(MPI_Comm c) : comm(c) {
+  MPI_Comm_rank(comm, &rank);
+  MPI_Comm_size(comm, &size);
+  group = static_cast<int>(std::ceil(std::sqrt(size)));
+}
+void StepReduction::send(int destination) {
+  auto &[values, members, groups, sends] = *buffers;
+  MPI_Isend(values.data(), mpi_count(values.size()), MPI_DOUBLE, destination, reduction_tag, comm, &sends.emplace_back());
+}
+// From the ranks at this distance from each other behind this one.
+void StepReduction::expect(Incoming &from, int end, int stride) {
+  const auto count = buffers->values.size();
+  from.values.resize((end - rank - 1) / stride * count);
+  auto *next = from.values.data();
+  for (int other = rank + stride; other < end; other += stride, next += count)
+    MPI_Irecv(next, mpi_count(count), MPI_DOUBLE, other, reduction_tag, comm, &from.requests.emplace_back());
+}
+void StepReduction::add(Incoming &from) {
+  MPI_Waitall(mpi_count(from.requests.size()), from.requests.data(), MPI_STATUSES_IGNORE);
+  from.requests.clear();
+  auto &values = buffers->values;
+  const auto sums = values.size() - seconds_width;
+  for (std::size_t i = 0; i < from.values.size(); ++i) {
+    const double value = from.values[i];
+    double &to = values[i % values.size()];
+    to = i % values.size() < sums ? to + value : std::max(to, value);
+  }
+  from.values.clear();
+}
 void StepReduction::start(StepRecord next) {
   static_assert(std::is_trivially_copyable_v<StepSums> && std::is_trivially_copyable_v<StepSeconds>);
-  constexpr auto width = sizeof(StepSums) / sizeof(double);
-  auto &[sums, maxima, requests] = *buffers;
-  sums.resize(width + next.surface.size());
-  std::memcpy(sums.data(), &next.sums, sizeof(StepSums));
-  std::copy(next.surface.begin(), next.surface.end(), sums.begin() + width);
-  maxima.resize(sizeof(StepSeconds) / sizeof(double));
-  std::memcpy(maxima.data(), &next.seconds, sizeof(StepSeconds));
+  require(!record, "The previous reduction is not finished");
+  auto &[values, members, groups, sends] = *buffers;
+  values.resize(sums_width + next.surface.size() + seconds_width);
+  std::memcpy(values.data(), &next.sums, sizeof(StepSums));
+  std::copy(next.surface.begin(), next.surface.end(), values.begin() + sums_width);
+  std::memcpy(values.data() + values.size() - seconds_width, &next.seconds, sizeof(StepSeconds));
   record = std::move(next);
-  int rank;
-  MPI_Comm_rank(comm, &rank);
-  const auto reduce = [&](std::vector<double> &values, MPI_Op operation, MPI_Request &request) {
-    MPI_Ireduce(rank == 0 ? MPI_IN_PLACE : values.data(), rank == 0 ? values.data() : nullptr,
-                mpi_count(values.size()), MPI_DOUBLE, operation, 0, comm, &request);
-  };
-  reduce(sums, MPI_SUM, requests[0]);
-  reduce(maxima, MPI_MAX, requests[1]);
+  passed_on = false;
+  if (rank % group == 0) expect(members, std::min(rank + group, size), 1);
+  else send(rank - rank % group);
+  if (rank == 0) expect(groups, size, group);
+}
+void StepReduction::pass_on() {
+  if (!record || passed_on) return;
+  const PhaseScope scope(Phase::exchange);
+  passed_on = true;
+  add(buffers->members);
+  if (rank > 0 && rank % group == 0) send(0);
 }
 std::optional<StepRecord> StepReduction::finish() {
   if (!record) return {};
-  auto &[sums, maxima, requests] = *buffers;
-  MPI_Waitall(2, requests.data(), MPI_STATUSES_IGNORE);
-  std::memcpy(&record->sums, sums.data(), sizeof(StepSums));
-  std::copy(sums.end() - record->surface.size(), sums.end(), record->surface.begin());
-  std::memcpy(&record->seconds, maxima.data(), sizeof(StepSeconds));
+  pass_on();
+  const PhaseScope scope(Phase::exchange);
+  auto &[values, members, groups, sends] = *buffers;
+  add(groups);
+  MPI_Waitall(mpi_count(sends.size()), sends.data(), MPI_STATUSES_IGNORE);
+  sends.clear();
+  std::memcpy(&record->sums, values.data(), sizeof(StepSums));
+  std::copy_n(values.begin() + sums_width, record->surface.size(), record->surface.begin());
+  std::memcpy(&record->seconds, values.data() + values.size() - seconds_width, sizeof(StepSeconds));
   return std::exchange(record, {});
 }
 

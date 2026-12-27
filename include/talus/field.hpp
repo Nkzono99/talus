@@ -163,6 +163,9 @@ private:
   bool constant_changed = true, start_changed = true;
   void connect_solver();
   void solve_by_team();
+  // For add_shares, from its first call on: between the first images among the nodes of the ranks.
+  mutable std::unique_ptr<RowExchange> node_sums;
+  mutable bool node_sums_connected = false;
   Vec plane_lift = nullptr, fixed_lift = nullptr; // per unit plane potential, and of the other electrodes
 };
 } // namespace ps

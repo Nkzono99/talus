@@ -276,6 +276,7 @@ void run_simulation(CaseArguments &case_args, DataExport &data_export, bool allo
       reduce_last();
       take_inputs(run, data_export, step);
       solve_and_sample(run, balancer, logs, step, now);
+      reduction.pass_on();
       if (particles.unfinished && (written || data_export.needs_velocities(step))) particles.finish_step_share(field);
       now.seconds.advance = seconds_since(step_start);
     }

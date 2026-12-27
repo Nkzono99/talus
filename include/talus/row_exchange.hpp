@@ -17,6 +17,8 @@ public:
   // rows: of the vector. solved: those that this rank solves for. heading: how many numbers come with the solution.
   // Collective.
   RowExchange(MPI_Comm comm, PetscInt rows, const std::vector<PetscInt> &solved, int heading);
+  // For sums alone. The ranks of one node have about as many rows each.
+  RowExchange(MPI_Comm comm, PetscInt rows);
   // rows: what this rank deals with from now on, each once. In the first `often` of them it has a share every time.
   // Collective, and needed before the first exchange.
   void connect(const std::vector<PetscInt> &rows, int often);
@@ -28,6 +30,8 @@ public:
   // The solution in the order of the rows.
   void take(double *values, double *heading);
   void pass();
+  // All of this, with the sums for a solution: the shares of this rank in its rows become the sums over all ranks.
+  void sum(double *values);
 
 private:
   // Consecutive entries in the box of a rank of this node, first those with a share every time.
@@ -44,7 +48,7 @@ private:
     double *heading, *shares, *letters;
   };
   MPI_Comm comm_;
-  int heading_, solves_;
+  int heading_, solves_ = 0;
   std::unique_ptr<NodeTeam> team_, boxes_team_; // of the same ranks; the second one has the memory of the boxes
   std::unique_ptr<NodeMap> map_;
   int home_ = 0;           // the node of the ranks that solve
@@ -68,9 +72,10 @@ private:
   std::vector<int> letter_numbers_, letter_solvers_;
   std::vector<Piece> arrivals_;
   std::vector<int> arrival_rows_;
-  std::vector<double> out_, in_;
+  std::vector<double> out_, in_, own_sums_;
   std::vector<MPI_Request> sends_, receives_;
   std::uint64_t round_ = 0;
+  void number_rows(PetscInt rows, const std::vector<PetscInt> &solved);
   std::vector<int> divide(const std::vector<int> &numbers) const;
   void provide_boxes(int shares, int letters);
   void finish_sends();

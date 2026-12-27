@@ -346,6 +346,7 @@ void Field::refresh_mesh() {
                            local_ids.data(), PETSC_COPY_VALUES, &is));
   PS_PETSC(VecScatterCreate(phi, is, local_phi, nullptr, &scatter));
   PS_PETSC(ISDestroy(&is));
+  node_sums_connected = false;
   std::unordered_map<PetscInt, int> first;
   first_image.clear();
   for (const auto row : local_ids) first_image.push_back(first.emplace(row, mpi_count(first_image.size())).first->second);
@@ -688,16 +689,24 @@ double Field::conducted_charge() const {
 void Field::add_shares(std::vector<double> &nodal) const {
   require(nodal.size() == mesh.nodes.size(), "Node values do not match the mesh");
   const PhaseScope scope(Phase::assemble);
-  Vec local, sum;
-  PS_PETSC(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, mpi_count(nodal.size()), nodal.data(), &local));
-  PS_PETSC(VecDuplicate(phi, &sum));
-  PS_PETSC(VecSet(sum, 0));
-  PS_PETSC(VecScatterBegin(scatter, local, sum, ADD_VALUES, SCATTER_REVERSE));
-  PS_PETSC(VecScatterEnd(scatter, local, sum, ADD_VALUES, SCATTER_REVERSE));
-  PS_PETSC(VecScatterBegin(scatter, sum, local, INSERT_VALUES, SCATTER_FORWARD));
-  PS_PETSC(VecScatterEnd(scatter, sum, local, INSERT_VALUES, SCATTER_FORWARD));
-  PS_PETSC(VecDestroy(&sum));
-  PS_PETSC(VecDestroy(&local));
+  std::vector<int> place(nodal.size()); // by local node: that of its first image among the sums
+  std::vector<double> sums;
+  std::vector<PetscInt> rows;
+  for (std::size_t i = 0; i < nodal.size(); ++i) {
+    if (first_image[i] == static_cast<int>(i)) {
+      place[i] = mpi_count(rows.size());
+      rows.push_back(mesh.nodes[i].gid);
+      sums.push_back(0);
+    } else place[i] = place[first_image[i]];
+    sums[place[i]] += nodal[i];
+  }
+  if (mesh.size > 1) {
+    if (!node_sums) node_sums = std::make_unique<RowExchange>(mesh.comm, mesh.global_nodes);
+    if (!node_sums_connected) node_sums->connect(rows, mpi_count(rows.size()));
+    node_sums_connected = true;
+    node_sums->sum(sums.data());
+  }
+  for (std::size_t i = 0; i < nodal.size(); ++i) nodal[i] = sums[place[i]];
 }
 std::vector<double> Field::local_values(Vec nodal) const {
   const PhaseScope scope(Phase::assemble);
