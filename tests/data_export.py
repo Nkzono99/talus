@@ -54,6 +54,26 @@ name = "electron"
 [[particles.species]]
 name = "ion"
 """
+TINY = """[run]
+dt = 0.005
+steps = 2
+[mesh]
+[[mesh.parts]]
+kind = "slab"
+name = "interface"
+generator = "auto"
+n = 2
+[particles]
+ppc = 1
+[output]
+every = 2
+[solver]
+ksp_rtol = 1e-9
+[[particles.species]]
+name = "electron"
+[[particles.species]]
+name = "ion"
+"""
 TABLES = ("nodes", "cells", "surface", "particles", "potential")  # in the order of sending
 ALL = "".join(f'[[export.connections]]\nfrom = "{name}"\nto = "receiver.{name}"\nevery = 2\n'
               for name in reversed(TABLES))
@@ -117,7 +137,8 @@ class Received:
 
 
 def state_tables(path):
-    """The columns of each table that the state holds too, and those that follow from it (compared to round-off)."""
+    """The columns of each table that the state holds bit by bit, and those compared to round-off: they follow from
+    the state, or are sums over the ranks, which add in the order of arrival."""
     with h5py.File(path) as state:
         data = {f"{group}/{name}": state[group][name][()] for group in ("nodes", "cells", "surface", "particles")
                 for name in state[group]}
@@ -144,10 +165,11 @@ def state_tables(path):
                             charge_density=data["cells/plasma_load"].reshape(-1, 4).sum(1) / volume)
     points = data["surface/points"].reshape(-1, 3, 3)
     exact["surface"] = {name: data["surface/" + name] for name in (
-        "id", "tag", "area", "sigma", "charge", "potential", "normal_electric_raw", "normal_electric_flux", "lit_fraction")}
+        "id", "tag", "area", "potential", "normal_electric_raw", "lit_fraction")}
     take("surface", corners(3), points)
     take("surface", ["node1", "node2", "node3"], data["surface/node_dof"].reshape(-1, 3))
     derived["surface"] = dict(zip("xyz", points.mean(1).T))
+    derived["surface"].update({name: data["surface/" + name] for name in ("sigma", "charge", "normal_electric_flux")})
     exact["particles"] = {name: data["particles/" + name] for name in ("id", "species", "weight")}
     take("particles", "xyz", data["particles/position"])
     take("particles", ["vx", "vy", "vz"], data["particles/velocity"])
@@ -172,9 +194,12 @@ class DataExportTests(unittest.TestCase):
         return directory
 
     def run_program(self, processes, *arguments, threads=1):
-        return subprocess.run([*self.mpiexec, "-n", str(processes), str(self.talus), *map(str, arguments)], cwd=self.directory,
-                              env=dict(os.environ, OMP_NUM_THREADS=str(threads)), text=True, timeout=240,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            return subprocess.run([*self.mpiexec, "-n", str(processes), str(self.talus), *map(str, arguments)],
+                                  cwd=self.directory, env=dict(os.environ, OMP_NUM_THREADS=str(threads)), text=True,
+                                  timeout=120, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        except subprocess.TimeoutExpired as waited:
+            self.fail(f"The job does not end: {arguments}\n{(waited.stdout or b'').decode()}")
 
     def accept(self, processes, *arguments, **options):
         done = self.run_program(processes, *arguments, **options)
@@ -191,7 +216,8 @@ class DataExportTests(unittest.TestCase):
                 for column, expected in exact[name].items():
                     np.testing.assert_array_equal(table[column], expected, f"{name}.{column} at step {step}")
                 for column, expected in derived[name].items():
-                    np.testing.assert_allclose(table[column], expected, rtol=1e-9, atol=1e-12, err_msg=f"{name}.{column}")
+                    np.testing.assert_allclose(table[column], expected, rtol=1e-11, atol=1e-11 * np.abs(expected).max(),
+                                               err_msg=f"{name}.{column} at step {step}")
 
     def test_values_while_cells_move(self):
         """Three ranks that hand cells to each other at every step, with two threads."""
@@ -269,15 +295,33 @@ class DataExportTests(unittest.TestCase):
         self.refuse("evry", 2, "-case", "key.toml", "-output", "no")
         self.write_case(ALL + SELECTED)
         schema_check(self.directory / "case.toml")
-        self.refuse("rank", 1, "-case", "case.toml", "-output", "no")
+        self.refuse("none of the 1 ranks", 1, "-case", "case.toml", "-output", "no")
         self.accept(1, "-case", "case.toml", "-check_case")  # these start no program
         self.accept(1, "-case", "case.toml", "-version")
+        self.accept(1, "-case", "case.toml", "-mesh_only")
+        self.refuse("none of the 1 ranks", 1, "-case", "case.toml", "-check_case", "false", "-output", "no")
+        (self.directory / "check.opts").write_text("-check_case\n")  # not seen before the programs have started
+        self.assertNotIn("data export", self.accept(2, "-case", "case.toml", "-options_file", "check.opts"))
+
+    def test_ranks_that_own_nothing(self):
+        """48 cells and 27 nodes for 15 ranks."""
+        directory = self.write_case(ALL, case=TINY)
+        self.accept(16, "-case", "case.toml", "-output", "run")
+        self.compare(Received(directory), "run", (0, 2))
+
+    def test_errors_after_the_start_end_the_receiver(self):
+        """Without them the job would last until its time limit: srun does not end the others by itself."""
+        self.write_case(ALL, "broken.toml", case='[run]\nrestart = "broken.h5"\nsteps = 6\n')
+        (self.directory / "broken.h5").write_text("no state\n")
+        self.refuse("broken.h5", 3, "-case", "broken.toml", "-output", "no")
+        self.write_case(ALL)
+        self.refuse("seven|-steps", 3, "-case", "case.toml", "-steps", "seven", "-output", "no")
 
     def test_receiver_that_fails_ends_the_job(self):
         self.write_case(ALL, receiver=" fail")
         done = self.run_program(3, "-case", "case.toml", "-output", "run")
         self.assertNotEqual(done.returncode, 0, done.stdout)
-        self.assertRegex(done.stdout, "ended with exit code 3")
+        self.assertRegex(done.stdout, "ended (with exit code 3 )?before it closed its context")
 
 
 if __name__ == "__main__":

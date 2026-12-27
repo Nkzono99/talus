@@ -98,7 +98,10 @@ srun --kill-on-bad-exit=1 talus -case case.toml -o runs/live      # Slurm
 
 - 面と四面体は、1 行が自分の頂点の座標を持つ。`selection` で一部だけを選んでも、そのまま描ける
 - `potential` は格子なので、`reduce = "max"` のような縮約と、`trigger = "max(potential) > 5"` のような条件に使える。
-  `mean` は節点の値の単純な平均で、体積の重みは付かない。行の表は、縮約と条件には使えない
+  `mean` は節点の値の単純な平均で、体積の重みは付かない。行の表には `reduce` を付けられず、
+  `trigger` の条件に行の表の値も書けない（条件に `potential` を使って行の表を送ることはできる）
+- 複数の rank では、`surface` の `sigma`、`charge`、`normal_electric_flux` の最後の桁が HDF5 と違うことがある。
+  rank 間の和を、送るときと書くときに別々に求めるためである
 - 行の順は、選ばれる行が同じなら step によらない。粒子の順は変わるので、`id` で対応させる
 - 種ごとの密度と電流、時間平均は送れない。HDF5 と `surface.csv` を使う
 
@@ -155,5 +158,7 @@ CoToCoA の[設定で選べること](https://github.com/Nkzono99/cotocoa/blob/m
   受け手が追いつかない step を送らずに進む
 - `surface` の `sigma`、`charge`、`normal_electric_flux` を送る step では、面の値を求めるための通信が加わる
 - 書いた接続は、受け手がすべて受け取る。受け取らない接続があると、計算がそこで待つ
+
+`-check_case`、`-mesh_only`、`-help`、`-version` を付けた起動は、受け手を始めない。計算の分の process だけで起動する。
 
 `[export]` の誤りは、`talusx lint case.toml` と `talus -case case.toml -check_case` で、計算の前に分かる。

@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Nkzono99/cotocoa
-          ref: 43359dc9ef5835cbbb2c678a861d5f248472f454
+          ref: 52ec942190a149a4d6fb9a9c27d7c9d379adf658
           path: cotocoa
       - uses: mamba-org/setup-micromamba@v2
         with:

@@ -2,11 +2,7 @@
 #include "simulation.hpp"
 #include "talus/options.hpp"
 #include "talus/parallel.hpp"
-#include <algorithm>
-#include <chrono>
 #include <iostream>
-#include <memory>
-#include <thread>
 
 namespace {
 // Answers -help [FILTER] and -version before PETSc starts.
@@ -38,31 +34,18 @@ void run(ps::CaseArguments &case_args, ps::DataExport &data_export, int rank, in
 #endif
   if (!ps::run_verification_mode(allow_unused)) ps::run_simulation(case_args, data_export, allow_unused, mpi_thread_level);
 }
-// Runs before MPI_Init, where every process meets the same error. The first one reports it. The others wait:
-// a launcher that ends the job at the first failure would otherwise do so before the report is written.
-std::unique_ptr<ps::DataExport> start_data_export(int argc, char **argv) {
-  try {
-    return std::make_unique<ps::DataExport>(argc, argv);
-  } catch (const std::exception &e) {
-    const int process = ps::DataExport::launch_rank();
-    if (process > 0) std::this_thread::sleep_for(std::chrono::seconds(2));
-    std::cerr << "talus rank " << std::max(process, 0) << ": " << e.what() << std::endl;
-    return nullptr;
-  }
-}
 } // namespace
 
 int main(int argc, char **argv) {
-  const auto data_export = start_data_export(argc, argv);
-  if (!data_export) return 1;
+  ps::DataExport data_export(argc, argv);
   ps::MpiRuntime runtime(argc, argv);
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   try {
-    PETSC_COMM_WORLD = data_export->open();
+    PETSC_COMM_WORLD = data_export.open();
     MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
     if (answer_question(argc, argv, rank)) {
-      data_export->close();
+      data_export.close();
       return 0;
     }
     ps::CaseArguments case_args(argc, argv);
@@ -70,9 +53,9 @@ int main(int argc, char **argv) {
     char **option_argv = case_args.pointers.data();
     ps::require(!PetscInitialize(&option_argc, &option_argv, nullptr, nullptr), "Cannot initialize PETSc");
     case_args.apply();
-    run(case_args, *data_export, rank, runtime.provided); // destroys its PETSc objects before PetscFinalize
+    run(case_args, data_export, rank, runtime.provided); // destroys its PETSc objects before PetscFinalize
     PetscFinalize();
-    data_export->close();
+    data_export.close();
     return 0;
   } catch (const std::exception &e) {
     std::cerr << "talus rank " << rank << ": " << e.what() << '\n';

@@ -15,12 +15,11 @@ void check_export_settings(const std::string &settings);
 class DataExport {
 public:
   // Before MPI_Init: the last ranks of the job become the receiving programs of [export] and do not return.
+  // Reports an error in [export] and ends the program, which has no communicator to abort yet.
   DataExport(int argc, char **argv);
   ~DataExport();
   DataExport(const DataExport &) = delete;
   DataExport &operator=(const DataExport &) = delete;
-  // The number of this process in the job before MPI_Init, -1 if the launcher does not tell.
-  static int launch_rank();
   // After MPI_Init, collective over the job. Returns the communicator of the simulation alone.
   MPI_Comm open();
   // Collective over the simulation, like publish: the tables and grids that connections can name.

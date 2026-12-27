@@ -2,6 +2,7 @@
 #include "talus/case.hpp"
 #include "talus/parallel.hpp"
 #include "talus/particles.hpp"
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -15,7 +16,7 @@ namespace ps {
 namespace {
 constexpr const char *program = "talus", *time_unit = "1/omega_pe";
 // The columns of the tables. Where /nodes, /cells, /surface and /particles of the HDF5 state have a dataset of
-// the same name, the values are the same.
+// the same name, the values are the same; surface_fields sums over the ranks, and repeats itself to round-off.
 using Names = std::vector<const char *>;
 const Names node_columns{"id", "boundary", "x", "y", "z", "potential"};
 const Names cell_columns{
@@ -72,10 +73,20 @@ template <class Record> const Record &front(const std::vector<Record> &records) 
 } // namespace
 
 void check_export_settings(const std::string &settings) { Settings{settings}; }
+namespace {
+bool ends_early(const std::string &option, const std::string &value) {
+  for (const char *name : {"-help", "--help", "-version", "--version"})
+    if (option == name) return true;
+  if (option != "-check_case" && option != "-mesh_only") return false;
+  PetscBool on = PETSC_TRUE; // without a value
+  return value.empty() || value[0] == '-' || PetscOptionsStringToBool(value.c_str(), &on) || on;
+}
+} // namespace
 
 struct DataExport::Link {
   std::unique_ptr<Settings> settings; // null: `cotocoa run` started the job and has the plan
   cotocoa_context *context = nullptr;
+  bool defined = false;
 
   bool wants(const char *name, int step) {
     int wanted = 0;
@@ -230,17 +241,15 @@ struct DataExport::Link {
   }
 };
 
-DataExport::DataExport(int argc, char **argv) {
+DataExport::DataExport(int argc, char **argv) try {
   std::string file;
-  for (int i = 1; i < argc; ++i) {
-    const std::string arg = argv[i];
-    // These print or write something and end; the receiving programs would wait for nothing.
-    for (const char *name : {"-help", "--help", "-version", "--version", "-check_case", "-mesh_only"})
-      if (arg == name) return;
-    if (file.empty()) file = CaseArguments::file(argc, argv, i);
-  }
   const char *plan = std::getenv("COTOCOA_PLAN");
   const bool started = plan && *plan;
+  for (int i = 1; i < argc; ++i) {
+    // These print or write something and end. No program is started then, but one that runs already is waiting.
+    if (!started && ends_early(argv[i], i + 1 < argc ? argv[i + 1] : "")) return;
+    if (file.empty()) file = CaseArguments::file(argc, argv, i);
+  }
   const auto json = file.empty() ? std::string{} : export_settings(file);
   if (!started && json.empty()) return;
   require(!started || json.empty(), "[export] the job already has a CoToCoA configuration; remove the table from the case");
@@ -249,9 +258,12 @@ DataExport::DataExport(int argc, char **argv) {
   link->settings = std::make_unique<Settings>(json);
   cotocoa_error error{};
   check(cotocoa_export_launch(link->settings->handle, &error), error);
+} catch (const std::exception &e) {
+  cotocoa_error error{};
+  std::snprintf(error.message, sizeof error.message, "%s", e.what());
+  cotocoa_export_stop(&error);
 }
 DataExport::~DataExport() = default;
-int DataExport::launch_rank() { return cotocoa_launch_rank(); }
 MPI_Comm DataExport::open() {
   if (!link) return MPI_COMM_WORLD;
   cotocoa_error error{};
@@ -276,6 +288,7 @@ void DataExport::define(const Mesh &mesh) {
   for (const auto &[name, columns] : tables)
     check(cotocoa_define_rows(link->context, name, static_cast<int>(columns.size()), columns.data(), 0, time_unit,
                               &error), error);
+  link->defined = true;
 }
 void DataExport::publish(const Field &field, const ParticleSet &particles, int step, double time) {
   if (!link) return;
@@ -291,12 +304,15 @@ void DataExport::publish(const Field &field, const ParticleSet &particles, int s
 }
 void DataExport::close() {
   if (!link || !link->context) return;
-  const auto comm = cotocoa_comm(link->context);
-  int rank = 0;
-  MPI_Comm_rank(comm, &rank);
-  const double waited = global_max(cotocoa_waited(link->context), comm);
-  if (rank == 0) std::cout << "data export: waited " << waited << " s for the receiving programs\n";
   cotocoa_error error{};
+  if (link->defined) {
+    check(cotocoa_flush(link->context, &error), error); // the last steps may still be waiting to be received
+    const auto comm = cotocoa_comm(link->context);
+    int rank = 0;
+    MPI_Comm_rank(comm, &rank);
+    const double waited = global_max(cotocoa_waited(link->context), comm);
+    if (rank == 0) std::cout << "data export: waited " << waited << " s for the receiving programs\n";
+  }
   check(cotocoa_close(link->context, &error), error);
   link.reset();
 }
@@ -305,13 +321,13 @@ void check_export_settings(const std::string &) {
   throw std::runtime_error("[export] needs a build with CoToCoA: configure with -DTALUS_COTOCOA=<source tree>");
 }
 struct DataExport::Link {};
-DataExport::DataExport(int, char **) {
+DataExport::DataExport(int, char **) {}
+DataExport::~DataExport() = default;
+MPI_Comm DataExport::open() {
   const char *plan = std::getenv("COTOCOA_PLAN");
   if (plan && *plan) check_export_settings({});
+  return MPI_COMM_WORLD;
 }
-DataExport::~DataExport() = default;
-int DataExport::launch_rank() { return -1; }
-MPI_Comm DataExport::open() { return MPI_COMM_WORLD; }
 void DataExport::define(const Mesh &) {}
 void DataExport::publish(const Field &, const ParticleSet &, int, double) {}
 void DataExport::close() {}
