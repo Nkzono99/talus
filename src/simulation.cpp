@@ -184,7 +184,7 @@ void write_step_output(const Run &run, RunState &state, int step) {
 }
 } // namespace
 
-void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_level) {
+void run_simulation(CaseArguments &case_args, DataExport &data_export, bool allow_unused, int mpi_thread_level) {
   auto options = read_run_options(case_args);
   auto &state = options.state;
   auto &ignored = options.ignored;
@@ -235,6 +235,7 @@ void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_
   LoadBalancer balancer(options.balance);
   if (mesh.rank == 0) announce(run, resolution);
   logs.balance(options.initial_step, run.totals.initial_balance);
+  data_export.define(mesh);
 
   const CoreWaker waker;
   MPI_Barrier(mesh.comm); // rank 0 has written files: waiting for that is not work of the other ranks
@@ -256,6 +257,8 @@ void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_
     StepRecord now;
     now.step = step;
     const bool written = snapshot_due(options, step) || checkpoint_due(options, step);
+    // The run before a restart has sent the state that this one starts from.
+    const bool exported = step > options.initial_step || !options.restarted();
     if (step == options.initial_step) {
       const double charge = particles.plasma_charge(), energy = particles.kinetic_energy(); // of all ranks
       if (mesh.rank == 0) particles.finished = {charge, energy};
@@ -264,7 +267,7 @@ void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_
       move_particles(run, step, now);
       reduce_last();
       solve_and_sample(run, balancer, logs, step, now);
-      if (written && particles.unfinished) particles.finish_step_share(field);
+      if (particles.unfinished && (written || data_export.needs_velocities(step))) particles.finish_step_share(field);
       now.seconds.advance = seconds_since(step_start);
     }
     const PhaseScope diagnostics_scope(Phase::diagnostics);
@@ -273,6 +276,7 @@ void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_
     last = std::move(now);
     if (!particles.unfinished) reduce_last();
     const PhaseScope output_scope(Phase::output);
+    if (exported) data_export.publish(field, particles, step, run.time(step));
     if (written) {
       report_last(); // the logs hold every step up to a state before the state is written
       logs.drain();

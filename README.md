@@ -14,6 +14,7 @@
 - **上流**: 箱の上端を、その上に続く 1 次元シースの解につなぎ、電位と流入を計算の途中で合わせ続ける（sheath-model が要る）
 - **表面**: 光電子（影の計算つき）・二次電子・熱電子の放出、反射と散乱、物体ごとの誘電率、浮遊導体
 - **計算**: MPI + OpenMP、粒子数に応じた負荷分散、rank 数を変えられる再開
+- **連携**: 計算中の電位・表面・粒子を、同じジョブの Python などのプログラムへ直接送る（CoToCoA が要る）
 
 動的な格子細分化（AMR）、電磁場の時間発展、体積中の衝突は、まだ無い。
 
@@ -56,6 +57,7 @@ talusx slice runs/dielectric --axis y --value .5 --field phi -o slice.png
 | 形と格子 | [docs/geometry.md](docs/geometry.md) |
 | プラズマ、流入、表面の設定 | [docs/plasma.md](docs/plasma.md)、[docs/reservoirs.md](docs/reservoirs.md)、[docs/surfaces.md](docs/surfaces.md) |
 | 出力の file、再開、Python での解析 | [docs/outputs.md](docs/outputs.md)、[docs/python_package.md](docs/python_package.md) |
+| 計算中のデータを別のプログラムへ送る | [docs/data_export.md](docs/data_export.md) |
 | 解いている式と、確かめた範囲 | [docs/design.md](docs/design.md)、[docs/validation.md](docs/validation.md) |
 | 速くする設定 | [docs/performance.md](docs/performance.md) |
 | 全部の一覧 | [docs/README.md](docs/README.md) |

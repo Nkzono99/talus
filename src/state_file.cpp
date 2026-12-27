@@ -10,7 +10,7 @@ void io_abort(MPI_Comm comm, const std::string &message) {
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
   std::cerr << "talus collective I/O rank " << rank << ": " << message << std::endl;
-  MPI_Abort(comm, 1);
+  MPI_Abort(MPI_COMM_WORLD, 1); // also ends the programs that receive data
   std::abort();
 }
 void hcheck(herr_t result, const std::string &what) {

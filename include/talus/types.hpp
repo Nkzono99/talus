@@ -13,7 +13,8 @@
 #error "talus requires real, double precision PETSc"
 #endif
 
-#define PS_PETSC(expr) PetscCallAbort(PETSC_COMM_WORLD, (expr))
+// Ends the whole job, also the programs that receive data ([export]).
+#define PS_PETSC(expr) PetscCallAbort(MPI_COMM_WORLD, (expr))
 namespace ps {
 using V3 = std::array<double, 3>;
 inline V3 operator+(const V3 &a, const V3 &b) {

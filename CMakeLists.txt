@@ -51,6 +51,7 @@ add_library(talus_core
   src/case_builtin.cpp
   src/case_mesh.cpp
   src/core_waker.cpp
+  src/data_export.cpp
   src/distributed_mesh.cpp
   src/exterior.cpp
   src/field.cpp
@@ -112,6 +113,26 @@ if(TALUS_SHEATH_MODEL)
   endif()
   target_link_libraries(talus_core PUBLIC talus_sheath)
   target_compile_definitions(talus_core PRIVATE TALUS_SHEATH_MODEL_VERSION="${_sheath_version}")
+endif()
+# [export] sends data of a running simulation to other programs through the C library CoToCoA. Without it
+# the program is complete except for that table, which then stops with an error.
+set(TALUS_COTOCOA "" CACHE PATH "Source tree of CoToCoA for [export] (empty: build without it)")
+if(TALUS_COTOCOA)
+  if(NOT EXISTS "${TALUS_COTOCOA}/src/cotocoa_config.c")
+    message(FATAL_ERROR "TALUS_COTOCOA is not a source tree of CoToCoA with cotocoa_export_read: ${TALUS_COTOCOA}")
+  endif()
+  message(STATUS "CoToCoA: ${TALUS_COTOCOA}")
+  find_package(MPI REQUIRED COMPONENTS C)
+  file(GLOB _cotocoa_sources CONFIGURE_DEPENDS "${TALUS_COTOCOA}/src/cotocoa*.c")
+  add_library(talus_cotocoa STATIC ${_cotocoa_sources})
+  target_compile_features(talus_cotocoa PRIVATE c_std_11)
+  target_include_directories(talus_cotocoa SYSTEM PUBLIC "${TALUS_COTOCOA}/include")
+  target_link_libraries(talus_cotocoa PUBLIC MPI::MPI_C Threads::Threads m)
+  if(CMAKE_C_COMPILER_ID STREQUAL "IntelLLVM")
+    target_compile_options(talus_cotocoa PRIVATE -fp-model=precise)
+  endif()
+  target_link_libraries(talus_core PRIVATE talus_cotocoa)
+  target_compile_definitions(talus_core PRIVATE TALUS_WITH_COTOCOA)
 endif()
 target_compile_options(talus_core PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(talus
@@ -275,6 +296,12 @@ ps_check(feature_matrix 4 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/t
   --talus $<TARGET_FILE:talus> --mpiexec "${MPIEXEC_EXECUTABLE}" --jobs 3)
 ps_check(feature_matrix_mpi 4 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/feature_matrix.py"
   --talus $<TARGET_FILE:talus> --mpiexec "${MPIEXEC_EXECUTABLE}" --checks --ranks 2 4)
+if(TALUS_COTOCOA)
+  add_executable(export_receiver tests/export_receiver.c)
+  target_link_libraries(export_receiver PRIVATE talus_cotocoa)
+  ps_check(data_export 8 2 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/data_export.py"
+    --talus $<TARGET_FILE:talus> --receiver $<TARGET_FILE:export_receiver> --mpiexec "${MPIEXEC_EXECUTABLE}")
+endif()
 add_executable(closed_loop_benchmark tests/closed_loop_benchmark.cpp src/floating_verification.cpp)
 target_link_libraries(closed_loop_benchmark PRIVATE talus_core)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")

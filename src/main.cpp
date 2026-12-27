@@ -19,7 +19,7 @@ bool answer_question(int argc, char **argv, int rank) {
   }
   return false;
 }
-void run(ps::CaseArguments &case_args, int rank, int mpi_thread_level) {
+void run(ps::CaseArguments &case_args, ps::DataExport &data_export, int rank, int mpi_thread_level) {
   if (ps::flag_option("-check_case")) {
     ps::require(case_args.active, "-check_case requires a case TOML");
     if (rank == 0) std::cout << case_args.config.json() << '\n';
@@ -32,30 +32,35 @@ void run(ps::CaseArguments &case_args, int rank, int mpi_thread_level) {
     std::cerr << "Performance warning: linked PETSc is a debug build; see "
                  "docs/performance.md for an optimized build.\n";
 #endif
-  if (!ps::run_verification_mode(allow_unused)) ps::run_simulation(case_args, allow_unused, mpi_thread_level);
+  if (!ps::run_verification_mode(allow_unused)) ps::run_simulation(case_args, data_export, allow_unused, mpi_thread_level);
 }
 } // namespace
 
 int main(int argc, char **argv) {
+  ps::DataExport data_export(argc, argv);
   ps::MpiRuntime runtime(argc, argv);
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   try {
-    if (answer_question(argc, argv, rank)) return 0;
+    PETSC_COMM_WORLD = data_export.open();
+    MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+    if (answer_question(argc, argv, rank)) {
+      data_export.close();
+      return 0;
+    }
     ps::CaseArguments case_args(argc, argv);
     int option_argc = static_cast<int>(case_args.arguments.size());
     char **option_argv = case_args.pointers.data();
-    if (PetscInitialize(&option_argc, &option_argv, nullptr, nullptr)) return 1;
+    ps::require(!PetscInitialize(&option_argc, &option_argv, nullptr, nullptr), "Cannot initialize PETSc");
     case_args.apply();
-    run(case_args, rank, runtime.provided); // destroys its PETSc objects before PetscFinalize
+    run(case_args, data_export, rank, runtime.provided); // destroys its PETSc objects before PetscFinalize
     PetscFinalize();
+    data_export.close();
     return 0;
   } catch (const std::exception &e) {
+    data_export.abort(e.what(), rank);
     std::cerr << "talus rank " << rank << ": " << e.what() << '\n';
-    // Case files are read before PetscInitialize; PETSC_COMM_WORLD is null then.
-    PetscBool petsc_ready = PETSC_FALSE;
-    PetscInitialized(&petsc_ready);
-    MPI_Abort(petsc_ready ? PETSC_COMM_WORLD : MPI_COMM_WORLD, 1);
+    MPI_Abort(MPI_COMM_WORLD, 1);
     return 1;
   }
 }

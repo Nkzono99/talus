@@ -23,6 +23,8 @@
 
 `vtk` は `field_*.pvtu`、`surface_*.pvtp`、粒子の CSV を書く。再開には使えない。`none` は state を書かない（時間だけを測るとき）。
 
+大きな file を書かずに、計算中の値を別のプログラムで処理することもできる（[data_export.md](data_export.md)）。
+
 値はすべて規格化した単位で書かれる（[cases.md](cases.md#単位)）。物理単位には Python の package で換算できる。
 
 ### CSV の書き出し

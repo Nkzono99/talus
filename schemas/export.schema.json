@@ -1,0 +1,358 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The [export] table of a simulation that sends its data with CoToCoA",
+  "description": "Shared by the simulations. Take $defs into the schema of the input file, refer to export, and add what only this simulation has: the names of its quantities (export_connection.properties.from), and its own settings under its own name (export.properties.NAME). It has only keywords that mean the same in draft 7.",
+  "$ref": "#/$defs/export",
+  "$defs": {
+    "export": {
+      "type": "object",
+      "description": "Send data of the running simulation to other programs of the same MPI job.",
+      "additionalProperties": false,
+      "required": [
+        "programs",
+        "connections"
+      ],
+      "properties": {
+        "timeout_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "Stop the job if the simulation or a program waits for the other for longer than this [s]. Choose more than the time between two steps that are sent. 0: no limit."
+        },
+        "programs": {
+          "type": "object",
+          "description": "Programs that receive data, one [export.programs.NAME] each. The name of the simulation is taken.",
+          "minProperties": 1,
+          "maxProperties": 63,
+          "propertyNames": {
+            "$ref": "#/$defs/export_name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/export_program"
+          }
+        },
+        "connections": {
+          "type": "array",
+          "description": "What the programs get. Each [[export.connections]] entry sends one quantity, or a part of it, to one port of a program.",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/export_connection"
+          }
+        }
+      }
+    },
+    "export_program": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Command line (/bin/sh) with which the last ranks of the job become this program, e.g. \"python viewer.py\". Without it, start the program yourself in the same MPI job."
+        },
+        "ranks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000,
+          "description": "Number of MPI ranks. Default: 1 with command, else as many as were started."
+        }
+      }
+    },
+    "export_connection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "pattern": "^([A-Za-z_][A-Za-z0-9_-]{0,62}\\.)?[A-Za-z_][A-Za-z0-9_-]{0,62}$",
+          "description": "Quantity to send, also as SIMULATION.QUANTITY."
+        },
+        "to": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,62}\\.[A-Za-z_][A-Za-z0-9_-]{0,62}$",
+          "description": "PROGRAM.PORT: a program of [export.programs] and the name under which it receives the data."
+        },
+        "name": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/export_name"
+            }
+          ],
+          "description": "Name of the connection in error messages. Default: the port, with _2, _3, ... if the name is taken."
+        },
+        "every": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "Interval in steps, counted from start."
+        },
+        "start": {
+          "type": "integer",
+          "default": 0,
+          "description": "First step."
+        },
+        "stop": {
+          "type": "integer",
+          "description": "Last step (included). Default: none."
+        },
+        "selection": {
+          "description": "Part of the data. A grid: points of an axis, from 0, or from the end if negative; a value removes the axis. Rows: values of a column, or a condition such as \"vz < 0 and not (x < 4 or x > 12)\".",
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "$ref": "#/$defs/export_name"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/export_range"
+              },
+              "maxProperties": 32
+            }
+          ]
+        },
+        "reduce": {
+          "description": "One value of the selected part of a grid, or with over a value for each point of the remaining axes.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/export_operation"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "op"
+              ],
+              "properties": {
+                "op": {
+                  "$ref": "#/$defs/export_operation"
+                },
+                "over": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 3,
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/export_name"
+                  },
+                  "description": "Axes to reduce. Default: all."
+                }
+              }
+            }
+          ]
+        },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 65536,
+          "items": {
+            "$ref": "#/$defs/export_position"
+          },
+          "description": "Positions in grid units at which a grid is interpolated linearly."
+        },
+        "line": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "to",
+            "count"
+          ],
+          "description": "Equidistant points between two positions, both included, instead of points.",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/export_position"
+            },
+            "to": {
+              "$ref": "#/$defs/export_position"
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 65536,
+              "description": "Number of points."
+            }
+          }
+        },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/export_name"
+          },
+          "description": "Columns of the rows, in this order. Default: all."
+        },
+        "sample": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "Send about one of this many rows, the same ones at every step."
+        },
+        "dtype": {
+          "type": "string",
+          "enum": [
+            "float64",
+            "float32"
+          ],
+          "description": "Type in which the values are sent. Default: as the simulation has them."
+        },
+        "trigger": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Send a step only if a condition holds, e.g. \"max(rho, z=[0, 4]) > 1 and not min(phi) < -5\". min, max, sum or mean of a grid, or of a part of it, is compared with a number."
+        },
+        "delivery": {
+          "type": "string",
+          "enum": [
+            "all",
+            "latest"
+          ],
+          "default": "all",
+          "description": "all: the simulation waits for a slow program, and every step arrives. latest: it does not wait, and leaves out the steps for which no buffer is free."
+        },
+        "buffer_slots": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4094,
+          "default": 2,
+          "description": "Steps that the simulation keeps for the receiving program before it waits (at least 2 with latest or a trigger)."
+        },
+        "units": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/export_label"
+            }
+          ],
+          "description": "Label of the unit, passed on to the receiving program. The values are not converted."
+        },
+        "time_unit": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/export_label"
+            }
+          ],
+          "description": "Label of the unit of time, passed on to the receiving program."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "points"
+            ]
+          },
+          "then": {
+            "properties": {
+              "line": false,
+              "selection": false,
+              "reduce": false,
+              "columns": false,
+              "sample": false
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "line"
+            ]
+          },
+          "then": {
+            "properties": {
+              "points": false,
+              "selection": false,
+              "reduce": false,
+              "columns": false,
+              "sample": false
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "delivery"
+                ],
+                "properties": {
+                  "delivery": {
+                    "const": "latest"
+                  }
+                }
+              },
+              {
+                "required": [
+                  "trigger"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "buffer_slots": {
+                "minimum": 2
+              }
+            }
+          }
+        }
+      ]
+    },
+    "export_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,62}$",
+      "description": "A name: at most 63 letters, digits, _ and -, with a letter or _ first."
+    },
+    "export_label": {
+      "type": "string",
+      "pattern": "^[^\\x00-\\x1f]*[^\\x00-\\x20][^\\x00-\\x1f]*$",
+      "maxLength": 63,
+      "description": "A text of at most 63 bytes on one line."
+    },
+    "export_operation": {
+      "type": "string",
+      "enum": [
+        "min",
+        "max",
+        "sum",
+        "mean"
+      ],
+      "description": "mean is the plain average of the grid points."
+    },
+    "export_position": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {
+        "type": "number",
+        "minimum": 0
+      },
+      "description": "Position in grid units, one number for each axis."
+    },
+    "export_range": {
+      "description": "A value, [low, high] or [low, high, stride], with both ends included. A stride is for grids.",
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "items": {
+            "type": "number"
+          }
+        }
+      ]
+    }
+  }
+}

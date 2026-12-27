@@ -40,6 +40,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=mpicc -DCMAKE_
 - Fortran のコンパイラは `-DCMAKE_Fortran_COMPILER=ifx` のように選べる。Intel では `ifx` と `ifort`、GNU では `gfortran` 8 以上
 - 省略すると、この機能だけが無い実行ファイルができる。使おうとすると、始まる前にエラーで止まる
 
+計算中のデータを別のプログラムへ送る機能も、同じように source を指して加える（`-DTALUS_COTOCOA`、[data_export.md](data_export.md#用意)）。
+
 ## Python の道具
 
 ソルバーの実行に Python は要らない。解析、Gmsh での格子生成、図の作成に使う（3.10 以上）。
