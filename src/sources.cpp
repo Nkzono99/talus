@@ -226,7 +226,7 @@ void ParticleSet::emit_electrons(int ci, int face, const V3 &x, double remaining
     emitted_energy += .5 * mass(p) * p.weight * dot(p.v, p.v);
     ++emitted;
     observables.record(c, face, law.emitted_species, kind, charge(p) * p.weight);
-    prepare_birth(p, field, physics.magnetic, charge_mass(p), remaining);
+    prepare_birth(p, field, magnetic(), charge_mass(p), remaining);
     created.push_back({p, field ? field->electric.at(ci) : V3{}});
   }
 }
@@ -311,7 +311,7 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
         if (birth.kind != injected_event && !floating_charge.count(source.tag) && source.tag != 10 && source.tag != 11)
           surface_transfer(source.cell, source.face, birth.x, -charge(p) * p.weight);
         observables.record(mesh.cells[source.cell], source.face, birth.species, birth.kind, charge(p) * p.weight);
-        prepare_birth(p, &field, physics.magnetic, charge_mass(p), birth.remaining);
+        prepare_birth(p, &field, magnetic(), charge_mass(p), birth.remaining);
         born[next++] = {p, field.electric[source.cell]};
       }
     }
@@ -373,7 +373,7 @@ std::array<double, 2> ParticleSet::finish_step_share(const Field &field) {
       auto &tag = particles.tag[i];
       const auto &s = physics.species.at(particles.species(i));
       auto v = particles.velocity(i);
-      if (unfinished) v = boris_velocity(v, field.electric.at(particles.cell(i)), physics.magnetic, s.charge / s.mass, particles.kick_of(tag));
+      if (unfinished) v = boris_velocity(v, field.electric.at(particles.cell(i)), magnetic(), s.charge / s.mass, particles.kick_of(tag));
       require(is_finite(dot(v, v)), "Nonfinite particle velocity");
       particles.set_velocity(i, v);
       tag &= ~ParticleStore::own_kick;

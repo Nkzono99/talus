@@ -102,6 +102,14 @@ public:
   double exterior_energy() const; // the same on every rank
   double load_sum() const;
   double load_share() const;
+  // Fields with sources outside of the simulation. The following solves add them to its own field, and dielectrics
+  // respond to them. Collective. A uniform field is no part of the potential, so that it may lie along a periodic
+  // axis; floating conductors cannot follow it there.
+  void set_external_field(const V3 &);
+  // At the owned nodes, the potential that such a field has in vacuum. It is a part of the potential from then on:
+  // that of an electrode adds to it, and a floating conductor finds the potential that keeps its charge.
+  void set_external_potential(const std::vector<double> &owned);
+  std::vector<V3> external_electric() const; // of both, in vacuum, by cell; empty without them. Collective.
   // Potential of options.plane_tag for the following solves.
   void set_plane_potential(double value);
   // Integral of the outward normal field over that plane, from the nodal balance of the last
@@ -109,6 +117,10 @@ public:
   double plane_flux() const;
 private:
   bool solver_ready = false;
+  V3 external_field{};
+  Vec external_potential = nullptr;
+  Vec external_load = nullptr; // what both add to the right-hand side; null without them
+  void update_external();
   std::vector<V3> solver_points; // of the owned rows, until the solver is ready
   // The part of Cell that the electric field and its energy need in every step.
   struct GradientCell {

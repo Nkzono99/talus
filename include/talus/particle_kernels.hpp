@@ -30,6 +30,7 @@ struct Push {
   const ParticleStore &particles;
   const Physics &physics;
   const std::vector<V3> *electric; // none: free flight without kicks
+  V3 magnetic;
   double dt;
   bool closes;          // the closing half kick of the last step is still due, in the present field
   int *crossings;       // by cell: counts the other cells that the particles now in it have crossed

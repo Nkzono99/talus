@@ -20,7 +20,7 @@ Poisson 方程式を解き、誘電体と浮遊導体の表面にたまる電荷
 | `src/simulation.cpp`、`run_report.cpp` | 準備と時間ループ、設定・診断の CSV・まとめの出力 |
 | `src/state_io.cpp`、`state_file.cpp`、`xdmf.cpp` | checkpoint の中身、並列 HDF5 の読み書き、ParaView 用の目録 |
 | `src/log_files.cpp`、`core_waker.cpp` | 診断の CSV を裏のスレッドで書く、使っていない側の hardware thread を眠らせない |
-| `src/data_export.cpp` | `[export]`。計算中の値を CoToCoA（`TALUS_COTOCOA`）で別のプログラムへ送る |
+| `src/data_export.cpp` | `[export]`。計算中の値を CoToCoA（`TALUS_COTOCOA`）で別のプログラムへ送り、外部の電場・磁場を受け取る |
 | `src/verification_modes.cpp`、`*_verification.cpp`、`tests/` | 組込の検証と CTest。本体と同じ関数を使う |
 | `include/talus/options.def` | 全オプションの登録。変えたら `python3 scripts/generate_case_reference.py` |
 | `talus/` | 解析の Python package（配布名 `talus-pic`、CLI は `talusx`） |
@@ -37,7 +37,7 @@ Poisson 方程式を解き、誘電体と浮遊導体の表面にたまる電荷
   `python3 -B tests/mutation_campaign.py --check` を通す。
 - **文書は今の版の使い方と方法だけを書く。** 1 つの話題は 1 つの file に置き、[docs/README.md](docs/README.md) の一覧に載せる。
   開発の経過、試作の比較、job id、計画は文書に書かず、commit と PR の説明に残す。
-- `schemas/export.schema.json` は CoToCoA の `schema/export.schema.json` の写しで、手で直さない。送る量の名前と列は
+- `schemas/export.schema.json` は CoToCoA の `schema/export.schema.json` の写しで、手で直さない。送る量と受け取る値の名前と列は
   `src/data_export.cpp`、`scripts/generate_case_reference.py`、[docs/data_export.md](docs/data_export.md) でそろえる。
 - `docs/manuscript/figures/data/` は図 3.1 の元のメッシュで、テストも読む。書き換えない。
 - 内部の名前空間 `ps::`、`PS_OPTION`、`ps_check` は旧名 plasmasim のなごりで、そのままにする。
@@ -45,7 +45,7 @@ Poisson 方程式を解き、誘電体と浮遊導体の表面にたまる電荷
 
 ## 検証
 
-全テスト（45 本。`TALUS_SHEATH_MODEL` で 2 本、`TALUS_COTOCOA` で 1 本増える）は 1 つの割り当ての中で並列に流す。32 core で約 10 分。
+全テスト（47 本。`TALUS_SHEATH_MODEL` で 2 本、`TALUS_COTOCOA` で 1 本増える）は 1 つの割り当ての中で並列に流す。32 core で約 10 分。
 
 ```bash
 sbatch -p gr10451a -t 0:40:00 --rsc p=32:t=1:c=1 -o LOG scripts/check_all_kudpc.sh "$PWD" /shared/task/check HEAD

@@ -16,12 +16,12 @@ one("M01", "surface deposition sign", "src/particles.cpp", "with_surface[c][i] +
 one("M02", "dielectric permittivity omitted", "src/field.cpp", "= epsilon(c) * c.volume * dot(c.grad[i], c.grad[j]);", "= c.volume * dot(c.grad[i], c.grad[j]);", "verify")
 one("M03", "surface charge goes to one node", "src/sources.cpp", "weights[i] = i == face ? 0 : std::max(0., weights[i]);", "weights[i] = i == (face == 0 ? 1 : 0) ? 1 : 0;", "verify")
 one("M04", "hit velocity correction omitted", "src/particles.cpp", "charge_mass(p), p.end_kick - p.remaining)", "charge_mass(p), 0.)")
-one("M05", "reflected half kick omitted", "src/particles.cpp", "p.v = boris_velocity(p.v, p.segment_electric, physics.magnetic, charge_mass(p),\n                             p.end_kick);\n        if (dot(p.v, normal)", "/* omitted reflection half kick */\n        if (dot(p.v, normal)")
+one("M05", "reflected half kick omitted", "src/particles.cpp", "p.v = boris_velocity(p.v, p.segment_electric, magnetic(), charge_mass(p),\n                             p.end_kick);\n        if (dot(p.v, normal)", "/* omitted reflection half kick */\n        if (dot(p.v, normal)")
 one("M06", "SEE yield doubled", "src/models.cpp", "return yield_max * x * std::exp(1 - x);", "return 2 * yield_max * x * std::exp(1 - x);")
 one("M07", "photo cosine sign reversed", "src/sources.cpp", ": std::max(0., dot(c.outward(face), incident));", ": std::max(0., -dot(c.outward(face), incident));")
 one("M08", "inflow flux doubled", "src/sources.cpp", "stochastic_count(scale * flux", "stochastic_count(2 * scale * flux")
 one("M09", "birth full kick instead of half", "src/sources.cpp", "charge_mass, p.end_kick);", "charge_mass, remaining);")
-one("M10", "finish kick omits the field", "src/sources.cpp", "v = boris_velocity(v, field.electric.at(particles.cell(i)), physics.magnetic", "v = boris_velocity(v, {}, physics.magnetic", "verify")
+one("M10", "finish kick omits the field", "src/sources.cpp", "v = boris_velocity(v, field.electric.at(particles.cell(i)), magnetic()", "v = boris_velocity(v, {}, magnetic()", "verify")
 one("M11", "uniform rather than Lambert cosine", "src/models.cpp", "const double mu = std::sqrt(rng.uniform()), angle", "const double mu = rng.uniform(), angle")
 one("M12", "diffuse and backscatter swapped", "src/particles.cpp", "velocity = norm(hit_velocity) * cosine_direction(-1. * normal, rng);\n      else\n        velocity = -1. * hit_velocity;", "velocity = -1. * hit_velocity;\n      else\n        velocity = norm(hit_velocity) * cosine_direction(-1. * normal, rng);")
 one("M13", "constant SEE yield", "src/models.cpp", "return yield_max * x * std::exp(1 - x);", "return yield_max + 0 * x;")
@@ -117,8 +117,8 @@ one("P205", "P2 fused charge diagnostic ignores macro weight", "src/sources.cpp"
 one("P206", "P2 first-walk kick omitted for resident particles", "src/particle_kernels.cpp",
     "if (push.electric) v = boris_velocity(", "if (false) v = boris_velocity(", "verify")
 one("P207", "P2 source finalization discards the birth flight time", "src/sources.cpp",
-    "prepare_birth(p, &field, physics.magnetic, charge_mass(p), birth.remaining);",
-    "prepare_birth(p, &field, physics.magnetic, charge_mass(p), 0.);", "physics")
+    "prepare_birth(p, &field, magnetic(), charge_mass(p), birth.remaining);",
+    "prepare_birth(p, &field, magnetic(), charge_mass(p), 0.);", "physics")
 one("P208", "P2 parallel migration bucket copies the wrong particle", "src/particles.cpp",
     "chunk.migrants.emplace_back(p, face - 4);",
     "chunk.migrants.emplace_back(chunk.migrants.empty() ? p : chunk.migrants[0].first, face - 4);", "hybrid")
@@ -190,6 +190,13 @@ one("L05", "leakage into a body booked on the electrodes", "src/particles.cpp", 
 one("L06", "surface density of the output without the conducted charge", "src/surface.cpp", "result.sigma[i] += conducted[i];", ";", "conduction")
 one("L07", "conducted charge not restored", "src/state_io.cpp", 'if (field.conducted) restore("/nodes/conducted_charge", field.conducted);', "", "conduction")
 one("L08", "particle charge stays on the line between a dielectric and metal", "src/field.cpp", "      left -= charge;\n      reached[at.tag] += charge;\n      values[mesh.cells[at.cell].node[at.corner]] -= charge;\n", "", "conduction")
+one("X01", "electrodes without the external potential", "src/field.cpp", "if (tag == 0) values[node] = given[node];", "if (tag == 0) values[node] = 0;", "external")
+one("X02", "no polarization in a uniform external field", "src/field.cpp", "const auto source = epsilon(c) * known - vacuum[ci];", "const auto source = known - vacuum[ci];", "external")
+one("X03", "a uniform external field drives no current", "src/field.cpp", "if (conducted && c.material > 1) loads[ci][i] +=", "if (false) loads[ci][i] +=", "external")
+one("X04", "external potential has to go to zero far away", "src/field.cpp", "if (exterior) exterior->set_external_potential(given);", "", "external")
+one("X05", "energy outside counts the external potential", "src/exterior.cpp", "energy -= external;", "", "external")
+one("X06", "external field through a wall counts as charge of the body", "src/surface.cpp", "a[i] += c.area(f) / 3 * dot(external[ci], c.outward(f));", "a[i] += 0;", "external")
+one("X07", "uniform external field missing from the total", "src/field.cpp", "electric[c] = external_field;", "electric[c] = {0, 0, 0};", "external")
 one("S01", "barrier of the outer sheath halved", "src/outer_sheath.cpp", "options_.barrier_reflection && energy < barrier", "options_.barrier_reflection && energy < .5 * barrier", "sheath")
 one("S02", "barrier compared with the total energy", "src/particles.cpp", "const double speed = dot(hit_velocity, normal);", "const double speed = norm(hit_velocity);", "sheath")
 one("S03", "outer sheath inflow doubled", "src/sources.cpp", "stochastic_count(sheath->inflow_flux(static_cast<int>(si))", "stochastic_count(2 * sheath->inflow_flux(static_cast<int>(si))", "sheath")

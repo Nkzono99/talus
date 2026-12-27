@@ -20,7 +20,7 @@
 | [outputs.md](outputs.md) | 出力の file と量の定義、再開、起動時の警告と異常終了 |
 | [averaging.md](averaging.md) | 時間平均（表面の窓平均、場と粒子の指数平均） |
 | [python_package.md](python_package.md) | Python の解析 package と `talusx` |
-| [data_export.md](data_export.md) | 計算が進む間に、電位・表面・粒子を同じ MPI ジョブの別のプログラムへ送る |
+| [data_export.md](data_export.md) | 計算が進む間に、電位・表面・粒子を同じ MPI ジョブの別のプログラムへ送り、そのプログラムが計算した外部の電場・磁場を使う |
 
 ## 方法と確かさ
 

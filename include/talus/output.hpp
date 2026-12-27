@@ -8,6 +8,7 @@ void verify(MPI_Comm comm);
 void verify_hybrid(MPI_Comm comm);
 void verify_extensions(MPI_Comm comm, const std::string &directory);
 void verify_conduction(MPI_Comm comm, const std::string &directory);
+void verify_external(MPI_Comm comm);
 void verify_physics(MPI_Comm comm);
 void verify_shadowing(MPI_Comm comm);
 void verify_reservoirs(MPI_Comm comm, const std::string &directory);

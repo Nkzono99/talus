@@ -145,6 +145,7 @@ add_executable(talus
   src/boundary_verification.cpp
   src/case_verification.cpp
   src/conduction_verification.cpp
+  src/external_verification.cpp
   src/defect_verification.cpp
   src/extension_verification.cpp
   src/floating_verification.cpp
@@ -262,6 +263,8 @@ ps_check(extensions_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_extensions)
 ps_check(floating_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_floating)
 ps_check(conduction_serial 1 1 TRUE $<TARGET_FILE:talus> -verify_conduction)
 ps_check(conduction_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_conduction)
+ps_check(external_serial 1 1 TRUE $<TARGET_FILE:talus> -verify_external)
+ps_check(external_mpi4 4 1 TRUE $<TARGET_FILE:talus> -verify_external)
 # On several ranks PETSc solves only on request.
 ps_check(conduction_petsc_mpi2 2 1 TRUE $<TARGET_FILE:talus> -verify_conduction -shared_memory_solver false)
 ps_check(hybrid_mpi2_omp4 2 4 TRUE $<TARGET_FILE:talus> -verify_hybrid)

@@ -89,6 +89,7 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
         for (int i = 0; i < 4; ++i) if (i != f) a[i] += c.area(f) / 3;
       return a;
     });
+    const auto external = field.external_electric();
     // The unmerged consistent flux includes dielectric contact. Subtract all
     // imposed loads so a nearby dielectric sheet is not counted as body charge.
     result.body_sigma = node_sum(field, [&](std::size_t ci) {
@@ -101,6 +102,11 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
                field.plasma_load.at(ci)[i] - background_density * c.volume / 4;
         for (const auto &face : particles.surface[ci]) a[i] -= face[i];
       }
+      // Where the body meets a wall, the residual also holds what an external field brings through the wall.
+      if (!external.empty())
+        for (int f = 0; f < 4; ++f)
+          if (c.neighbor_rank[f] < 0 && c.boundary[f] > 0 && !field.options.floating.count(c.boundary[f]))
+            for (int i = 0; i < 4; ++i) if (i != f) a[i] += c.area(f) / 3 * dot(external[ci], c.outward(f));
       return a;
     }, geometry ? &geometry->stencil : nullptr);
     for (std::size_t i = 0; i < result.body_area.size(); ++i)

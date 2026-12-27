@@ -1672,6 +1672,17 @@
     "description": "verify_conduction 検証モード"
   },
   {
+    "option": "-verify_external",
+    "type": "bool",
+    "default": "false",
+    "unit": "none",
+    "key": "",
+    "physical": "",
+    "section": "verification",
+    "modes": "verification",
+    "description": "verify_external 検証モード"
+  },
+  {
     "option": "-verify_extensions",
     "type": "bool",
     "default": "false",

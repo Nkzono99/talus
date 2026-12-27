@@ -74,8 +74,13 @@ void load_particles(const RunOptions &o, ParticleSet &particles, Field &field) {
     particles.averages.reset(particles.mesh, particles.physics.species.size(), state.ema);
   }
 }
+// The fields that other programs give for the solve of a step.
+bool take_inputs(Run &run, DataExport &data_export, int step) {
+  const PhaseScope scope(Phase::output);
+  return data_export.take_inputs(run.field, run.particles, step, run.time(step), run.options.state.dt);
+}
 // The partition and the field that the first step starts from.
-void prepare_first_step(Run &run) {
+void prepare_first_step(Run &run, DataExport &data_export) {
   const auto &options = run.options;
   auto &mesh = run.mesh;
   auto &field = run.field;
@@ -90,9 +95,13 @@ void prepare_first_step(Run &run) {
   run.totals.add(balance);
   particles.deposit(field);
   if (particles.sheath) field.set_plane_potential(particles.sheath->potential());
+  const int step = options.initial_step;
+  data_export.define(mesh, step, run.time(step));
+  const bool given = take_inputs(run, data_export, step);
   // Preserve the checkpoint field exactly. Re-solving here perturbs the
   // warm-start trajectory and prevents bit-identical same-rank continuation.
   if (!options.restarted()) field.solve();
+  else if (given) field.gather(); // the checkpoint holds the potential, but not a uniform field
 }
 void announce(const Run &run, const std::string &resolution) {
   const auto &mesh = run.mesh;
@@ -222,7 +231,7 @@ void run_simulation(CaseArguments &case_args, DataExport &data_export, bool allo
   if (!options.restarted()) state.initial_charge = particles.plasma_charge() + particles.surface_charge();
   state.physics = particles.physics;
   Run run{options, mesh, field, particles, mpi_thread_level, totals};
-  prepare_first_step(run);
+  prepare_first_step(run, data_export);
   const auto resolution =
       numerical_report(mesh, particles.physics, state.dt, (options.steps - options.initial_step) * state.dt) +
       conduction_report(field);
@@ -235,7 +244,6 @@ void run_simulation(CaseArguments &case_args, DataExport &data_export, bool allo
   LoadBalancer balancer(options.balance);
   if (mesh.rank == 0) announce(run, resolution);
   logs.balance(options.initial_step, run.totals.initial_balance);
-  data_export.define(mesh);
 
   const CoreWaker waker;
   MPI_Barrier(mesh.comm); // rank 0 has written files: waiting for that is not work of the other ranks
@@ -266,6 +274,7 @@ void run_simulation(CaseArguments &case_args, DataExport &data_export, bool allo
       const double step_start = MPI_Wtime();
       move_particles(run, step, now);
       reduce_last();
+      take_inputs(run, data_export, step);
       solve_and_sample(run, balancer, logs, step, now);
       if (particles.unfinished && (written || data_export.needs_velocities(step))) particles.finish_step_share(field);
       now.seconds.advance = seconds_since(step_start);

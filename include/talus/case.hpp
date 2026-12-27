@@ -23,6 +23,8 @@ struct CaseConfig {
   RawMesh make_mesh(bool validate_only=false) const;
   // The slab mesh fills the unit cube, and its boundaries are given. Takes the options of the run.
   void require_unit_box(const std::map<std::string,std::string> &options) const;
+  // Fields that [export] cannot give to this run. Field refuses them too, also after a restart.
+  void require_external_fields(const std::map<std::string,std::string> &options) const;
   void select_mesh(bool external_override=false);
   void write_resolved(const std::string &output, const std::map<std::string,std::string> &final,
                       const std::map<std::string,std::string> &origins) const;

@@ -34,12 +34,12 @@ void push_scalar(const Push &push, std::size_t first, int count, PushedBlock &ou
     const double charge_mass = species.charge / species.mass, weight = p.weight[first + i];
     const auto electric = push.electric ? (*push.electric)[cell] : V3{}, x = p.position(first + i);
     auto v = p.velocity(first + i);
-    if (push.closes) v = boris_velocity(v, electric, push.physics.magnetic, charge_mass, p.kick_of(tag));
+    if (push.closes) v = boris_velocity(v, electric, push.magnetic, charge_mass, p.kick_of(tag));
     const double square = dot(v, v);
     require(is_finite(square), "Nonfinite particle velocity");
     sum[0] += weight * species.charge;
     sum[1] += .5 * species.mass * weight * square;
-    if (push.electric) v = boris_velocity(v, electric, push.physics.magnetic, charge_mass, .5 * push.dt);
+    if (push.electric) v = boris_velocity(v, electric, push.magnetic, charge_mass, .5 * push.dt);
     for (int d = 0; d < 3; ++d) {
       out.x[d][i] = x[d];
       out.v[d][i] = v[d];
@@ -89,9 +89,9 @@ void KickTable::set(int i, double charge_mass, double dt, const V3 &magnetic) {
   }
 }
 Push::Push(const ParticleSet &set, const std::vector<V3> *field, double step, bool close, int *count)
-    : mesh(set.mesh), particles(set.particles), physics(set.physics), electric(field), dt(step), closes(close),
-      crossings(count), vector(vector_kernels() && physics.species.size() <= 8),
-      rotates(dot(physics.magnetic, physics.magnetic) != 0) {
+    : mesh(set.mesh), particles(set.particles), physics(set.physics), electric(field), magnetic(set.magnetic()), dt(step),
+      closes(close), crossings(count), vector(vector_kernels() && physics.species.size() <= 8),
+      rotates(dot(magnetic, magnetic) != 0) {
   if (!vector) return;
   for (int d = 0; d < 3; ++d) extent = std::max({extent, std::abs(mesh.lower[d]), std::abs(mesh.upper[d])});
   extent *= 1 + 1e-6; // a particle may lie outside its cell by the walk tolerance
@@ -100,8 +100,8 @@ Push::Push(const ParticleSet &set, const std::vector<V3> *field, double step, bo
     charge_mass[k] = s.charge / s.mass;
     charge[k] = s.charge;
     half_mass[k] = .5 * s.mass;
-    closing.set(static_cast<int>(k), charge_mass[k], particles.end_kick, physics.magnetic);
-    opening.set(static_cast<int>(k), charge_mass[k], .5 * dt, physics.magnetic);
+    closing.set(static_cast<int>(k), charge_mass[k], particles.end_kick, magnetic);
+    opening.set(static_cast<int>(k), charge_mass[k], .5 * dt, magnetic);
   }
 }
 
@@ -434,7 +434,7 @@ TALUS_VECTOR KickLanes own_kicks(__m512i word, const Push &push) {
   _mm512_store_si512(tag, word);
   KickTable table;
   for (int j = 0; j < 8; ++j)
-    table.set(j, push.charge_mass[ParticleStore::species_of(tag[j])], push.particles.kick_of(tag[j]), push.physics.magnetic);
+    table.set(j, push.charge_mass[ParticleStore::species_of(tag[j])], push.particles.kick_of(tag[j]), push.magnetic);
   return by_species(_mm512_setr_epi64(0, 1, 2, 3, 4, 5, 6, 7), table, push.rotates);
 }
 TALUS_VECTOR inline void add_cross(const __m512d *a, const __m512d *b, const __m512d *to, __m512d *out) {
