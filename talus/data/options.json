@@ -2750,6 +2750,17 @@
     "description": "ケース単位・優先順位・タグ・unknown key の検証"
   },
   {
+    "option": "-shared_memory_solver",
+    "type": "bool",
+    "default": "true",
+    "unit": "none",
+    "key": "solver.shared_memory",
+    "physical": "",
+    "section": "solver",
+    "modes": "CG + GAMG, several ranks",
+    "description": "複数の rank では、PETSc の CG + GAMG の代わりに、1 ノードの rank が共有メモリの上で解く組込の CG + 多重格子を使う"
+  },
+  {
     "option": "-direct_max_dofs",
     "type": "int",
     "default": "0",

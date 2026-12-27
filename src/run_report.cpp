@@ -239,7 +239,8 @@ void write_run_config(const Run &run, const CaseArguments &case_args, const std:
          << "\nbalance_particle_weight=" << o.balance.particle_weight
          << "\nbalance_walk_weight=" << o.balance.walk_weight << "\nbalance_threshold=" << o.balance.threshold
          << "\nhalo_layers=" << mesh.halo_layers << "\nbalance_min_improvement=" << o.balance.min_improvement
-         << "\nparticle_sort_every=" << o.particle_sort_every << "\nparticle_kernels=" << kernel_name() << '\n'
+         << "\nparticle_sort_every=" << o.particle_sort_every << "\nparticle_kernels=" << kernel_name()
+         << "\npoisson_solver=" << run.field.solver_name() << '\n'
          << resolution;
   config.close();
   require(bool(config), "Run configuration write failed");

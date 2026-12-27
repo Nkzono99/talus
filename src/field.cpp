@@ -195,7 +195,7 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
   }
   PetscInt start, end;
   PS_PETSC(VecGetOwnershipRange(algebra_phi, &start, &end));
-  std::vector<PetscReal> coordinates;
+  static_assert(sizeof(V3) == 3 * sizeof(PetscReal), "PCSetCoordinates reads the points as numbers");
   for (std::size_t i = 0; i < mesh.field_nodes.size(); ++i) {
     const auto &node = mesh.field_nodes[i];
     if (const auto body = floating_node_tags.find(node.gid); body != floating_node_tags.end())
@@ -203,8 +203,7 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
     if (std::binary_search(removed_nodes.begin(), removed_nodes.end(), node.gid)) continue;
     const auto gid = dof(node.gid);
     require(gid >= start && gid < end, "Invalid reduced node ownership");
-    for (double x : node.x)
-      coordinates.push_back(x);
+    solver_points.push_back(node.x);
     const auto reservoir = reservoir_nodes.find(node.gid);
     if (node.boundary == 10 || node.boundary == 11 || reservoir != reservoir_nodes.end()) {
       double value = bc ? bc(node) : 0.;
@@ -220,8 +219,7 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
       PS_PETSC(VecSetValue(boundary_values, gid, value, INSERT_VALUES));
     }
   }
-  require(coordinates.size() == static_cast<std::size_t>(3 * algebra_owned),
-          "Invalid node ownership");
+  require(solver_points.size() == static_cast<std::size_t>(algebra_owned), "Invalid node ownership");
   PS_PETSC(VecAssemblyBegin(boundary_values));
   PS_PETSC(VecAssemblyEnd(boundary_values));
   PS_PETSC(MatMult(stiffness, boundary_values, lift));
@@ -315,7 +313,7 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
   PC pc;
   PS_PETSC(KSPGetPC(ksp, &pc));
   PS_PETSC(PCSetType(pc, PCGAMG));
-  PS_PETSC(PCSetCoordinates(pc, 3, algebra_owned, coordinates.data()));
+  PS_PETSC(PCSetCoordinates(pc, 3, algebra_owned, reinterpret_cast<PetscReal *>(solver_points.data())));
   PS_PETSC(KSPSetFromOptions(ksp));
   PetscInt direct_max_dofs=0;
   PS_PETSC(ps::OptionsGetInt(nullptr,nullptr,"-direct_max_dofs",&direct_max_dofs,nullptr));
@@ -574,12 +572,33 @@ std::vector<double> Field::local_values(Vec nodal) const {
   return result;
 }
 void Field::setup_solver() {
-  if (exterior)
+  if (solver_ready) return;
+  solver_ready = true;
+  const auto points = std::move(solver_points);
+  if (exterior) {
     exterior->setup_solver();
+    return;
+  }
+  PetscBool shared = PETSC_TRUE, cg, gamg;
+  PS_PETSC(ps::OptionsGetBool(nullptr, nullptr, "-shared_memory_solver", &shared, nullptr));
+  PC pc;
+  PS_PETSC(KSPGetPC(ksp, &pc));
+  PS_PETSC(PetscObjectTypeCompare(reinterpret_cast<PetscObject>(ksp), KSPCG, &cg));
+  PS_PETSC(PetscObjectTypeCompare(reinterpret_cast<PetscObject>(pc), PCGAMG, &gamg));
+  if (mesh.size > 1 && shared && cg && gamg && !singular)
+    node_solver = std::make_unique<NodeSolver>(system, preconditioner ? preconditioner : system, points);
   else
     PS_PETSC(KSPSetUp(ksp));
 }
+std::string Field::solver_name() const {
+  if (!node_solver) return "petsc";
+  std::string name = "shared_memory ranks=" + std::to_string(node_solver->ranks()) + " rows=";
+  for (std::size_t i = 0; i < node_solver->sizes().size(); ++i)
+    name += (i ? "," : "") + std::to_string(node_solver->sizes()[i]);
+  return name;
+}
 void Field::solve() {
+  setup_solver();
   const PhaseScope scope(Phase::poisson);
   if (prolongation) {
     PS_PETSC(MatMultTranspose(prolongation, load, rhs));
@@ -623,19 +642,32 @@ void Field::solve() {
               "-neutralizing_background to add uniform compensating charge");
     PS_PETSC(MatNullSpaceRemove(nullspace, rhs));
   }
-  PS_PETSC(KSPSolve(ksp, rhs, algebra_phi));
-  if (singular)
-    PS_PETSC(MatNullSpaceRemove(nullspace, algebra_phi));
-  PS_PETSC(KSPGetIterationNumber(ksp, &iterations));
-  Vec residual;
-  PS_PETSC(VecDuplicate(rhs, &residual));
-  PS_PETSC(MatMult(system, algebra_phi, residual));
-  PS_PETSC(VecAXPY(residual, -1., rhs));
   double nr, nb;
-  PS_PETSC(VecNorm(residual, NORM_2, &nr));
-  PS_PETSC(VecNorm(rhs, NORM_2, &nb));
+  if (node_solver) {
+    PetscReal relative, absolute;
+    PetscInt most;
+    PetscBool guess;
+    PS_PETSC(KSPGetTolerances(ksp, &relative, &absolute, nullptr, &most));
+    PS_PETSC(KSPGetInitialGuessNonzero(ksp, &guess));
+    if (!guess) PS_PETSC(VecSet(algebra_phi, 0));
+    const auto report = node_solver->solve(rhs, algebra_phi, {relative, absolute, static_cast<int>(most)});
+    iterations = report.iterations;
+    nr = report.residual;
+    nb = report.load;
+  } else {
+    PS_PETSC(KSPSolve(ksp, rhs, algebra_phi));
+    if (singular)
+      PS_PETSC(MatNullSpaceRemove(nullspace, algebra_phi));
+    PS_PETSC(KSPGetIterationNumber(ksp, &iterations));
+    Vec residual;
+    PS_PETSC(VecDuplicate(rhs, &residual));
+    PS_PETSC(MatMult(system, algebra_phi, residual));
+    PS_PETSC(VecAXPY(residual, -1., rhs));
+    PS_PETSC(VecNorm(residual, NORM_2, &nr));
+    PS_PETSC(VecNorm(rhs, NORM_2, &nb));
+    PS_PETSC(VecDestroy(&residual));
+  }
   relative_residual = nr / std::max(nb, 1e-30);
-  PS_PETSC(VecDestroy(&residual));
   require(is_finite(nr) && is_finite(nb) && is_finite(relative_residual),
           "Nonfinite Poisson residual");
   if (prolongation) PS_PETSC(MatMult(prolongation, algebra_phi, phi));

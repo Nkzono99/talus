@@ -260,6 +260,7 @@
 | -exterior_pc_gamg_threshold | solver.exterior.pc_gamg_threshold | real | PETSc default | none | PETSc KSP | FEM-BEM 外部結合: GAMG 接続閾値 |
 | -exterior_ksp_gmres_restart | solver.exterior.ksp_gmres_restart | int | 200 | none | PETSc KSP | FEM-BEM 外部結合: GMRES restart 長 |
 | — | solver.petsc | table | {} | none | case | PETSc の任意オプション（先頭 dash なし、scalar 値） |
+| -shared_memory_solver | solver.shared_memory | bool | true | none | CG + GAMG, several ranks | 複数の rank では、PETSc の CG + GAMG の代わりに、1 ノードの rank が共有メモリの上で解く組込の CG + 多重格子を使う |
 | -direct_max_dofs | solver.direct_max_dofs | int | 0 | none | Poisson LU/Cholesky | 直接法を許可する自由度上限（0 は無制限） |
 
 ## normalization

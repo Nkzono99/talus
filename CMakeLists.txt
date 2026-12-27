@@ -57,6 +57,9 @@ add_library(talus_core
   src/log_files.cpp
   src/mesh.cpp
   src/models.cpp
+  src/multigrid.cpp
+  src/node_solver.cpp
+  src/node_team.cpp
   src/options.cpp
   src/outer_sheath.cpp
   src/output.cpp
@@ -66,6 +69,7 @@ add_library(talus_core
   src/shadow.cpp
   src/slab_geometry.cpp
   src/sources.cpp
+  src/sparse_kernels.cpp
   src/state_file.cpp
   src/state_io.cpp
   src/surface.cpp
@@ -143,10 +147,11 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
 endif()
 # The vector kernels must round like the scalar code they replace. The loop vectorizer
 # has to leave them alone: icpx 2023.2 turned their row loads into gathers, at half the speed.
+set(_kernels src/particle_kernels.cpp src/sparse_kernels.cpp)
 if(CMAKE_CXX_COMPILER_ID MATCHES "IntelLLVM|Clang")
-  set_source_files_properties(src/particle_kernels.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fno-vectorize;-fno-slp-vectorize")
+  set_source_files_properties(${_kernels} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fno-vectorize;-fno-slp-vectorize")
 elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-  set_source_files_properties(src/particle_kernels.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fno-tree-vectorize")
+  set_source_files_properties(${_kernels} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fno-tree-vectorize")
 endif()
 if(TALUS_XHOST)
   if(NOT CMAKE_CXX_COMPILER_ID MATCHES "^Intel")
@@ -192,6 +197,11 @@ endif()
 add_executable(log_files_test tests/log_files_test.cpp)
 target_link_libraries(log_files_test PRIVATE talus_core)
 ps_check(log_files_test 1 1 FALSE $<TARGET_FILE:log_files_test>)
+add_executable(node_solver_test tests/node_solver_test.cpp)
+target_link_libraries(node_solver_test PRIVATE talus_core)
+foreach(ranks 1 2 4 7)
+  ps_check(node_solver_rank${ranks} ${ranks} 1 TRUE $<TARGET_FILE:node_solver_test>)
+endforeach()
 # Explicit two-rank stress harness; never allocate millions of records in CTest.
 add_executable(particle_transfer_test EXCLUDE_FROM_ALL tests/particle_transfer_test.cpp)
 target_link_libraries(particle_transfer_test PRIVATE talus_core)

@@ -1,5 +1,6 @@
 #pragma once
 #include "mesh.hpp"
+#include "node_solver.hpp"
 #include <functional>
 #include <memory>
 
@@ -32,6 +33,8 @@ public:
   MatNullSpace nullspace = nullptr;
   VecScatter scatter = nullptr;
   KSP ksp = nullptr;
+  // Solves in place of ksp when several ranks would run the default conjugate gradients with GAMG.
+  std::unique_ptr<NodeSolver> node_solver;
   // Geometric vectors remain unmerged for output and consistent nodal fluxes.
   // P expands one algebraic unknown per conductor to its geometric nodes.
   Mat prolongation = nullptr;
@@ -72,8 +75,9 @@ public:
   // Sum elements in cell order at each owned/ghost node, without atomics.
   void add_cell_loads(const std::vector<std::array<double, 4>> &loads);
   void assemble_load();
-  void setup_solver();
+  void setup_solver(); // collective; the first solve does it at the latest
   void solve();
+  std::string solver_name() const;
   // Rebind the local gather after repartition, retaining matrix, KSP and global phi.
   void refresh_mesh();
   void gather();
@@ -98,6 +102,8 @@ public:
   // solve: the charge next to the plane is included, so no extrapolation is needed. Collective.
   double plane_flux() const;
 private:
+  bool solver_ready = false;
+  std::vector<V3> solver_points; // of the owned rows, until the solver is ready
   // The part of Cell that the electric field and its energy need in every step.
   struct GradientCell {
     std::array<int, 4> node{};
