@@ -29,7 +29,7 @@ LoadStats load_stats(const Mesh &, const ParticleSet &, const BalanceOptions &);
 // Collective; only call between two steps, with no flight under way. The closing kick may still be due.
 // Global field DOFs stay on their original ranks; cells/particles/surface loads move.
 // seconds: the time that this rank worked with its present cells, or zero on all ranks to go by the
-// estimated work alone. The estimate then tells how the time spreads over the cells of the rank.
+// estimated work alone. What particles.cell_seconds does not hold of it spreads over the cells like the estimate.
 BalanceResult rebalance(Mesh &, ParticleSet &, Field &, const BalanceOptions &,
                         bool initial = false, double seconds = 0);
 // Decides during a run whether the cells move, as BalanceOptions say.
@@ -42,6 +42,7 @@ private:
   static constexpr double most_patience = 64;
   const BalanceOptions options;
   double worked = 0; // phase_clock().work() at the last check
+  bool timing = false; // the cells have been timed since then
   // The excess is what the busiest rank worked longer than the average one, as a share of the average.
   double lost = 0;     // seconds of excess since the last attempt to move cells
   double price = 0;    // seconds that this attempt took

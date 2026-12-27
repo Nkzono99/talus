@@ -491,6 +491,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     else
       handle(p, face, retry);
   };
+  const bool timed = !cell_seconds.empty();
   // The particles at rest: the closing kick of the last step, the first one of this step, the way through the
   // mesh and the deposition, while a particle is in the cache. Those that stay close up in their order;
   // migrants are queued, and only the sparse surface events are left for the ordered serial handler.
@@ -512,6 +513,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     auto *sampled = load && moments ? moments->data() : nullptr;
     clock.enter(Phase::trace);
     parallel_for(chunks.size(), [&](std::size_t c) {
+      double since = clock_seconds();
       auto &chunk = chunks[c];
       auto &[begin, end] = chunk.kept;
       begin = end = std::min(size, blocks * c / chunks.size() * sum_block);
@@ -520,6 +522,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       Flight p;
       for (auto from = begin; from < stop_at; from += flight_block) {
         const int count = static_cast<int>(std::min<std::size_t>(flight_block, stop_at - from));
+        const int middle = particles.cell(from + count / 2);
         push_particles(push, from, count, block, sums[from / sum_block]);
         for (int s = 0; s < block.stopped; ++s) {
           const auto &stop = block.stops[s];
@@ -559,6 +562,12 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
           else chunk.migrants.emplace_back(p, face - 4);
         }
         end += settle_particles(block, count, particles, end, load, sampled, physics.species.size());
+        if (!timed) continue;
+        // One reading of the clock and one cell for the block: more of them would cost more than they tell.
+        const double now = clock_seconds(), share = (now - since) / chunks.size();
+#pragma omp atomic
+        cell_seconds[middle] += share;
+        since = now;
       }
     }, 0);
     clock.enter(Phase::route);
@@ -650,10 +659,18 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     if (loaded) add_deposit(*loaded, deposited, moments);
     deposited = particles.size();
   };
+  std::vector<int> busy; // the cells that share the time of the births and of the hits
+  const double since = clock_seconds();
+  if (timed)
+    for (const auto &p : born) busy.push_back(p.cell);
   trace(born, events);
   born.clear();
+  if (timed)
+    for (const auto &event : events) busy.push_back(event.particle.cell);
   for (const auto &event : events) route(event.particle, event.face, active);
   settle();
+  const double share = (clock_seconds() - since) / std::max<std::size_t>(1, busy.size());
+  for (const int cell : busy) cell_seconds.at(cell) += share;
   if (mesh.size > 1) {
     clock.enter(Phase::exchange);
     outgoing.start();

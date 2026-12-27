@@ -296,6 +296,80 @@ void particle_passes(MPI_Comm comm) {
         "fused final charge/kinetic diagnostics match independent particle sums", comm);
   if (!mesh.rank) std::cout << "PASS fused_particle_passes\n";
 }
+// Which cells get the time that the sources, the flights and the hits take, for the load balance.
+void cell_times(MPI_Comm comm) {
+  auto mesh = distribute_slab(6, 0, 1, false, comm);
+  Field field(mesh);
+  Physics model;
+  Species electron;
+  electron.name = "electron"; electron.ppc = 0; electron.macro_weight = 1e-4;
+  electron.inflow_tags = {11}; electron.drift = {0, 0, -.7};
+  model.species = {electron};
+  ParticleSet p(mesh);
+  p.configure(model);
+  const auto count = mesh.cells.size();
+  std::vector<int> births(count), top(count), bottom(count);
+  std::vector<double> height(count);
+  const auto occupied = [&](std::size_t c) { return height[c] > .3 && height[c] < .6; };
+  for (std::size_t c = 0; c < count; ++c) {
+    const auto &cell = mesh.cells[c];
+    for (const int tag : cell.boundary) {
+      if (tag == 11) top[c] = 1;
+      if (tag == 10) bottom[c] = 1;
+    }
+    height[c] = cell.center()[2];
+    if (occupied(c))
+      for (int i = 0; i < 400; ++i)
+        p.particles.push_back(p.create_particle(static_cast<int>(c), 0, cell.center(), {}, .01));
+  }
+  const auto booked = [&](const std::function<bool(std::size_t, double)> &right) {
+    bool all = p.cell_seconds.size() == count;
+    for (std::size_t c = 0; all && c < count; ++c) all = right(c, p.cell_seconds[c]);
+    return all;
+  };
+  const auto total = [&]() { return std::accumulate(p.cell_seconds.begin(), p.cell_seconds.end(), 0.); };
+  p.inject_sources(field, .1, 1);
+  check(p.cell_seconds.empty(), "cells are timed although nobody wants to know", comm);
+  p.born.clear();
+  p.cell_seconds.assign(count, 0.);
+  double start = clock_seconds();
+  p.inject_sources(field, .1, 2);
+  for (const auto &birth : p.born) ++births[birth.cell];
+  std::array<double, 2> rate{1e9, 0}; // the least and the most time for a face or half a birth
+  for (std::size_t c = 0; c < count; ++c)
+    if (top[c]) {
+      const double share = p.cell_seconds.at(c) / (1 + 2 * births[c]);
+      rate = {std::min(rate[0], share), std::max(rate[1], share)};
+    }
+  check(booked([&](std::size_t c, double seconds) { return (seconds > 0) == (top[c] == 1); }) &&
+            rate[1] < 1.001 * rate[0] + 1e-15 && total() <= clock_seconds() - start,
+        "time of the sources by cell", comm);
+  check(global_sum(static_cast<double>(p.born.size()), comm) > 100, "no births to time", comm);
+  // The others stay where they are, and the births do not get to the cells below.
+  p.cell_seconds.assign(count, 0.);
+  start = clock_seconds();
+  p.drift(.1);
+  check(booked([&](std::size_t c, double seconds) { return births[c] ? seconds > 0 : seconds == 0 || height[c] > .3; }) &&
+            total() <= clock_seconds() - start,
+        "time of the births by cell", comm);
+  double seconds = 0;
+  int residents = 0;
+  for (std::size_t c = 0; c < count; ++c)
+    if (occupied(c)) {
+      seconds += p.cell_seconds[c];
+      ++residents;
+    }
+  check((seconds > 0) == (residents > 0), "time of the flights by cell", comm);
+  // Everything falls to the bottom. Only hits happen in the cells there.
+  p.particles.modify([](Particle &a) { a.v = {0, 0, -20}; });
+  p.cell_seconds.assign(count, 0.);
+  p.drift(.1);
+  seconds = 0;
+  for (std::size_t c = 0; c < count; ++c) seconds += bottom[c] * p.cell_seconds[c];
+  check(global_sum(seconds, comm) > 0 && global_sum(static_cast<double>(p.electrode_hits), comm) > 100,
+        "time of the hits by cell", comm);
+  if (!mesh.rank) std::cout << "PASS cell_times\n";
+}
 } // namespace
 void verify_hybrid(MPI_Comm comm) {
   int rank;
@@ -338,6 +412,7 @@ void verify_hybrid(MPI_Comm comm) {
   emission_order(comm);
   source_order(comm);
   particle_passes(comm);
+  cell_times(comm);
   if (!rank)
     std::cout << "HYBRID VERIFICATIONS PASSED threads=" << active << '\n';
 }

@@ -75,6 +75,7 @@ void ParticleSet::configure(Physics model) {
 }
 void ParticleSet::refresh_mesh() {
   require(mesh.cells.size() <= std::size_t{1} << ParticleStore::cell_bits, "Too many cells on one rank");
+  cell_seconds.clear();
   inflow.clear();
   source_faces.clear();
   source_flux.clear();
@@ -235,6 +236,7 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
     SurfaceEvent kind;
     double charge = 0, energy = 0;
   };
+  const double began = clock_seconds();
   const auto ns = inflow.size();
   std::vector<std::vector<Birth>> births(source_faces.size());
   // Only face-local samples are produced by workers. Streams are keyed by
@@ -335,6 +337,11 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
       }
     }
   }
+  if (cell_seconds.empty() || source_faces.empty()) return;
+  // A face takes one share of the time, and each birth two.
+  const double share = (clock_seconds() - began) / (source_faces.size() + 2. * (offsets.back() - offsets.front()));
+  for (std::size_t i = 0; i < source_faces.size(); ++i)
+    cell_seconds[source_faces[i].cell] += share * (1 + 2. * births[i].size());
 }
 void ParticleSet::advance_and_deposit(Field &field, double dt, std::uint64_t step, std::vector<double> *moments) {
   begin_deposit(field, moments);

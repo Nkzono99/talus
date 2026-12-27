@@ -1,5 +1,6 @@
 #pragma once
 #include "types.hpp"
+#include <chrono>
 #include <exception>
 #include <fstream>
 #include <signal.h>
@@ -19,6 +20,10 @@ inline int thread_count() {
 #else
   return 1;
 #endif
+}
+// Since some moment in the past. Any thread may ask, other than for MPI_Wtime.
+inline double clock_seconds() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 // MPI, PETSc and HDF5 calls stay on the initial thread. Worker failures are
 // rethrown there instead of escaping an OpenMP region (which would terminate).

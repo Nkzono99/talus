@@ -783,16 +783,21 @@ void measured_balance(MPI_Comm comm) {
   };
   phase_clock().seconds.fill(0);
   LoadBalancer balancer(options);
-  check(!per_cell(balancer, 10, 10).changed && !per_cell(balancer, 10, 10.4).changed, "cells move without need", comm);
+  // Cells move only after some steps that have timed each of them.
+  const auto timed = [&]() { return !p.cell_seconds.empty() && p.cell_seconds.size() == m.cells.size(); };
+  check(!per_cell(balancer, 10, 10).changed && !per_cell(balancer, 10, 10.4).changed && p.cell_seconds.empty(),
+        "cells move without need", comm);
+  check(!per_cell(balancer, 10, 40).changed && timed(), "cells move before they have been timed", comm);
   auto result = per_cell(balancer, 10, 40);
   check(result.changed && result.before.work_imbalance > 1.3 && result.after.work_imbalance < 1.05,
         "a rank keeps the cells that take it long", comm);
-  check(!after(balancer, 1000).changed, "cells move without need", comm);
+  check(!after(balancer, 1000).changed && p.cell_seconds.empty(), "cells move without need", comm);
   result = per_cell(balancer, 1e-9, 1e-9);
   check(!result.changed && result.before.work_imbalance > 1.07, "a move costs more than it saves", comm);
   result = per_cell(balancer, 10, 40);
   check(!result.changed && result.before.work_imbalance < 1.05, "the move did not even out the times", comm);
-  check(per_cell(balancer, 10, 10).changed && load_stats(m, p, options).work_imbalance < 1.05,
+  check(!per_cell(balancer, 10, 10).changed && per_cell(balancer, 10, 10).changed &&
+            load_stats(m, p, options).work_imbalance < 1.05,
         "cells that are no longer heavy stay where they are", comm);
   // The last rank works longer than the others whatever it has to do. A move that does not help doubles
   // the time that must be lost before the next one.
@@ -801,6 +806,7 @@ void measured_balance(MPI_Comm comm) {
   const auto slow_last = [&](double lost) {
     return after(another, 4 * lost + (m.rank == m.size - 1 ? lost * m.size / (m.size - 1) : 0));
   };
+  slow_last(1);
   result = slow_last(1);
   check(result.changed, "a slow rank keeps its cells", comm);
   const auto checks_until_move = [&]() {
@@ -815,6 +821,20 @@ void measured_balance(MPI_Comm comm) {
   for (const int prices : {2, 4, 8, 16, 32, 64, 64})
     check(checks_until_move() == prices * 4 / 3 + 1, "the wait after a useless move is wrong", comm);
   check(!after(another, 1).changed && checks_until_move() == 32 * 4 / 3 + 1, "the wait after a useful move is wrong", comm);
+  // Within a rank the times of the cells count, where they are known, and the estimate for the rest.
+  rebalance(m, p, f, options, true);
+  const auto taken = [&](const Cell &c) { return c.order < .9 * m.global_cells ? 1. : 10.; };
+  const auto work = [&]() {
+    double sum = .5 * m.cells.size(); // this part is not known by cell
+    for (const auto &c : m.cells) sum += taken(c);
+    return sum;
+  };
+  p.cell_seconds.clear();
+  for (const auto &c : m.cells) p.cell_seconds.push_back(taken(c));
+  result = rebalance(m, p, f, options, false, work());
+  check(result.changed && result.after.work_imbalance < 1.05 && p.cell_seconds.empty() &&
+            global_max(work(), comm) < 1.05 * global_sum(work(), comm) / m.size,
+        "the cells that take long do not decide", comm);
   // The estimate alone decides.
   rebalance(m, p, f, options, true);
   options.measured = false;

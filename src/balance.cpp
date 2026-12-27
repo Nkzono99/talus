@@ -110,20 +110,23 @@ BalanceResult LoadBalancer::check(Mesh &mesh, ParticleSet &particles, Field &fie
   worked = total;
   BalanceResult result;
   result.before = result.after = collect_loads(mesh, seconds, particles.particles.size());
-  const double excess = result.before.work_imbalance - 1;
+  const double excess = result.before.work_imbalance - 1, loss = excess * result.before.total_work / mesh.size;
   if (tried_at > 0) { // the last attempt helped if it took away half of the excess
     patience = excess < .5 * tried_at ? std::max(1., patience / 2) : std::min(most_patience, 2 * patience);
     tried_at = 0;
   }
-  lost += excess * result.before.total_work / mesh.size;
-  if (result.before.work_imbalance < options.threshold || lost <= patience * price) {
+  lost += loss;
+  const bool uneven = result.before.work_imbalance >= options.threshold;
+  if (uneven && timing && lost > patience * price) {
+    result = rebalance(mesh, particles, field, options, false, seconds);
+    price = result.seconds;
+    tried_at = excess;
+    lost = 0;
+  } else
     result.seconds = MPI_Wtime() - start;
-    return result;
-  }
-  result = rebalance(mesh, particles, field, options, false, seconds);
-  price = result.seconds;
-  tried_at = excess;
-  lost = 0;
+  // Only the steps before a check that may move cells time each of them.
+  timing = uneven && lost + loss > patience * price;
+  particles.cell_seconds.assign(timing ? mesh.cells.size() : 0, 0.);
   return result;
 }
 
@@ -134,10 +137,8 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   require(&particles.mesh == &mesh && &field.mesh == &mesh, "Mismatched mesh in rebalance");
   BalanceResult result;
   const double start = MPI_Wtime();
-  const double estimate = estimated_work(mesh, particles, options);
-  // What this rank spends on a unit of the estimated work.
-  const double rate = seconds > 0 ? seconds / estimate : 1;
-  result.before = result.after = collect_loads(mesh, rate * estimate, particles.particles.size());
+  const double estimate = estimated_work(mesh, particles, options), work = seconds > 0 ? seconds : estimate;
+  result.before = result.after = collect_loads(mesh, work, particles.particles.size());
   require(is_finite(result.before.total_work) && result.before.total_work > 0, "Nonfinite balance cost");
   const auto finish = [&]() {
     result.seconds = global_max(MPI_Wtime() - start, mesh.comm);
@@ -148,7 +149,11 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   require(mesh.cells.size() == static_cast<std::size_t>(mesh.cell_offsets[mesh.rank + 1] -
                                                         mesh.cell_offsets[mesh.rank]),
           "Invalid local Morton interval");
-  std::vector<double> weights(mesh.cells.size(), rate * options.cell_weight);
+  // What each cell is known to have taken, and the rest of the work of this rank as the estimate spreads it.
+  auto weights = seconds > 0 ? particles.cell_seconds : std::vector<double>();
+  const double rate = std::max(0., work - std::accumulate(weights.begin(), weights.end(), 0.)) / estimate;
+  weights.resize(mesh.cells.size());
+  for (auto &w : weights) w += rate * options.cell_weight;
   for (std::size_t i = 0; i < particles.particles.size(); ++i)
     weights.at(particles.particles.cell(i)) += rate * options.particle_weight;
   for (std::size_t i = 0; i < particles.crossings.size(); ++i)
