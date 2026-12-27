@@ -363,6 +363,8 @@ void Field::refresh_mesh() {
           require(mesh.cells[c].material == 1, "Only plasma may touch a plane with a variable potential");
           plane_entries.push_back(4 * c + i);
         }
+  gradient_cells.clear();
+  for (const auto &c : mesh.cells) gradient_cells.push_back({c.node, c.grad, .5 * epsilon(c) * c.volume});
   electric.resize(mesh.cells.size());
   potential.resize(mesh.nodes.size());
   contacts.clear();
@@ -677,30 +679,41 @@ void Field::gather() {
   if (!floating_dof.empty()) {
     PetscInt first, last;
     PS_PETSC(VecGetOwnershipRange(algebra_phi, &first, &last));
+    std::vector<double> values;
     for (const auto &body : floating_dof) {
-      double value = 0;
+      values.push_back(0);
       if (body.second >= first && body.second < last)
-        PS_PETSC(VecGetValues(algebra_phi, 1, &body.second, &value));
-      floating_potential[body.first] = global_sum(value, mesh.comm);
+        PS_PETSC(VecGetValues(algebra_phi, 1, &body.second, &values.back()));
     }
+    MPI_Allreduce(MPI_IN_PLACE, values.data(), mpi_count(values.size()), MPI_DOUBLE, MPI_SUM, mesh.comm);
+    auto next = values.begin();
+    for (const auto &body : floating_dof) floating_potential[body.first] = *next++;
   }
   parallel_for(mesh.cells.size(), [&](std::size_t c) {
     electric[c] = {0, 0, 0};
-    const auto &cell = mesh.cells[c];
+    const auto &cell = gradient_cells[c];
     for (int i = 0; i < 4; ++i)
       electric[c] = electric[c] - potential[cell.node[i]] * cell.grad[i];
   });
 }
-double Field::energy() const {
+double Field::energy_share() const {
   double u = 0;
-  for (std::size_t i = 0; i < mesh.cells.size(); ++i)
-    u += .5 * epsilon(mesh.cells[i]) * mesh.cells[i].volume * dot(electric[i], electric[i]);
-  return global_sum(u, mesh.comm) + (exterior ? exterior->energy(algebra_phi) : 0);
+  for (std::size_t i = 0; i < gradient_cells.size(); ++i)
+    u += gradient_cells[i].energy_weight * dot(electric[i], electric[i]);
+  return u;
 }
-double Field::load_sum() const {
-  PetscScalar q;
-  PS_PETSC(VecSum(load, &q));
-  for (const auto &body : floating_charge) q += body.second;
+double Field::exterior_energy() const { return exterior ? exterior->energy(algebra_phi) : 0; }
+double Field::energy() const { return global_sum(energy_share(), mesh.comm) + exterior_energy(); }
+double Field::load_share() const {
+  const PetscScalar *values;
+  PetscInt count;
+  PS_PETSC(VecGetLocalSize(load, &count));
+  PS_PETSC(VecGetArrayRead(load, &values));
+  double q = std::accumulate(values, values + count, 0.);
+  PS_PETSC(VecRestoreArrayRead(load, &values));
+  if (mesh.rank == 0) // every rank knows the charge of the bodies
+    for (const auto &body : floating_charge) q += body.second;
   return q;
 }
+double Field::load_sum() const { return global_sum(load_share(), mesh.comm); }
 } // namespace ps

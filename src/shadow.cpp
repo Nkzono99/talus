@@ -160,7 +160,8 @@ std::size_t ShadowGeometry::bytes() const {
 }
 void configure_photo_shadowing(ParticleSet &p) {
   const auto &m = p.mesh;
-  for (auto &entry : p.observables.faces) entry.second.lit_fraction = 1;
+  auto &observables = p.observables;
+  for (auto &face : observables.faces) face.lit_fraction = 1;
   bool active = false;
   for (const auto &e : p.physics.surfaces)
     active = active || (e.second.photo_flux > 0 && direction_norm(e.second.light_direction) > 0);
@@ -194,17 +195,17 @@ void configure_photo_shadowing(ParticleSet &p) {
   const double built = MPI_Wtime();
   struct Face { ShadowTriangle triangle; V3 toward_source; double *fraction; };
   std::vector<Face> faces;
-  for (const auto &c : m.cells)
-    for (int face = 0; face < 4; ++face) {
-      if (!observable_face(c, face)) continue;
-      const auto law = p.physics.surface(c.boundary[face]);
-      if (law.photo_flux == 0 || direction_norm(law.light_direction) == 0) continue;
-      auto &value = p.observables.faces.at(surface_key(c, face)).lit_fraction;
-      V3 incident;
-      for (int k = 0; k < 3; ++k) incident[k] = law.light_direction[k] / direction_norm(law.light_direction);
-      if (dot(c.outward(face), incident) <= 0) { value = 0; continue; }
-      faces.push_back({shadow_triangle(c, face), -1. * incident, &value});
-    }
+  for (auto &observable : observables.faces) {
+    const auto &c = m.cells[observable.cell];
+    const int face = observable.face;
+    const auto law = p.physics.surface(observable.tag);
+    if (law.photo_flux == 0 || direction_norm(law.light_direction) == 0) continue;
+    auto &value = observable.lit_fraction;
+    V3 incident;
+    for (int k = 0; k < 3; ++k) incident[k] = law.light_direction[k] / direction_norm(law.light_direction);
+    if (dot(c.outward(face), incident) <= 0) { value = 0; continue; }
+    faces.push_back({shadow_triangle(c, face), -1. * incident, &value});
+  }
   parallel_for(faces.size(), [&](std::size_t i) {
     const auto &f = faces[i];
     *f.fraction = geometry.lit_fraction(f.triangle, f.toward_source, p.physics.photo_shadow_samples);

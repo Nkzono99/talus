@@ -46,6 +46,7 @@ public:
   std::vector<double> potential;
   // Element volume RHS, before surface-sheet loads. Used only by diagnostics.
   std::vector<std::array<double, 4>> plasma_load;
+  std::vector<std::array<double, 4>> cell_load; // workspace of a deposition: with the surface charge
   std::vector<PetscInt> fixed;
   double eps_solid;
   std::vector<double> permittivity; // by volume tag
@@ -84,14 +85,26 @@ public:
   std::vector<double> local_values(Vec nodal) const; // at this rank's nodes, including ghosts
   PetscInt dof(PetscInt geometric) const;
   void restore_potential();
+  // Energy of the field and charge of the right-hand side. The shares of the ranks add up to them,
+  // the energy outside of the mesh aside.
   double energy() const;
+  double energy_share() const;
+  double exterior_energy() const; // the same on every rank
   double load_sum() const;
+  double load_share() const;
   // Potential of options.plane_tag for the following solves.
   void set_plane_potential(double value);
   // Integral of the outward normal field over that plane, from the nodal balance of the last
   // solve: the charge next to the plane is included, so no extrapolation is needed. Collective.
   double plane_flux() const;
 private:
+  // The part of Cell that the electric field and its energy need in every step.
+  struct GradientCell {
+    std::array<int, 4> node{};
+    std::array<V3, 4> grad{};
+    double energy_weight = 0; // half the permittivity times the volume
+  };
+  std::vector<GradientCell> gradient_cells;
   std::vector<PetscInt> plane_nodes; // sorted geometric ids of the whole plane
   std::vector<std::size_t> plane_entries; // 4 * cell + corner of the local cells that touch it
   std::vector<PetscInt> plane_owned;

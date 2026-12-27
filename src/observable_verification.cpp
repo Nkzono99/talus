@@ -272,10 +272,11 @@ void average_window(MPI_Comm comm) {
   }
   bool good = std::abs(p.observables.window_start - .35) < 1e-14 &&
               std::abs(p.observables.duration - .15) < 1e-14;
-  for (const auto &e : p.observables.faces) {
-    good = good && std::abs(e.second.integral[0] - .3) < 1e-10 &&
-           std::abs(e.second.species[0].absorbed + .15) < 1e-13 &&
-           e.second.species[0].count[absorbed_event] == 5;
+  const auto &observables = p.observables;
+  for (std::size_t i = 0; i < observables.faces.size(); ++i) {
+    good = good && std::abs(observables.faces[i].integral[0] - .3) < 1e-10 &&
+           std::abs(observables.window[observables.row(i, 0)].absorbed + .15) < 1e-13 &&
+           observables.total[observables.row(i, 0)].count[absorbed_event] == 5;
   }
   check(good, "partial timestep averaging start/reset and lifetime ledger", comm);
   p.observables.override_options(p.observables.options, .5);
@@ -283,10 +284,11 @@ void average_window(MPI_Comm comm) {
         "identical restart diagnostics preserve integrals", comm);
   p.observables.override_options({.1, 0, false}, .5);
   good = p.observables.window_start == .5 && p.observables.duration == 0;
-  for (const auto &e : p.observables.faces)
-    good = good && e.second.integral == std::array<double, 4>{} &&
-           e.second.species[0].count[absorbed_event] == 5 &&
-           std::abs(e.second.species[0].charge[absorbed_event] + .5) < 1e-14;
+  for (std::size_t i = 0; i < observables.faces.size(); ++i) {
+    const auto &events = observables.total[observables.row(i, 0)];
+    good = good && observables.faces[i].integral == std::array<double, 4>{} &&
+           events.count[absorbed_event] == 5 && std::abs(events.charge[absorbed_event] + .5) < 1e-14;
+  }
   check(good, "diagnostic_restart_override_resets_only_averages", comm);
   // Windows that begin long after the start of the run still close at their last step.
   ParticleSet late(m);

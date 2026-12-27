@@ -161,7 +161,7 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
   require(field.options.floating == physics.floating, "Particle/field floating configuration mismatch");
   field.floating_charge = body_charges();
   require(mesh.walk_cells.size() >= mesh.cells.size(), "Refresh walk cells after changing mesh topology");
-  std::vector<FaceLoad> load(mesh.cells.size());
+  auto &load = field.plasma_load; // clear_load has zeroed it
   const auto ns = physics.species.size();
   if (moments) moments->assign(mesh.cells.size() * ns * 7, 0);
   auto &clock = phase_clock();
@@ -185,12 +185,6 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
       }
     }
   };
-  const auto finish_cell = [&](std::size_t c) {
-    field.plasma_load[c] = load[c];
-    for (const auto &f : surface[c])
-      for (int i = 0; i < 4; ++i)
-        load[c][i] += f[i];
-  };
   if (thread_count() == 1) {
     // Both branches add a cell's particles in storage order, so they agree to
     // the last bit; this one reads the particles once and in sequence.
@@ -203,7 +197,6 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
       require(p.cell >= 0 && static_cast<std::size_t>(p.cell) < mesh.cells.size(), "Invalid deposition cell");
       accumulate(p.cell, p, load[p.cell]);
     }
-    for (std::size_t c = 0; c < mesh.cells.size(); ++c) finish_cell(c);
   } else {
     const CellIndex index(particles, mesh.cells.size());
     clock.enter(Phase::accumulate);
@@ -212,10 +205,14 @@ void ParticleSet::deposit(Field &field, std::vector<double> *moments) const {
       for (auto j = index.offsets[c]; j < index.offsets[c + 1]; ++j)
         accumulate(c, particles[index.indices[j]], sum);
       load[c] = sum;
-      finish_cell(c);
     });
   }
-  field.add_cell_loads(load);
+  auto &with_surface = field.cell_load;
+  with_surface = load;
+  for (int c : tagged_cells)
+    for (const auto &f : surface[c])
+      for (int i = 0; i < 4; ++i) with_surface[c][i] += f[i];
+  field.add_cell_loads(with_surface);
   clock.enter(Phase::assemble);
   field.assemble_load();
   clock.enter(caller);
@@ -638,18 +635,24 @@ double ParticleSet::plasma_charge() const {
     q += p.weight * charge(p);
   return global_sum(q, mesh.comm);
 }
-double ParticleSet::surface_charge() const {
+double ParticleSet::surface_charge_share() const {
   double q = 0;
-  for (const auto &c : surface)
-    for (const auto &f : c)
+  for (int c : tagged_cells)
+    for (const auto &f : surface[c])
       for (double v : f)
         q += v;
   for (const auto &body : floating_charge) q += body.second;
-  return global_sum(q + conducted_charge, mesh.comm);
+  return q + conducted_charge;
 }
+double ParticleSet::surface_charge() const { return global_sum(surface_charge_share(), mesh.comm); }
 std::map<int, double> ParticleSet::body_charges() const {
   std::map<int, double> charges;
-  for (const auto &body : floating_charge) charges[body.first] = global_sum(body.second, mesh.comm);
+  if (floating_charge.empty()) return charges;
+  std::vector<double> values;
+  for (const auto &body : floating_charge) values.push_back(body.second);
+  MPI_Allreduce(MPI_IN_PLACE, values.data(), mpi_count(values.size()), MPI_DOUBLE, MPI_SUM, mesh.comm);
+  auto next = values.begin();
+  for (const auto &body : floating_charge) charges[body.first] = *next++;
   return charges;
 }
 double ParticleSet::kinetic_energy() const {
