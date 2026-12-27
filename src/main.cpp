@@ -58,8 +58,9 @@ int main(int argc, char **argv) {
     data_export.close();
     return 0;
   } catch (const std::exception &e) {
+    data_export.abort(e.what(), rank);
     std::cerr << "talus rank " << rank << ": " << e.what() << '\n';
-    MPI_Abort(MPI_COMM_WORLD, 1); // also ends the programs that receive data
+    MPI_Abort(MPI_COMM_WORLD, 1);
     return 1;
   }
 }

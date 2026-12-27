@@ -436,7 +436,7 @@ CaseArguments::CaseArguments(int argc,char **argv) {
   arguments.emplace_back(argv[0]);
   for(int i=1;i<argc;++i) {
     const std::string arg=argv[i];
-    const bool named=arg=="-case";require(!named||i+1<argc,"-case requires filename");
+    const bool named=arg=="-case";require(!named||(i+1<argc&&*argv[i+1]),"-case requires filename");
     if(const auto name=file(argc,argv,i);named||!name.empty()) {
       require(!active,"Specify only one case TOML");active=true;
       config=CaseConfig::read(name);

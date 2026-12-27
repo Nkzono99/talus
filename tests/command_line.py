@@ -122,6 +122,7 @@ epsilon_r = 3.0
 
     def test_misspelled_options(self):
         self.refuse("Unused options.*-stepz", "-case", self.case, "-stepz", "3")
+        self.refuse("-case requires filename", "-case", "", "-allow_unused_options", "true")
         self.refuse("Unused options.*-stepz", "-verify_case", "-stepz", "3")
 
 

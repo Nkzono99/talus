@@ -1,10 +1,14 @@
 /* A program that takes part in the job of talus and writes every frame it gets: one line of frames.jsonl, the
  * values as float64 in PORT.STEP.bin, and the ids of the rows in PORT.STEP.ids.
- * usage: export_receiver NAME DIRECTORY [fail]      fail: end with an error after the first frame */
+ * usage: export_receiver NAME DIRECTORY [fail|slow]      fail: end with an error after the first frame
+ *                                                       slow: take a second for each frame */
+#define _POSIX_C_SOURCE 200809L
 #include <cotocoa.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
 static void check(int status, const cotocoa_error *error) {
   if (status < 0) {
@@ -63,7 +67,8 @@ int main(int argc, char **argv) {
   check(cotocoa_receive_alone(context, &error), &error); /* the frames then come in the order of sending */
   FILE *list = open_file(argv[2], "frames.jsonl", "w");
   while ((status = cotocoa_receive(context, NULL, &message, &error)) == COTOCOA_OK) {
-    if (argc > 3) return 3;
+    if (argc > 3 && !strcmp(argv[3], "fail")) return 3;
+    if (argc > 3) sleep(1);
     write_frame(message, argv[2], list);
     check(cotocoa_complete(message, &error), &error);
     cotocoa_message_release(message);

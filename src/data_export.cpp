@@ -316,6 +316,12 @@ void DataExport::close() {
   check(cotocoa_close(link->context, &error), error);
   link.reset();
 }
+void DataExport::abort(const std::string &message, int rank) {
+  if (!link || !link->context) return;
+  cotocoa_error error{};
+  std::snprintf(error.message, sizeof error.message, "talus rank %d: %s", rank, message.c_str());
+  cotocoa_abort(link->context, &error);
+}
 #else
 void check_export_settings(const std::string &) {
   throw std::runtime_error("[export] needs a build with CoToCoA: configure with -DTALUS_COTOCOA=<source tree>");
@@ -331,5 +337,6 @@ MPI_Comm DataExport::open() {
 void DataExport::define(const Mesh &) {}
 void DataExport::publish(const Field &, const ParticleSet &, int, double) {}
 void DataExport::close() {}
+void DataExport::abort(const std::string &, int) {}
 #endif
 } // namespace ps

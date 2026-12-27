@@ -28,6 +28,8 @@ public:
   void publish(const Field &, const ParticleSet &, int step, double time);
   // Collective over the job, after the receiving programs took what was sent.
   void close();
+  // Reports an error and ends the job with the receiving programs. Returns at once if there are none.
+  void abort(const std::string &message, int rank);
 
 private:
   struct Link;

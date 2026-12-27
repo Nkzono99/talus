@@ -281,7 +281,7 @@ ps_check(feature_matrix_mpi 4 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DI
 if(TALUS_COTOCOA)
   add_executable(export_receiver tests/export_receiver.c)
   target_link_libraries(export_receiver PRIVATE talus_cotocoa)
-  ps_check(data_export 4 2 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/data_export.py"
+  ps_check(data_export 8 2 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/data_export.py"
     --talus $<TARGET_FILE:talus> --receiver $<TARGET_FILE:export_receiver> --mpiexec "${MPIEXEC_EXECUTABLE}")
 endif()
 add_executable(closed_loop_benchmark tests/closed_loop_benchmark.cpp src/floating_verification.cpp)

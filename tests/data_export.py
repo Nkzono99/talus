@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -193,10 +194,11 @@ class DataExportTests(unittest.TestCase):
             f"{case}\n[export.programs.receiver]\ncommand = {json.dumps(command)}\n{connections}" if connections else case)
         return directory
 
-    def run_program(self, processes, *arguments, threads=1):
+    def run_program(self, processes, *arguments, threads=1, **environment):
         try:
             return subprocess.run([*self.mpiexec, "-n", str(processes), str(self.talus), *map(str, arguments)],
-                                  cwd=self.directory, env=dict(os.environ, OMP_NUM_THREADS=str(threads)), text=True,
+                                  cwd=self.directory, text=True,
+                                  env=dict(os.environ, OMP_NUM_THREADS=str(threads), **environment),
                                   timeout=120, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         except subprocess.TimeoutExpired as waited:
             self.fail(f"The job does not end: {arguments}\n{(waited.stdout or b'').decode()}")
@@ -278,11 +280,12 @@ class DataExportTests(unittest.TestCase):
         self.assertEqual(received.steps("potential"), [4, 6])  # the first run had state 2
         self.compare(received, "rest", (4, 6))
 
-    def refuse(self, message, processes, *arguments):
-        done = self.run_program(processes, *arguments)
+    def refuse(self, message, processes, *arguments, **options):
+        done = self.run_program(processes, *arguments, **options)
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertRegex(done.stdout, message)
         self.assertFalse((self.directory / "no").exists())
+        return done.stdout
 
     def test_errors(self):
         self.write_case(ALL.replace('from = "potential"', 'from = "phi"'), "name.toml")
@@ -315,7 +318,18 @@ class DataExportTests(unittest.TestCase):
         (self.directory / "broken.h5").write_text("no state\n")
         self.refuse("broken.h5", 3, "-case", "broken.toml", "-output", "no")
         self.write_case(ALL)
-        self.refuse("seven|-steps", 3, "-case", "case.toml", "-steps", "seven", "-output", "no")
+        self.refuse("PETSC ERROR: .*seven", 3, "-case", "case.toml", "-steps", "seven", "-output", "no")
+        log = self.refuse("talus rank 0: Unused options.*-stepz", 3, "-case", "case.toml", "-stepz", "3", "-output", "no")
+        self.assertNotIn("before it closed its context", log)
+
+    def test_waiting_time_includes_the_last_frames(self):
+        self.write_case('[[export.connections]]\nfrom = "potential"\nto = "receiver.last"\nstart = 6\n', receiver=" slow")
+        log = self.accept(2, "-case", "case.toml", "-output", "run")
+        self.assertGreater(float(re.search(r"data export: waited (\S+) s", log)[1]), .5)
+
+    def test_programs_that_cotocoa_run_started(self):
+        """They wait for talus, also if it only prints something: it has to open the plan, here one that is missing."""
+        self.refuse("missing.plan", 1, "-version", COTOCOA_PLAN="missing.plan")
 
     def test_receiver_that_fails_ends_the_job(self):
         self.write_case(ALL, receiver=" fail")
