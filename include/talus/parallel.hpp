@@ -2,8 +2,12 @@
 #include "types.hpp"
 #include <exception>
 #include <fstream>
+#include <signal.h>
 #include <sstream>
 #include <sys/resource.h>
+#include <system_error>
+#include <thread>
+#include <utility>
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -44,6 +48,20 @@ void parallel_for(std::size_t count, Function function, std::size_t threshold = 
   }
   if (failure)
     std::rethrow_exception(failure);
+}
+// Starts a thread beside those of the simulation, which keep the signals to themselves. The result is
+// empty if the system has no thread left.
+template <class Function> std::thread background_thread(Function function) {
+  std::thread thread;
+  sigset_t all, previous;
+  sigfillset(&all);
+  pthread_sigmask(SIG_SETMASK, &all, &previous);
+  try {
+    thread = std::thread(std::move(function));
+  } catch (const std::system_error &) {
+  }
+  pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+  return thread;
 }
 struct MpiRuntime {
   int provided = 0;

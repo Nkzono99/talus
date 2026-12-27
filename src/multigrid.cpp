@@ -202,7 +202,8 @@ GridHierarchy build_hierarchy(SparseRows matrix, int largest) {
     const int n = matrix.rows();
     std::vector<int> member;
     const int count = aggregate(matrix, member);
-    require(count > 0 && count < .8 * n, "The multigrid preconditioner cannot coarsen this matrix");
+    require(count > 0 && count < .8 * n,
+            "The multigrid preconditioner cannot coarsen this matrix; -shared_memory_solver false selects another one");
     level.largest_eigenvalue = largest_eigenvalue(matrix);
     // The interpolation that is constant on every aggregate, smoothed by a step of Jacobi.
     SparseRows constant, smoother = matrix;

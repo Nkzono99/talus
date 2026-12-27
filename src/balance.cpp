@@ -19,47 +19,64 @@ std::uint64_t sum_count(std::uint64_t n, MPI_Comm comm) {
   MPI_Allreduce(&n, &total, 1, MPI_UINT64_T, MPI_SUM, comm);
   return total;
 }
-std::vector<PetscInt> weighted_cuts(const Mesh &mesh, const std::vector<double> &weights,
-                                    double total) {
-  std::vector<double> prefix(weights.size() + 1, 0);
-  std::partial_sum(weights.begin(), weights.end(), prefix.begin() + 1);
-  double offset = 0, local = prefix.back();
-  MPI_Exscan(&local, &offset, 1, MPI_DOUBLE, MPI_SUM, mesh.comm);
-  if (mesh.rank == 0)
-    offset = 0;
-  const auto begin = mesh.cell_offsets[mesh.rank];
-  // Each rank proposes its nearest boundary. MINLOC makes ties deterministic.
-  struct Candidate {
-    double distance;
-    int index;
-  };
-  std::vector<Candidate> candidates(mesh.size - 1), best(mesh.size - 1);
-  for (int r = 1; r < mesh.size; ++r) {
-    auto &candidate = candidates[r - 1];
-    candidate = {std::numeric_limits<double>::infinity(), std::numeric_limits<int>::max()};
-    const PetscInt low = std::max<PetscInt>(0, r - begin);
-    const PetscInt high =
-        std::min<PetscInt>(weights.size(), mesh.global_cells - mesh.size + r - begin);
-    if (low > high)
-      continue;
-    const double target = total * r / mesh.size;
-    const auto found = static_cast<PetscInt>(
-        std::lower_bound(prefix.begin(), prefix.end(), target - offset) - prefix.begin());
-    for (PetscInt k : {std::clamp(found, low, high), std::clamp(found - 1, low, high)}) {
-      const double distance = std::abs(offset + prefix[k] - target);
-      const int index = static_cast<int>(begin + k);
-      if (distance < candidate.distance ||
-          (distance == candidate.distance && index < candidate.index))
-        candidate = {distance, index};
-    }
+// The load of every rank: work in any unit, and particles.
+LoadStats collect_loads(const Mesh &mesh, double work, std::size_t particles) {
+  const std::array<double, 2> mine{work, static_cast<double>(particles)};
+  std::vector<std::array<double, 2>> loads(mesh.size);
+  MPI_Allgather(mine.data(), 2, MPI_DOUBLE, loads.data(), 2, MPI_DOUBLE, mesh.comm);
+  LoadStats stats;
+  for (const auto &load : loads) {
+    stats.total_work += load[0];
+    stats.max_work = std::max(stats.max_work, load[0]);
+    stats.total_particles += static_cast<std::uint64_t>(load[1]);
+    stats.max_particles = std::max(stats.max_particles, static_cast<std::uint64_t>(load[1]));
   }
-  MPI_Allreduce(candidates.data(), best.data(), mesh.size - 1, MPI_DOUBLE_INT, MPI_MINLOC,
-                mesh.comm);
+  if (stats.total_work > 0) stats.work_imbalance = stats.max_work * mesh.size / stats.total_work;
+  if (stats.total_particles > 0)
+    stats.particle_imbalance = static_cast<double>(stats.max_particles) * mesh.size / stats.total_particles;
+  return stats;
+}
+double estimated_work(const Mesh &mesh, const ParticleSet &particles, const BalanceOptions &options) {
+  double work = options.cell_weight * mesh.cells.size();
+  for (const auto &p : particles.particles) work += particle_work(p, options);
+  return work;
+}
+// Where to cut the sequence of the cells into one piece for every rank, so that the busiest rank has
+// the least work. Rank 0 holds the weights of all cells for a moment.
+std::vector<PetscInt> weighted_cuts(const Mesh &mesh, const std::vector<double> &weights) {
+  std::vector<int> counts(mesh.size), first(mesh.size);
+  for (int r = 0; r < mesh.size; ++r) {
+    first[r] = mpi_count(mesh.cell_offsets[r]);
+    counts[r] = mpi_count(mesh.cell_offsets[r + 1] - mesh.cell_offsets[r]);
+  }
+  const auto cells = static_cast<std::size_t>(mesh.global_cells);
+  std::vector<double> all(mesh.rank == 0 ? cells : 0);
+  MPI_Gatherv(weights.data(), counts[mesh.rank], MPI_DOUBLE, all.data(), counts.data(), first.data(), MPI_DOUBLE, 0,
+              mesh.comm);
   std::vector<PetscInt> cuts(mesh.size + 1, 0);
   cuts.back() = mesh.global_cells;
-  for (int r = 1; r < mesh.size; ++r)
-    cuts[r] =
-        std::clamp<PetscInt>(best[r - 1].index, cuts[r - 1] + 1, mesh.global_cells - mesh.size + r);
+  if (mesh.rank == 0) {
+    const double heaviest = *std::max_element(all.begin(), all.end());
+    std::partial_sum(all.begin(), all.end(), all.begin()); // the work up to the end of each cell
+    // Gives one rank after the other all that it can take below the limit, but every rank a cell.
+    const auto fill = [&](double limit) {
+      double before = 0;
+      for (int r = 1; r < mesh.size; ++r) {
+        const auto end = std::upper_bound(all.begin() + cuts[r - 1], all.end(), before + limit) - all.begin();
+        cuts[r] = std::clamp<PetscInt>(end, cuts[r - 1] + 1, mesh.global_cells - mesh.size + r);
+        before = all[cuts[r] - 1];
+      }
+      return all.back() - before <= limit; // the last one takes the rest
+    };
+    const double mean = all.back() / mesh.size;
+    double low = std::max(mean, heaviest), high = mean + heaviest;
+    while (high - low > 1e-3 * mean) {
+      const double limit = .5 * (low + high);
+      (fill(limit) ? high : low) = limit;
+    }
+    fill(high);
+  }
+  MPI_Bcast(cuts.data(), mpi_count(cuts.size()), MPIU_INT, 0, mesh.comm);
   return cuts;
 }
 struct CellPacket {
@@ -84,30 +101,46 @@ void BalanceOptions::validate() const {
 }
 LoadStats load_stats(const Mesh &mesh, const ParticleSet &particles,
                      const BalanceOptions &options) {
-  LoadStats stats;
-  const std::uint64_t n = particles.particles.size();
-  stats.total_particles = sum_count(n, mesh.comm);
-  MPI_Allreduce(&n, &stats.max_particles, 1, MPI_UINT64_T, MPI_MAX, mesh.comm);
-  double work = options.cell_weight * mesh.cells.size();
-  for (const auto &p : particles.particles) work += particle_work(p, options);
-  stats.total_work = global_sum(work, mesh.comm);
-  stats.max_work = global_max(work, mesh.comm);
+  const auto stats = collect_loads(mesh, estimated_work(mesh, particles, options), particles.particles.size());
   require(is_finite(stats.total_work) && stats.total_work > 0, "Nonfinite balance cost");
-  stats.work_imbalance = stats.max_work * mesh.size / stats.total_work;
-  if (stats.total_particles > 0)
-    stats.particle_imbalance =
-        static_cast<double>(stats.max_particles) * mesh.size / stats.total_particles;
   return stats;
+}
+BalanceResult LoadBalancer::check(Mesh &mesh, ParticleSet &particles, Field &field) {
+  if (!options.measured) return rebalance(mesh, particles, field, options);
+  const PhaseScope scope(Phase::balance);
+  const double start = MPI_Wtime(), total = phase_clock().work(), seconds = total - worked;
+  worked = total;
+  BalanceResult result;
+  result.before = result.after = collect_loads(mesh, seconds, particles.particles.size());
+  const double excess = result.before.work_imbalance - 1;
+  if (tried_at > 0) { // the last attempt helped if it took away half of the excess
+    patience = excess < .5 * tried_at ? std::max(1., patience / 2) : std::min(most_patience, 2 * patience);
+    tried_at = 0;
+  }
+  lost += excess * result.before.total_work / mesh.size;
+  if (result.before.work_imbalance < options.threshold || lost <= patience * price) {
+    result.seconds = MPI_Wtime() - start;
+    return result;
+  }
+  result = rebalance(mesh, particles, field, options, false, seconds);
+  price = result.seconds;
+  tried_at = excess;
+  lost = 0;
+  return result;
 }
 
 BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
-                        const BalanceOptions &options, bool initial) {
+                        const BalanceOptions &options, bool initial, double seconds) {
   const PhaseScope scope(Phase::balance);
   options.validate();
   require(&particles.mesh == &mesh && &field.mesh == &mesh, "Mismatched mesh in rebalance");
   BalanceResult result;
   const double start = MPI_Wtime();
-  result.before = result.after = load_stats(mesh, particles, options);
+  const double estimate = estimated_work(mesh, particles, options);
+  // What this rank spends on a unit of the estimated work.
+  const double rate = seconds > 0 ? seconds / estimate : 1;
+  result.before = result.after = collect_loads(mesh, rate * estimate, particles.particles.size());
+  require(is_finite(result.before.total_work) && result.before.total_work > 0, "Nonfinite balance cost");
   const auto finish = [&]() {
     result.seconds = global_max(MPI_Wtime() - start, mesh.comm);
     return result;
@@ -117,12 +150,12 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   require(mesh.cells.size() == static_cast<std::size_t>(mesh.cell_offsets[mesh.rank + 1] -
                                                         mesh.cell_offsets[mesh.rank]),
           "Invalid local Morton interval");
-  std::vector<double> weights(mesh.cells.size(), options.cell_weight);
+  std::vector<double> weights(mesh.cells.size(), rate * options.cell_weight);
   for (const auto &p : particles.particles) {
     require(p.remaining == 0, "Cannot rebalance during a particle drift");
-    weights.at(p.cell) += particle_work(p, options);
+    weights.at(p.cell) += rate * particle_work(p, options);
   }
-  const auto cuts = weighted_cuts(mesh, weights, result.before.total_work);
+  const auto cuts = weighted_cuts(mesh, weights);
   if (cuts == mesh.cell_offsets)
     return finish();
   std::vector<double> local(mesh.size, 0), predicted(mesh.size);
@@ -203,7 +236,7 @@ BalanceResult rebalance(Mesh &mesh, ParticleSet &particles, Field &field,
   result.changed = true;
   result.moved_cells = sum_count(result.moved_cells, mesh.comm);
   result.moved_particles = sum_count(result.moved_particles, mesh.comm);
-  result.after = load_stats(mesh, particles, options);
+  result.after = collect_loads(mesh, predicted[mesh.rank], particles.particles.size());
   return finish();
 }
 } // namespace ps

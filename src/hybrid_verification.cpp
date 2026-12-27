@@ -271,6 +271,15 @@ void particle_passes(MPI_Comm comm) {
     same = p.id == q.id && p.x == q.x && p.v == q.v && p.cell == q.cell && p.random_state == q.random_state;
   }
   check(same, "stable index, routing, moments and fused kicks are thread independent", comm);
+  Field c(mesh);
+  for (auto &e : c.electric) e = {.1, .2, -.3};
+  ParticleSet joint(mesh);
+  joint.initialize(8, 1, 25, .2, 714);
+  for (auto &p : joint.particles) p.weight *= 1 + .125 * (p.id % 7);
+  joint.physics.magnetic = reference.physics.magnetic;
+  std::vector<double> joint_moments;
+  joint.advance_and_deposit(c, dt, 1, &joint_moments);
+  check(joint_moments == serial_moments && c.plasma_load == b.plasma_load, "deposition during the drift", comm);
   const double charge = fused.plasma_charge(), energy = fused.kinetic_energy();
   check(std::abs(totals[0] - charge) < 1e-12 &&
             std::abs(totals[1] - energy) < 1e-12 * std::max(1., energy),

@@ -1659,6 +1659,10 @@
           "maximum": 2147483647,
           "description": "確認周期（0 で無効）; default=20; normalized unit=none"
         },
+        "measured": {
+          "type": "boolean",
+          "description": "働いた時間の実測で偏りを測り、待ちの合計が前回の移送の時間を超えたら移す（false: 費用の見積もりだけで決め、同じ設定なら毎回同じ分け方にする）; default=true; normalized unit=none"
+        },
         "halo_layers": {
           "type": "integer",
           "minimum": -2147483648,
@@ -1667,7 +1671,7 @@
         },
         "cell_weight": {
           "type": "number",
-          "description": "セルの費用; default=4; normalized unit=none"
+          "description": "セルの費用; default=1; normalized unit=none"
         },
         "particle_weight": {
           "type": "number",
@@ -1675,15 +1679,15 @@
         },
         "walk_weight": {
           "type": "number",
-          "description": "追加セル訪問の費用; default=1; normalized unit=none"
+          "description": "追加セル訪問の費用; default=0.7; normalized unit=none"
         },
         "threshold": {
           "type": "number",
-          "description": "不均衡の下限; default=1.15; normalized unit=none"
+          "description": "不均衡の下限; default=1.05; normalized unit=none"
         },
         "min_improvement": {
           "type": "number",
-          "description": "移送に必要な改善率; default=0.05; normalized unit=none"
+          "description": "移送に必要な改善率; default=0.03; normalized unit=none"
         }
       },
       "additionalProperties": false

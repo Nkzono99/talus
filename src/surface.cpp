@@ -19,26 +19,18 @@ bool observable_face(const Cell &c, int face) {
          valid_floating_tag(c.boundary[face]);
 }
 namespace {
-// Assemble a node sum and gather only this rank's local nodes, including ghosts.
-// Reuse the field's communication pattern; never change phi or the pusher E.
+// Sums over the cells around every local node, whichever ranks the cells are on.
 template <class F> std::vector<double> node_sum(const Field &field, F contribution,
                                                const std::vector<std::size_t> *stencil = nullptr) {
-  Vec sum;
-  PS_PETSC(VecDuplicate(field.phi, &sum));
-  PS_PETSC(VecSet(sum, 0));
+  std::vector<double> sum(field.mesh.nodes.size());
   const auto count = stencil ? stencil->size() : field.mesh.cells.size();
   for (std::size_t i = 0; i < count; ++i) {
     const auto ci = stencil ? (*stencil)[i] : i;
-    const auto &c = field.mesh.cells[ci];
     const auto values = contribution(ci);
-    if (std::all_of(values.begin(), values.end(), [](double x) { return x == 0; })) continue;
-    PS_PETSC(VecSetValues(sum, 4, c.gid.data(), values.data(), ADD_VALUES));
+    for (int k = 0; k < 4; ++k) sum[field.mesh.cells[ci].node[k]] += values[k];
   }
-  PS_PETSC(VecAssemblyBegin(sum));
-  PS_PETSC(VecAssemblyEnd(sum));
-  auto result = field.local_values(sum);
-  PS_PETSC(VecDestroy(&sum));
-  return result;
+  field.add_shares(sum);
+  return sum;
 }
 }
 SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, bool filter,

@@ -350,7 +350,6 @@ void check_sums() {
 
 int main(int argc, char **argv) {
   PetscInitialize(&argc, &argv, nullptr, nullptr);
-  int status = 0;
   try {
     check_kernels();
     check_levels();
@@ -364,9 +363,11 @@ int main(int argc, char **argv) {
     check_solutions(6, false, {1, 100000}, 1, 4); // solved with the inverse alone
     check_solutions(3, false, {1, 100000}, 1, 4); // fewer blocks of rows than ranks
   } catch (const std::exception &e) {
-    std::cerr << e.what() << '\n';
+    int rank;
+    MPI_Comm_rank(PETSC_COMM_WORLD, &rank);
+    std::cerr << "talus rank " << rank << ": " << e.what() << '\n';
     MPI_Abort(PETSC_COMM_WORLD, 1);
   }
   PetscFinalize();
-  return status;
+  return 0;
 }

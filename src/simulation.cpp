@@ -1,6 +1,7 @@
 #include "simulation.hpp"
 #include "case_internal.hpp"
 #include "run_report.hpp"
+#include "talus/core_waker.hpp"
 #include "talus/output.hpp"
 #include <filesystem>
 #include <iostream>
@@ -80,8 +81,8 @@ void prepare_first_step(Run &run) {
   auto &field = run.field;
   auto &particles = run.particles;
   auto &balance = run.totals.initial_balance;
-  // A resumed run keeps its saved partition, so that the same rank count
-  // continues bit-identically.
+  // A resumed run keeps its saved partition: with the same number of ranks, every
+  // rank goes on with its cells, and a single rank to the same bits.
   if (options.balance.initial && (!options.restarted() || mesh.resized_partition))
     balance = rebalance(mesh, particles, field, options.balance, true);
   else
@@ -106,7 +107,7 @@ void announce(const Run &run, const std::string &resolution) {
 }
 // One time step: move and exchange the particles, solve the field, and sample the averages.
 // Fills in what the step itself measures.
-void advance(Run &run, RunLogs &logs, int step, StepRecord &now) {
+void advance(Run &run, LoadBalancer &balancer, RunLogs &logs, int step, StepRecord &now) {
   const auto &options = run.options;
   auto &mesh = run.mesh;
   auto &field = run.field;
@@ -142,7 +143,7 @@ void advance(Run &run, RunLogs &logs, int step, StepRecord &now) {
     particles.averages.sample(field, particles, step, dt);
   }
   if (options.balance.every > 0 && step % options.balance.every == 0 && step < options.steps) {
-    const auto result = rebalance(mesh, particles, field, options.balance);
+    const auto result = balancer.check(mesh, particles, field);
     totals.balance += result.seconds;
     totals.add(result);
     logs.balance(step, result);
@@ -265,9 +266,12 @@ void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_
     write_run_config(run, case_args, resolution);
   }
   RunLogs logs(run);
+  LoadBalancer balancer(options.balance);
   if (mesh.rank == 0) announce(run, resolution);
   logs.balance(options.initial_step, run.totals.initial_balance);
 
+  const CoreWaker waker;
+  MPI_Barrier(mesh.comm); // rank 0 has written files: waiting for that is not work of the other ranks
   phase_clock().start();
   const auto initial_rounds = particles.exchange_rounds;
   StepReduction reduction(mesh.comm);
@@ -278,7 +282,7 @@ void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_
     StepRecord now;
     now.step = step;
     if (step > options.initial_step)
-      advance(run, logs, step, now);
+      advance(run, balancer, logs, step, now);
     const PhaseScope diagnostics_scope(Phase::diagnostics);
     if (step == options.initial_step) {
       const double charge = particles.plasma_charge(), energy = particles.kinetic_energy(); // of all ranks
@@ -290,12 +294,12 @@ void run_simulation(CaseArguments &case_args, bool allow_unused, int mpi_thread_
     measure(run, now);
     report_last();
     reduction.start(std::move(now));
-    const bool state_due = snapshot_due(options, step) || checkpoint_due(options, step);
-    if (state_due) report_last();
     const PhaseScope output_scope(Phase::output);
-    // The logs hold every step up to a state before the state is written.
-    if (state_due) logs.drain();
-    else logs.commit();
+    if (snapshot_due(options, step) || checkpoint_due(options, step)) {
+      report_last(); // the logs hold every step up to a state before the state is written
+      logs.drain();
+    } else
+      logs.commit();
     write_step_output(run, state, step);
     if (step > options.initial_step && every(options.phase_every, step - options.initial_step)) logs.phases(step);
   }

@@ -50,6 +50,14 @@ struct PhaseClock {
     enter(current);
     running = false;
   }
+  // Seconds in the phases in which a rank does not wait for others.
+  double work() const {
+    double sum = 0;
+    for (const Phase phase : {Phase::sources, Phase::trace, Phase::route, Phase::sort, Phase::weights, Phase::index,
+                              Phase::accumulate, Phase::gather, Phase::kick, Phase::sample, Phase::diagnostics})
+      sum += seconds[static_cast<int>(phase)];
+    return sum;
+  }
 };
 inline PhaseClock &phase_clock() {
   static PhaseClock clock;

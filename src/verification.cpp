@@ -3,6 +3,7 @@
 #include "talus/balance.hpp"
 #include "talus/output.hpp"
 #include "talus/particle_kernels.hpp"
+#include "talus/phases.hpp"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -539,6 +540,107 @@ std::array<double, 5> balance_pic(MPI_Comm comm, const std::string &directory, b
   return {static_cast<double>(p.count()), p.surface_charge(), f.energy(), p.kinetic_energy(),
           global_sum(static_cast<double>(p.dielectric_hits), comm)};
 }
+// The least load that the busiest rank can have if every rank gets consecutive cells, from all possible cuts.
+double least_peak(const std::vector<double> &loads, int ranks) {
+  std::vector<double> sum(loads.size() + 1);
+  std::partial_sum(loads.begin(), loads.end(), sum.begin() + 1);
+  auto peak = sum; // when one rank has the first cells
+  for (int r = 2; r <= ranks; ++r)
+    for (std::size_t end = sum.size(); end-- > 0;)
+      for (std::size_t cut = 0; cut < end; ++cut)
+        peak[end] = std::min(peak[end], std::max(peak[cut], sum[end] - sum[cut]));
+  return peak.back();
+}
+void best_cuts(MPI_Comm comm) {
+  auto m = test_mesh(4, comm);
+  Field f(m);
+  ParticleSet p(m);
+  p.initialize(8, 1, 100, .2, 111);
+  // Particles in one part of the box, which have crossed different numbers of cells.
+  const auto outside = [](const Particle &a) { return a.x[0] > .3 + .5 * a.x[1] * a.x[2]; };
+  p.particles.erase(std::remove_if(p.particles.begin(), p.particles.end(), outside), p.particles.end());
+  p.drift(.05);
+  BalanceOptions options;
+  options.threshold = 1;
+  options.min_improvement = 0;
+  for (const double weight : {.1, 1., 7.}) {
+    options.cell_weight = weight;
+    std::vector<double> loads(m.global_cells);
+    for (const auto &c : m.cells) loads[c.order] = weight;
+    for (const auto &a : p.particles)
+      loads[m.cells[a.cell].order] += options.particle_weight * (1 + options.walk_weight * std::max(0, a.crossings - 1));
+    MPI_Allreduce(MPI_IN_PLACE, loads.data(), static_cast<int>(loads.size()), MPI_DOUBLE, MPI_SUM, comm);
+    const double total = std::accumulate(loads.begin(), loads.end(), 0.), least = least_peak(loads, m.size);
+    rebalance(m, p, f, options);
+    const auto result = load_stats(m, p, options);
+    check(std::abs(result.total_work - total) < 1e-9 * total && result.max_work > .999999 * least &&
+              result.max_work < least + 2e-3 * total / m.size,
+          "another partition gives the busiest rank less work", comm);
+  }
+}
+// When the cells move during a run, for working times that this test makes up. They are meant in seconds.
+void measured_balance(MPI_Comm comm) {
+  auto m = test_mesh(6, comm);
+  if (m.size == 1) return;
+  Field f(m);
+  ParticleSet p(m);
+  p.initialize(2, 1, 100, .2, 111);
+  BalanceOptions options;
+  options.particle_weight = 0; // the estimated work is the number of cells
+  options.min_improvement = 0;
+  rebalance(m, p, f, options, true);
+  const auto heavy = m.cell_offsets[m.size - 1]; // the cells that the last rank has now, wherever they go
+  const auto after = [&](LoadBalancer &balancer, double seconds) {
+    phase_clock().seconds[static_cast<int>(Phase::trace)] += seconds;
+    phase_clock().seconds[static_cast<int>(Phase::poisson)] += 1e6 * m.rank; // waiting is not work
+    return balancer.check(m, p, f);
+  };
+  const auto per_cell = [&](LoadBalancer &balancer, double seconds, double seconds_of_heavy) {
+    double sum = 0;
+    for (const auto &c : m.cells) sum += c.order < heavy ? seconds : seconds_of_heavy;
+    return after(balancer, sum);
+  };
+  phase_clock().seconds.fill(0);
+  LoadBalancer balancer(options);
+  check(!per_cell(balancer, 10, 10).changed && !per_cell(balancer, 10, 10.4).changed, "cells move without need", comm);
+  auto result = per_cell(balancer, 10, 40);
+  check(result.changed && result.before.work_imbalance > 1.3 && result.after.work_imbalance < 1.05,
+        "a rank keeps the cells that take it long", comm);
+  check(!after(balancer, 1000).changed, "cells move without need", comm);
+  result = per_cell(balancer, 1e-9, 1e-9);
+  check(!result.changed && result.before.work_imbalance > 1.07, "a move costs more than it saves", comm);
+  result = per_cell(balancer, 10, 40);
+  check(!result.changed && result.before.work_imbalance < 1.05, "the move did not even out the times", comm);
+  check(per_cell(balancer, 10, 10).changed && load_stats(m, p, options).work_imbalance < 1.05,
+        "cells that are no longer heavy stay where they are", comm);
+  // The last rank works longer than the others whatever it has to do. A move that does not help doubles
+  // the time that must be lost before the next one.
+  phase_clock().seconds.fill(0);
+  LoadBalancer another(options);
+  const auto slow_last = [&](double lost) {
+    return after(another, 4 * lost + (m.rank == m.size - 1 ? lost * m.size / (m.size - 1) : 0));
+  };
+  result = slow_last(1);
+  check(result.changed, "a slow rank keeps its cells", comm);
+  const auto checks_until_move = [&]() {
+    const double price = result.seconds;
+    int checks = 0;
+    do {
+      result = slow_last(.75 * price);
+      ++checks;
+    } while (!result.changed && checks < 100);
+    return checks;
+  };
+  for (const int prices : {2, 4, 8, 16, 32, 64, 64})
+    check(checks_until_move() == prices * 4 / 3 + 1, "the wait after a useless move is wrong", comm);
+  check(!after(another, 1).changed && checks_until_move() == 32 * 4 / 3 + 1, "the wait after a useful move is wrong", comm);
+  // The estimate alone decides.
+  rebalance(m, p, f, options, true);
+  options.measured = false;
+  LoadBalancer estimating(options);
+  check(!per_cell(estimating, 10, 20).changed, "cells move by the measured times", comm);
+  phase_clock().seconds.fill(0);
+}
 void load_balancing(MPI_Comm comm, const std::string &directory) {
   const auto reference = balance_pic(comm, directory, false),
              balanced = balance_pic(comm, directory, true);
@@ -556,9 +658,11 @@ void load_balancing(MPI_Comm comm, const std::string &directory) {
   options.particle_weight = 1e6;
   check(!rebalance(m, empty, f, options, true).changed, "indivisible cell obeys minimum gain",
         comm);
+  best_cuts(comm);
+  measured_balance(comm);
   if (m.rank == 0)
-    std::cout
-        << "PASS load_balancing (migration, persistent surface loads, fixed field, repeated PIC)\n";
+    std::cout << "PASS load_balancing (migration, persistent surface loads, fixed field, repeated PIC, "
+                 "best cuts, measured times)\n";
 }
 std::array<double, 2> plasma_mode(int n, MPI_Comm comm, const std::string &directory) {
   auto m = test_mesh(n, comm, false);

@@ -32,9 +32,12 @@ SUITES = {
     "hybrid": ("-verify_hybrid", "HYBRID VERIFICATIONS PASSED"),
     "sheath": ("-verify_sheath", "SHEATH VERIFICATIONS PASSED"),
     "io": ("-verify_io", "PASS parallel_HDF5"),
+    "ranks": ("-verify", "ALL VERIFICATIONS PASSED"),
+    "solver": (None, "PASS node_solver"),
     "terrain": (None, "OK"),
     "builtin": (None, "OK"),
 }
+RANKS = {"hybrid": 2, "io": 2, "ranks": 4, "solver": 4}  # the others run on one
 
 
 def rejecting_check(log):
@@ -114,7 +117,7 @@ def main():
                    "--ranks", str(ranks), "--threads", str(threads), "--", *map(str, command)]
         else:
             cmd = list(map(str, command))
-            if "-verify" in " ".join(cmd):
+            if ranks > 1 or "-verify" in " ".join(cmd):
                 cmd = [args.mpiexec, "-n", str(ranks), *cmd]
         begin = time.monotonic()
         env = dict(os.environ, OMP_NUM_THREADS=str(threads), PYTHONDONTWRITEBYTECODE="1")
@@ -138,7 +141,7 @@ def main():
                              threads=args.jobs)
             if record["returncode"]:
                 raise RuntimeError("Configure failed: " + record["log"])
-        record, log = run(name + "-build", ["cmake", "--build", build, "--target", "talus", "talus-case", "-j", args.jobs], threads=args.jobs)
+        record, log = run(name + "-build", ["cmake", "--build", build, "--target", "talus", "talus-case", "node_solver_test", "-j", args.jobs], threads=args.jobs)
         if record["returncode"]:
             raise RuntimeError("Build failed (not a kill): " + record["log"])
 
@@ -147,9 +150,8 @@ def main():
         if suite in ("terrain", "builtin"):
             command = [sys.executable, "-m", "unittest", "discover", "-s", private / "tests", "-p", f"test_{suite}.py", "-v"]
         else:
-            command = [build / "talus", flag]
-        ranks = 2 if suite in ("hybrid", "io") else 1
-        record, log = run(mid + "-" + suite, command, ranks=ranks,
+            command = [build / "node_solver_test"] if suite == "solver" else [build / "talus", flag]
+        record, log = run(mid + "-" + suite, command, ranks=RANKS.get(suite, 1),
                           threads=4 if suite == "hybrid" else 1)
         # Aborts caused by assertions/explicit runtime guards count; build,
         # launcher, signal, timeout and missing-PASS failures remain ERROR.

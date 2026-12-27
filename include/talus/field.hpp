@@ -87,6 +87,8 @@ public:
   std::map<int, double> conduct(std::vector<std::array<std::array<double, 4>, 4>> &surface);
   double conducted_charge() const; // this rank's share
   std::vector<double> local_values(Vec nodal) const; // at this rank's nodes, including ghosts
+  // Turns the share that this rank has in a value at each of its nodes into the sum over all ranks. Collective.
+  void add_shares(std::vector<double> &nodal) const;
   PetscInt dof(PetscInt geometric) const;
   void restore_potential();
   // Energy of the field and charge of the right-hand side. The shares of the ranks add up to them,

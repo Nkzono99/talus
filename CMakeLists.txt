@@ -50,6 +50,7 @@ add_library(talus_core
   src/case.cpp
   src/case_builtin.cpp
   src/case_mesh.cpp
+  src/core_waker.cpp
   src/distributed_mesh.cpp
   src/exterior.cpp
   src/field.cpp
@@ -251,7 +252,7 @@ ps_check(averages_python 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/
 set_tests_properties(averages_python PROPERTIES DEPENDS "averages_serial;averages_mpi4")
 # A whole run from its case file: units, the values of a part, the step, the charging factor and repartitions.
 ps_check(leaky_ground 2 1 TRUE $<TARGET_FILE:talus> -case "${CMAKE_SOURCE_DIR}/cases/leaky_ground.toml"
-  -balance_every 20 -balance_threshold 1 -balance_min_improvement 0 -output run)
+  -balance_every 20 -balance_measured false -balance_threshold 1 -balance_min_improvement 0 -output run)
 ps_check(leaky_ground_python 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/python/check_leaky_ground.py"
   "${CMAKE_SOURCE_DIR}/cases/leaky_ground.toml" "${CMAKE_BINARY_DIR}/checks/leaky_ground/run")
 set_tests_properties(leaky_ground_python PROPERTIES DEPENDS leaky_ground)

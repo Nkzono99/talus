@@ -235,6 +235,7 @@ void write_run_config(const Run &run, const CaseArguments &case_args, const std:
          << "\nfree_space=" << state.field.free_space << "\nbem_matrix_free=" << state.field.bem_matrix_free
          << "\nranks=" << mesh.size << "\nthreads=" << thread_count() << "\nmpi_thread_level=" << run.mpi_thread_level
          << "\nbalance_initial=" << o.balance.initial << "\nbalance_every=" << o.balance.every
+         << "\nbalance_measured=" << o.balance.measured
          << "\nbalance_cell_weight=" << o.balance.cell_weight
          << "\nbalance_particle_weight=" << o.balance.particle_weight
          << "\nbalance_walk_weight=" << o.balance.walk_weight << "\nbalance_threshold=" << o.balance.threshold

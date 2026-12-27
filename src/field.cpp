@@ -559,6 +559,20 @@ double Field::conducted_charge() const {
   PS_PETSC(VecRestoreArrayRead(conducted, &values));
   return sum;
 }
+void Field::add_shares(std::vector<double> &nodal) const {
+  require(nodal.size() == mesh.nodes.size(), "Node values do not match the mesh");
+  const PhaseScope scope(Phase::assemble);
+  Vec local, sum;
+  PS_PETSC(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, mpi_count(nodal.size()), nodal.data(), &local));
+  PS_PETSC(VecDuplicate(phi, &sum));
+  PS_PETSC(VecSet(sum, 0));
+  PS_PETSC(VecScatterBegin(scatter, local, sum, ADD_VALUES, SCATTER_REVERSE));
+  PS_PETSC(VecScatterEnd(scatter, local, sum, ADD_VALUES, SCATTER_REVERSE));
+  PS_PETSC(VecScatterBegin(scatter, sum, local, INSERT_VALUES, SCATTER_FORWARD));
+  PS_PETSC(VecScatterEnd(scatter, sum, local, INSERT_VALUES, SCATTER_FORWARD));
+  PS_PETSC(VecDestroy(&sum));
+  PS_PETSC(VecDestroy(&local));
+}
 std::vector<double> Field::local_values(Vec nodal) const {
   Vec local;
   PS_PETSC(VecDuplicate(local_phi, &local));
@@ -603,23 +617,19 @@ void Field::solve() {
   if (prolongation) {
     PS_PETSC(MatMultTranspose(prolongation, load, rhs));
     PS_PETSC(VecAXPY(rhs, -1., lift));
-    PetscInt first, last;
-    PS_PETSC(VecGetOwnershipRange(rhs, &first, &last));
-    for (const auto &body : floating_dof)
-      if (body.second >= first && body.second < last)
-        PS_PETSC(VecSetValue(rhs, body.second, floating_charge.at(body.first), ADD_VALUES));
-    PS_PETSC(VecAssemblyBegin(rhs));
-    PS_PETSC(VecAssemblyEnd(rhs));
   } else PS_PETSC(VecWAXPY(rhs, -1., lift, load));
-  if (!fixed.empty()) {
-    std::vector<PetscScalar> vals(fixed.size());
-    PS_PETSC(VecGetValues(boundary_values, static_cast<PetscInt>(fixed.size()), fixed.data(),
-                          vals.data()));
-    PS_PETSC(VecSetValues(rhs, static_cast<PetscInt>(fixed.size()), fixed.data(), vals.data(),
-                          INSERT_VALUES));
-  }
-  PS_PETSC(VecAssemblyBegin(rhs));
-  PS_PETSC(VecAssemblyEnd(rhs));
+  // Every rank sets rows of its own. The assembly of a vector would let all ranks wait for each other.
+  PetscInt first, last;
+  PetscScalar *values;
+  const PetscScalar *given;
+  PS_PETSC(VecGetOwnershipRange(rhs, &first, &last));
+  PS_PETSC(VecGetArray(rhs, &values));
+  PS_PETSC(VecGetArrayRead(boundary_values, &given));
+  for (const auto &body : floating_dof)
+    if (body.second >= first && body.second < last) values[body.second - first] += floating_charge.at(body.first);
+  for (const auto row : fixed) values[row - first] = given[row - first];
+  PS_PETSC(VecRestoreArrayRead(boundary_values, &given));
+  PS_PETSC(VecRestoreArray(rhs, &values));
   if (exterior) {
     exterior->solve(iterations, relative_residual);
     if (prolongation) PS_PETSC(MatMult(prolongation, algebra_phi, phi));
@@ -701,7 +711,8 @@ void Field::restore_potential() {
           "Checkpoint floating surface is not equipotential");
 }
 void Field::gather() {
-  const PhaseScope scope(Phase::gather);
+  auto &clock = phase_clock();
+  const auto caller = clock.enter(Phase::poisson);
   PS_PETSC(VecScatterBegin(scatter, phi, local_phi, INSERT_VALUES, SCATTER_FORWARD));
   PS_PETSC(VecScatterEnd(scatter, phi, local_phi, INSERT_VALUES, SCATTER_FORWARD));
   const PetscScalar *a;
@@ -721,12 +732,14 @@ void Field::gather() {
     auto next = values.begin();
     for (const auto &body : floating_dof) floating_potential[body.first] = *next++;
   }
+  clock.enter(Phase::gather);
   parallel_for(mesh.cells.size(), [&](std::size_t c) {
     electric[c] = {0, 0, 0};
     const auto &cell = gradient_cells[c];
     for (int i = 0; i < 4; ++i)
       electric[c] = electric[c] - potential[cell.node[i]] * cell.grad[i];
   });
+  clock.enter(caller);
 }
 double Field::energy_share() const {
   double u = 0;

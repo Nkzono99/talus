@@ -335,7 +335,8 @@ NodeSolver::Report NodeSolver::iterate(const Limits &limits) {
   const double limit = std::max(limits.relative * report.load, limits.absolute);
   double size = report.residual, step = 0, last = 0; // size: of the residual
   for (; size > limit; ++report.iterations) {
-    require(report.iterations < limits.iterations, "The Poisson solver has not converged");
+    require(report.iterations < limits.iterations,
+            "The Poisson solver has not converged in " + std::to_string(limits.iterations) + " iterations");
     precondition(size);
     // The direction is made conjugate to the last one with the residuals of both steps, because in
     // single precision the preconditioner is not exactly the same linear operator every time.
