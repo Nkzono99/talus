@@ -126,13 +126,13 @@ private:
   Vec external_load = nullptr; // what both add to the right-hand side; null without them
   void update_external();
   std::vector<V3> solver_points; // of the owned rows, until the solver is ready
-  // The part of Cell that the electric field and its energy need in every step.
+  // The part of Cell that the electric field needs in every step.
   struct GradientCell {
     std::array<int, 4> node{};
     std::array<V3, 4> grad{};
-    double energy_weight = 0; // half the permittivity times the volume
   };
   std::vector<GradientCell> gradient_cells;
+  std::vector<double> energy_weights; // by cell: half the permittivity times the volume
   std::vector<PetscInt> plane_nodes; // sorted geometric ids of the whole plane
   std::vector<std::size_t> plane_entries; // 4 * cell + corner of the local cells that touch it
   std::vector<PetscInt> plane_owned;
@@ -143,13 +143,20 @@ private:
   std::vector<Contact> contacts;
   Vec contact_share = nullptr; // by node; null without contacts
   void set_contact_share();
-  // The corners of cells that meet at each local node, as 4 * cell + corner and in the order of the cells.
-  struct Corners { std::vector<std::size_t> offset, entry; };
-  // Of the cells that can have charge, where the k-th tagged one has the number of cells + k; and of all cells, for
+  // Cells with loads for their nodes, each with the number of its load. For several threads there are also the corners
+  // that meet at each local node, in the order of the cells.
+  struct Corner { int load, corner; };
+  struct LoadedCells {
+    struct Cell { int load; std::array<int, 4> node; };
+    std::vector<Cell> cells;
+    std::vector<std::size_t> offset; // by node, of the corners
+    std::vector<Corner> corners;
+  };
+  // Those that can have charge, where the load of the k-th tagged one has the number of cells + k; and all cells, for
   // conduction and external fields.
-  Corners charged_corners, corners;
-  template <class Use> Corners meeting_corners(Use use) const;
-  template <class Load> void add_corners(const Corners &corners, Vec local, Load load) const;
+  LoadedCells charged_cells, all_cells;
+  template <class Number> LoadedCells loaded_cells(Number number) const;
+  template <class Load> void add_loads(const LoadedCells &, Vec local, Load load) const;
   void add_local(Vec local, Vec nodal) const; // and clears it
   void add_at_owners(const std::vector<std::array<double, 4>> &loads, Vec nodal); // of all cells
   bool at_owners = false;       // the load of the owners is not zero, on any rank

@@ -352,9 +352,9 @@ void Field::refresh_mesh() {
   for (const auto row : local_ids) first_image.push_back(first.emplace(row, mpi_count(first_image.size())).first->second);
   std::vector<std::size_t> number(mesh.cells.size());
   std::iota(number.begin(), number.end(), 0);
-  corners = {}; // made when it is needed
+  all_cells = {}; // made when it is needed
   for (std::size_t k = 0; k < mesh.tagged_cells.size(); ++k) number[mesh.tagged_cells[k]] = mesh.cells.size() + k;
-  charged_corners = meeting_corners([&](std::size_t c) {
+  charged_cells = loaded_cells([&](std::size_t c) {
     return mesh.cells[c].material == 1 || number[c] != c ? std::optional(number[c]) : std::nullopt;
   });
   plane_entries.clear();
@@ -366,7 +366,11 @@ void Field::refresh_mesh() {
           plane_entries.push_back(4 * c + i);
         }
   gradient_cells.clear();
-  for (const auto &c : mesh.cells) gradient_cells.push_back({c.node, c.grad, .5 * epsilon(c) * c.volume});
+  energy_weights.clear();
+  for (const auto &c : mesh.cells) {
+    gradient_cells.push_back({c.node, c.grad});
+    energy_weights.push_back(.5 * epsilon(c) * c.volume);
+  }
   electric.resize(mesh.cells.size());
   potential.resize(mesh.nodes.size());
   contacts.clear();
@@ -531,40 +535,48 @@ void Field::add(const Cell &c, const std::array<double, 4> &q, bool volume) {
     for (int i = 0; i < 4; ++i)
       plasma_load.at(c.order - mesh.cell_offsets[mesh.rank])[i] += q[i];
 }
-// use: the number of a cell in the entries, or nothing for a cell that is left out.
-template <class Use> Field::Corners Field::meeting_corners(Use use) const {
-  Corners found;
+// number: of the load of a cell, or nothing for a cell that is left out.
+template <class Number> Field::LoadedCells Field::loaded_cells(Number number) const {
+  LoadedCells found;
+  for (std::size_t c = 0; c < mesh.cells.size(); ++c)
+    if (const auto load = number(c)) found.cells.push_back({mpi_count(*load), mesh.cells[c].node});
+  if (thread_count() == 1) return found;
   found.offset.assign(mesh.nodes.size() + 1, 0);
-  for (std::size_t c = 0; c < mesh.cells.size(); ++c)
-    if (use(c))
-      for (int node : mesh.cells[c].node) ++found.offset.at(node + 1);
+  for (const auto &cell : found.cells)
+    for (int node : cell.node) ++found.offset.at(node + 1);
   std::partial_sum(found.offset.begin(), found.offset.end(), found.offset.begin());
-  found.entry.resize(found.offset.back());
+  found.corners.resize(found.offset.back());
   auto next = found.offset;
-  for (std::size_t c = 0; c < mesh.cells.size(); ++c)
-    if (const auto number = use(c))
-      for (int i = 0; i < 4; ++i) found.entry[next[mesh.cells[c].node[i]]++] = 4 * *number + i;
+  for (const auto &cell : found.cells)
+    for (int i = 0; i < 4; ++i) found.corners[next[cell.node[i]]++] = {cell.load, i};
   return found;
 }
-template <class Load> void Field::add_corners(const Corners &corners, Vec local, Load load) const {
-  require(corners.offset.size() == mesh.nodes.size() + 1, "Refresh the field mesh after changing mesh topology");
+// Each node gets the loads in the order of the cells. One thread can go through the cells themselves, whose loads
+// then come one after the other from memory.
+template <class Load> void Field::add_loads(const LoadedCells &loaded, Vec local, Load load) const {
+  require(potential.size() == mesh.nodes.size(), "Refresh the field mesh after changing mesh topology");
   PetscScalar *values;
   PS_PETSC(VecGetArray(local, &values));
-  parallel_for(mesh.nodes.size(), [&](std::size_t node) {
-    double sum = 0;
-    for (auto j = corners.offset[node]; j < corners.offset[node + 1]; ++j) sum += load(corners.entry[j]);
-    values[node] += sum;
-  });
+  if (loaded.offset.empty())
+    for (const auto &cell : loaded.cells) {
+      const std::array<double, 4> &q = load(cell.load);
+      for (int i = 0; i < 4; ++i) values[cell.node[i]] += q[i];
+    }
+  else
+    parallel_for(mesh.nodes.size(), [&](std::size_t node) {
+      double sum = 0;
+      for (auto j = loaded.offset[node]; j < loaded.offset[node + 1]; ++j)
+        sum += load(loaded.corners[j].load)[loaded.corners[j].corner];
+      values[node] += sum;
+    });
   PS_PETSC(VecRestoreArray(local, &values));
 }
 void Field::add_cell_loads() {
-  const auto cells = mesh.cells.size();
-  require(plasma_load.size() == cells && tagged_load.size() == mesh.tagged_cells.size(),
+  const int cells = mpi_count(mesh.cells.size());
+  require(plasma_load.size() == mesh.cells.size() && tagged_load.size() == mesh.tagged_cells.size(),
           "Element load size does not match mesh");
-  add_corners(charged_corners, local_load, [&](std::size_t entry) {
-    const auto cell = entry / 4;
-    return cell < cells ? plasma_load[cell][entry % 4] : tagged_load[cell - cells][entry % 4];
-  });
+  add_loads(charged_cells, local_load, [&, plasma = plasma_load.data(), tagged = tagged_load.data()](int load)
+            -> const std::array<double, 4> & { return load < cells ? plasma[load] : tagged[load - cells]; });
 }
 void Field::add_local(Vec local, Vec nodal) const {
   // The gather graph includes ghost nodes and maps geometric (not reduced
@@ -574,11 +586,11 @@ void Field::add_local(Vec local, Vec nodal) const {
   PS_PETSC(VecSet(local, 0));
 }
 void Field::add_at_owners(const std::vector<std::array<double, 4>> &loads, Vec nodal) {
-  if (corners.offset.empty()) corners = meeting_corners([](std::size_t c) { return std::optional(c); });
+  if (all_cells.cells.empty()) all_cells = loaded_cells([](std::size_t c) { return std::optional(c); });
   Vec local;
   PS_PETSC(VecDuplicate(local_load, &local));
   PS_PETSC(VecSet(local, 0));
-  add_corners(corners, local, [&](std::size_t entry) { return loads[entry / 4][entry % 4]; });
+  add_loads(all_cells, local, [&](int cell) -> const std::array<double, 4> & { return loads[cell]; });
   add_local(local, nodal);
   PS_PETSC(VecDestroy(&local));
 }
@@ -986,8 +998,7 @@ void Field::find_electric() {
 }
 double Field::energy_share() const {
   double u = 0;
-  for (std::size_t i = 0; i < gradient_cells.size(); ++i)
-    u += gradient_cells[i].energy_weight * dot(electric[i], electric[i]);
+  for (std::size_t i = 0; i < energy_weights.size(); ++i) u += energy_weights[i] * dot(electric[i], electric[i]);
   return u;
 }
 double Field::exterior_energy() const {
