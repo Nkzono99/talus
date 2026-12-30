@@ -317,6 +317,8 @@ void average_after_repartition(MPI_Comm comm) {
   ParticleSet p(m);
   p.observables.options = {0, 0, true};
   p.initialize(pair_model(8)); // only half of the cells hold particles
+  p.averages.reset(m, 2, {.3, 0, 1});
+  const double part = ExponentialAverages::alpha(.1, .3);
   for (std::size_t ci = 0; ci < m.cells.size(); ++ci)
     for (int face = 0; face < 4; ++face)
       if (m.cells[ci].material == 1 && m.cells[ci].boundary[face] == 30)
@@ -330,15 +332,22 @@ void average_after_repartition(MPI_Comm comm) {
       options.min_improvement = 0;
       check(rebalance(m, p, f, options, true).changed == (m.size > 1), "cells move between the ranks", comm);
     }
-    p.deposit(f);
+    p.deposit(f, &p.averages.deposition);
     f.solve();
-    auto before = p.observables.faces;
+    const auto before = p.observables.faces;
+    const auto earlier = p.averages.faces;
     p.observables.sample(f, p, step * .1, .1);
+    p.averages.sample(f, p, step, .1);
     const auto now = surface_fields(f, p, true);
     for (std::size_t i = 0; i < before.size(); ++i) {
       const auto &face = p.observables.faces[i];
       const auto fields = face_fields(f, now, face.cell, face.face);
       for (int k = 0; k < 4; ++k) good = good && std::abs(face.integral[k] - before[i].integral[k] - .1 * fields[k]) < 1e-12;
+      const std::array<double, 2> latest{face_sigma(m, now, face.cell, face.face), fields[2]};
+      for (std::size_t k = 0; k < 2; ++k) {
+        const auto at = i * p.averages.face_width() + k;
+        good = good && std::abs(p.averages.faces[at] - (1 - part) * earlier[at] - part * latest[k]) < 1e-12;
+      }
     }
   }
   check(good, "surface averages after a repartition", comm);

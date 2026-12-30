@@ -140,7 +140,7 @@ struct ParticleSet {
   void configure_reservoirs();
   void update_reservoirs(double dt);
   void configure_weights();
-  // Returns the cells in which particles were split or merged.
+  // Returns the cells whose particles may have changed or taken other places.
   std::vector<int> control_weights(const Field &, double dt, std::uint64_t step);
   // Velocity Verlet up to the new positions. The closing half kick of the step is due with the field that is
   // solved for next; the following advance performs it on its way, unless finish_step does so before.
