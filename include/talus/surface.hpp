@@ -34,7 +34,14 @@ struct SurfaceFields {
   std::vector<double> area, flux, filtered, sigma;
   std::vector<double> body_area, body_sigma;
   std::set<int> body_tags;
-  std::vector<std::size_t> stencil; // optional cached support of physical boundary nodes
+};
+// What surface_fields needs of the mesh alone. Whoever asks for the fields again and again keeps it, until the
+// cells move between the ranks.
+struct SurfaceGeometry {
+  bool known = false;
+  std::vector<double> area, body_area; // by node
+  std::vector<std::size_t> cells;      // those with a node on a surface
+  void find(const Field &);            // Collective, unless it is known
 };
 // The key uses Morton cell order, unchanged by MPI repartition, then local face.
 inline std::uint64_t surface_key(const Cell &c, int face) {
@@ -42,7 +49,7 @@ inline std::uint64_t surface_key(const Cell &c, int face) {
 }
 bool observable_face(const Cell &, int face);
 SurfaceFields surface_fields(const Field &, const ParticleSet &, bool filter,
-                             const SurfaceFields *geometry = nullptr);
+                             const SurfaceGeometry *geometry = nullptr);
 std::array<double, 4> face_fields(const Field &, const SurfaceFields &, int cell, int face);
 double face_sigma(const Mesh &, const SurfaceFields &, int cell, int face);
 struct SurfaceObservables {
@@ -73,6 +80,7 @@ struct SurfaceObservables {
 private:
   void set_slots(const Mesh &, PetscInt first);
   void clear_window();
+  SurfaceGeometry geometry;              // for the window averages
   PetscInt first_cell = 0;               // Morton number of the first local cell
   std::vector<std::array<int, 4>> slots; // by cell: the index of each face, or -1
 };

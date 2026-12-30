@@ -131,15 +131,17 @@ struct ParticleSet {
   // the excess. Serial callers add it to external_charge, which this must not touch: births call
   // it from worker threads.
   double surface_transfer(int cell, int face, const V3 &x, double carried);
-  void emit_electrons(int cell, int face, const V3 &x, double remaining, double temperature,
-                      std::uint64_t number, Random &, const Field *, std::vector<Flight> &,
-                      SurfaceEvent kind = secondary_event);
+  // Secondary electrons from a point of a face. emitted is their species as it leaves the surface, see emission.
+  void emit_electrons(int cell, int face, const V3 &x, double remaining, int species, const Species &emitted,
+                      std::uint64_t number, Random &, const Field *, std::vector<Flight> &);
+  Species emission(int species, double temperature) const; // at rest, with this temperature
   // Reverse traversal is useful for checking stream/commit-order independence.
   void inject_sources(const Field &, double dt, std::uint64_t step, bool reverse_faces = false);
   void configure_reservoirs();
   void update_reservoirs(double dt);
   void configure_weights();
-  void control_weights(const Field &, double dt, std::uint64_t step);
+  // Returns the cells in which particles were split or merged.
+  std::vector<int> control_weights(const Field &, double dt, std::uint64_t step);
   // Velocity Verlet up to the new positions. The closing half kick of the step is due with the field that is
   // solved for next; the following advance performs it on its way, unless finish_step does so before.
   void advance(const Field &field, double dt, std::uint64_t step) { advance(field, dt, step, nullptr, nullptr); }
@@ -172,9 +174,11 @@ struct ParticleSet {
   std::map<int, double> body_charges() const;
 private:
   // A deposition in parts: the first clears the loads, the last assembles them. In between, add the
-  // particles from first on; the order within each cell is that of the storage.
+  // particles from first on; the order within each cell is that of the storage. deposit_again repeats it for
+  // some cells.
   void begin_deposit(Field &field, std::vector<double> *moments) const;
   void add_deposit(Field &field, std::size_t first, std::vector<double> *moments) const;
+  void deposit_again(Field &field, const std::vector<int> &cells, std::vector<double> *moments) const;
   void end_deposit(Field &field) const;
   void advance(const Field &, double dt, std::uint64_t step, Field *loaded, std::vector<double> *moments);
   void come_to_rest(const Particle &);

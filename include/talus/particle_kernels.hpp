@@ -17,7 +17,7 @@ constexpr int flight_unfinished = -2;
 // owned cell and 4 + rank where it ends in a halo cell (its cell is then the owner's index), as
 // trace_to_event returns them. It is flight_unfinished where the flight has been left at some point of its
 // way for trace_to_event: at a wall, a periodic or rank boundary, or too near a face.
-void trace_flights(Flight *flights, int count, const Mesh &mesh, int *terminal);
+void trace_flights(Flight *flights, int count, const Mesh &mesh, const std::vector<ParticleWallState> &walls, int *terminal);
 
 // boris_velocity for up to eight species or particles. Without a magnetic field only factor counts.
 struct KickTable {
