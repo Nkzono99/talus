@@ -252,7 +252,7 @@ PS_OPTION("", "bool", "true", "none", "mesh.parts.<i>.dielectric", "", "geometry
 PS_OPTION("", "table", "{}", "none", "materials.<name>", "", "materials", "case", "共通表面則（surfaces.<name> と同じキー）")
 PS_OPTION("", "table", "{}", "none", "memo", "", "memo", "case", "計算には使わない自由記述")
 PS_OPTION("-verify_case", "bool", "false", "none", "", "", "verification", "verification", "ケース単位・優先順位・タグ・unknown key の検証")
-PS_OPTION("-shared_memory_solver", "bool", "true", "none", "solver.shared_memory", "", "solver", "CG + GAMG, several ranks", "複数の rank では、PETSc の CG + GAMG の代わりに、1 ノードの rank が共有メモリの上で解く組込の CG + 多重格子を使う")
+PS_OPTION("-shared_memory_solver", "bool", "true", "none", "solver.shared_memory", "", "solver", "CG + GAMG, several ranks", "複数の rank では、PETSc の CG + GAMG の代わりに、1 ノードの rank が共有メモリの上で解く組込の CG + 多重格子を使う。自由空間境界の前処理も、KSP 法が fgmres なら組込の多重格子になる")
 PS_OPTION("-direct_max_dofs", "int", "0", "none", "solver.direct_max_dofs", "", "solver", "Poisson LU/Cholesky", "直接法を許可する自由度上限（0 は無制限）")
 PS_OPTION("", "string", "fixed", "none", "mesh.boundary_models.bottom", "", "geometry", "case", "下面: fixed / wall / open")
 PS_OPTION("", "string", "fixed", "none", "mesh.boundary_models.top", "", "geometry", "case", "上面: fixed / wall / open")

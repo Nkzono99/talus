@@ -434,6 +434,10 @@ void verify_conduction(MPI_Comm comm, const std::string &directory) {
   leaking_body(comm, false);
   leaking_body(comm, true);
   leaking_body(comm, true, 1e4);
+  // GMRES named by the user keeps the settings that a good conductor needs.
+  PS_PETSC(PetscOptionsSetValue(nullptr, "-exterior_ksp_type", "gmres"));
+  leaking_body(comm, true, 1e4);
+  PS_PETSC(PetscOptionsClearValue(nullptr, "-exterior_ksp_type"));
   contact_line(comm, true);
   contact_line(comm, false);
   checkpoint(comm, directory);

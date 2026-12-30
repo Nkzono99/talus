@@ -290,7 +290,8 @@ Exterior::Exterior(const Mesh &m, Mat matrix, Mat close, std::vector<V3> points,
   // Every rank takes as many triangles as the others, wherever its cells are. Their order is that of the keys.
   auto triangles = allgather_records(local, m.comm);
   const int total = mpi_count(triangles.size());
-  require(total > 0 && (matrix_free || total <= max_faces),
+  require(total > 0, "Free space outside needs an outer boundary");
+  require(matrix_free || total <= max_faces,
           "The outer boundary has " + std::to_string(total) + " faces, more than -bem_max_faces; coarsen the mesh there or "
           "increase the limit");
   std::sort(triangles.begin(), triangles.end(), [](const Triangle &a, const Triangle &b) { return a.key < b.key; });
@@ -338,7 +339,11 @@ Exterior::Exterior(const Mesh &m, Mat matrix, Mat close, std::vector<V3> points,
   PS_PETSC(MatSetOption(approximation, MAT_SPD, PETSC_TRUE));
   PS_PETSC(KSPCreate(m.comm, &solver));
   PS_PETSC(KSPSetOptionsPrefix(solver, "exterior_"));
-  PS_PETSC(KSPSetType(solver, KSPFGMRES)); // the multigrid may work in single precision, and is then not exactly linear
+  // The multigrid may work in single precision, and is then not exactly linear. The type comes before the settings
+  // below, because a later change of it would undo them.
+  char type[128] = KSPFGMRES;
+  PS_PETSC(ps::OptionsGetString(nullptr, nullptr, "-exterior_ksp_type", type, sizeof(type), nullptr));
+  PS_PETSC(KSPSetType(solver, type));
   PS_PETSC(KSPSetPCSide(solver, PC_RIGHT)); // the tolerance is one for the residual itself
   PS_PETSC(KSPGMRESSetRestart(solver, 200));
   // A good conductor on a floating body has one very small eigenvalue. Without the second orthogonalization the
@@ -370,8 +375,8 @@ Exterior::Exterior(const Mesh &m, Mat matrix, Mat close, std::vector<V3> points,
     PS_PETSC(MatCreateShell(m.comm, owned_nodes, owned_nodes, global_nodes, global_nodes, this, &system));
     PS_PETSC(MatShellSetOperation(system, MATOP_MULT, reinterpret_cast<void (*)(void)>(condensed_product)));
     PS_PETSC(MatShellSetOperation(system, MATOP_CREATE_VECS, reinterpret_cast<void (*)(void)>(condensed_vectors)));
-    // PETSc multiplies a plain vector with all those of the Krylov space at once, and the last bit of the result can
-    // differ from run to run: a restart would not go on bit by bit. Of nested vectors it takes one product at a time.
+    // PETSc adds several plain vectors at once, and the last bit of the sum then depends on where they lie in memory:
+    // a restart would not go on bit by bit. Nested vectors it adds one after the other.
     PS_PETSC(VecCreateNest(m.comm, 1, nullptr, &phi, &both));
     PS_PETSC(VecCreateNest(m.comm, 1, nullptr, &work, &both_right));
   }
@@ -543,6 +548,7 @@ void Exterior::solve(PetscInt &iterations, double &relative_residual) {
   // Assemble the parent through the public API before KSP computes ||b||.
   PS_PETSC(VecAssemblyBegin(both_right));
   PS_PETSC(VecAssemblyEnd(both_right));
+  PS_PETSC(VecNorm(both_right, NORM_2, &nb));
   PS_PETSC(KSPSolve(solver, both_right, both));
   if (kernel) {
     Vec residual;
@@ -552,7 +558,6 @@ void Exterior::solve(PetscInt &iterations, double &relative_residual) {
     PS_PETSC(VecAssemblyBegin(residual));
     PS_PETSC(VecAssemblyEnd(residual));
     PS_PETSC(VecNorm(residual, NORM_2, &nr));
-    PS_PETSC(VecNorm(both_right, NORM_2, &nb));
     PS_PETSC(VecDestroy(&residual));
   } else {
     PS_PETSC(VecCopy(phi, work));
@@ -562,7 +567,6 @@ void Exterior::solve(PetscInt &iterations, double &relative_residual) {
     PS_PETSC(MatMultAdd(coupling, flux, work, work));
     PS_PETSC(VecAXPY(work, -1, right));
     PS_PETSC(VecNorm(work, NORM_2, &nr));
-    PS_PETSC(VecNorm(right, NORM_2, &nb));
   }
   PS_PETSC(KSPGetIterationNumber(solver, &iterations));
   relative_residual = nr / std::max(nb, 1e-30);

@@ -101,7 +101,7 @@
         },
         "shared_memory": {
           "type": "boolean",
-          "description": "複数の rank では、PETSc の CG + GAMG の代わりに、1 ノードの rank が共有メモリの上で解く組込の CG + 多重格子を使う; default=true; normalized unit=none"
+          "description": "複数の rank では、PETSc の CG + GAMG の代わりに、1 ノードの rank が共有メモリの上で解く組込の CG + 多重格子を使う。自由空間境界の前処理も、KSP 法が fgmres なら組込の多重格子になる; default=true; normalized unit=none"
         },
         "direct_max_dofs": {
           "type": "integer",
