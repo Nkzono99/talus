@@ -168,6 +168,9 @@ one("T01", "averaging windows close without allowing for rounded times", "src/su
 one("W01", "contact while still leaving the wall treated as an impact", "src/particles.cpp", "if (dot(hit_velocity, normal) < 0 &&", "if (false && dot(hit_velocity, normal) < 0 &&", "defects")
 one("W03", "secondaries born while the particle still leaves the wall", "src/particles.cpp", "rule.law.backscatter + rule.law.yield_max > 0))) {", "rule.law.backscatter > 0))) {", "defects")
 one("W02", "reflection into the other wall of an edge repeated", "src/particles.cpp", "if (wall.zero_elapsed_hits >= 8 && dot(velocity, previous_normal) > 0)", "if (false)", "defects")
+one("W04", "every wall follows the law of the first one hit", "src/particles.cpp", "if (rule.tag == tag) return rule;", "return rule;", "physics")
+one("W05", "merge leaves out groups at the cap of the weight", "src/weights.cpp", "3 * need.lightest <= 2 * std::min(need.limit, merged_weights[k % ns]) * (1 + 1e-12)", "3 * need.lightest <= std::min(need.limit, merged_weights[k % ns])", "weights")
+one("W06", "surface averages keep the areas of the cells before a repartition", "src/surface.cpp", "  geometry = {};\n  first_cell = first;", "  first_cell = first;", "extensions_ranks")
 # The vector kernels run by default where the CPU has AVX-512; elsewhere these survive.
 one("V01", "vector walk overshoots a crossed face", "src/particle_kernels.cpp", "const __m512d part = _mm512_mul_pd(_mm512_min_pd(fraction, one), f.remaining);", "const __m512d part = f.remaining;", "verify")
 one("V02", "vector deposition without shape weights", "src/particle_kernels.cpp", "table.data()));\n    for (int i = 0; i < 4; ++i) w[i] = _mm512_mul_pd(q, w[i]);", "table.data()));\n    for (int i = 0; i < 4; ++i) w[i] = _mm512_mul_pd(q, _mm512_set1_pd(.25));", "verify")
