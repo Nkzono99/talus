@@ -137,16 +137,24 @@ void verify_weights(MPI_Comm comm, const std::string &directory) {
           "Single-merge conservation fixture did not merge");
   require(single.electrode_charge == .125 && single.floating_charge.at(123) == .25,
           "Resampling changed boundary charge ledger");
-  // Three equal weights fit into two of the largest weight up to 2/3 of it, here twice the target weight. Just
-  // below, one group of three in each cell becomes two; just above, nothing happens.
-  for (const bool fits : {true, false}) {
+  // Three equal weights fit into two of the largest weight up to 2/3 of it. This is twice the target weight for
+  // the first species and the weight at birth for the second. Just below, one group of three in each cell becomes
+  // two; just above, nothing happens.
+  double birth = 1e300;
+  for (const auto &c : mesh.cells) birth = std::min(birth, c.volume);
+  birth = -global_max(-birth, comm);
+  for (const int species : {0, 1}) for (const bool fits : {true, false}) {
     ParticleSet equal(mesh);
-    equal.configure(single.physics);
-    equal.physics.weights.merge_max_ratio = 0;
+    auto pair = single.physics;
+    pair.species.push_back(pair.species[0]);
+    pair.species[1].name = "other";
+    equal.configure(pair);
+    equal.physics.species[0].macro_weight = 1e3;
+    equal.physics.species[1].macro_weight = birth;
     for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci)
       for (int j = 0; j < 5; ++j)
-        equal.particles.push_back(equal.create_particle(ci, 0, mesh.cells[ci].center(), {.1 + .04 * j, .5 - .06 * j, -.2 - .03 * j},
-                                                        mesh.cells[ci].volume * (fits ? 1.33 : 1.34)));
+        equal.particles.push_back(equal.create_particle(ci, species, mesh.cells[ci].center(), {.1 + .04 * j, .5 - .06 * j, -.2 - .03 * j},
+                                                        (species ? birth : 2 * mesh.cells[ci].volume) * (fits ? .665 : .67)));
     equal.control_weights(f, 0, 1);
     require(equal.weight_splits == 0 && equal.weight_merges == (fits ? mesh.cells.size() : 0) &&
                 equal.particles.size() == (fits ? 4 : 5) * mesh.cells.size(),

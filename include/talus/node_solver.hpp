@@ -49,6 +49,9 @@ public:
   // charges: more of it in the common rows, the same on every rank. So is the report.
   Report solve(const std::vector<double> &shares, bool all, const std::vector<double> &charges, const Limits &limits,
                std::vector<double> &values, std::vector<double> &common);
+  // One cycle of the multigrid for the sum of the shares, as the preconditioner of an iteration elsewhere. In single
+  // precision it is not exactly linear. The next solve needs set_start.
+  void precondition(const std::vector<double> &shares, std::vector<double> &values);
   int ranks() const { return ranks_; }                     // that solve
   const std::vector<int> &sizes() const { return sizes_; } // rows of the levels, from the finest to the coarsest
   double amplification() const { return amplification_; }  // of a residual by the multigrid, about

@@ -53,4 +53,6 @@ void multiply(const DenseRows<double> &a, const double *x, double *y);
 // Of a multiple of 8 entries.
 double dot_product(const double *a, const double *b, int count);
 void subtract_multiple(double factor, const double *x, double *y, int count); // y -= factor x
+// The same for several x one after the other, stride entries apart, and for any count.
+void subtract_multiples(const double *factors, const double *x, std::size_t stride, int rows, double *y, int count);
 } // namespace ps

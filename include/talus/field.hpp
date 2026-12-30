@@ -126,6 +126,7 @@ private:
   Vec external_load = nullptr; // what both add to the right-hand side; null without them
   void update_external();
   std::vector<V3> solver_points; // of the owned rows, until the solver is ready
+  Mat without_bodies(Mat) const;
   // The part of Cell that the electric field needs in every step.
   struct GradientCell {
     std::array<int, 4> node{};

@@ -80,9 +80,11 @@ void matrix_free(MPI_Comm comm) {
   const double energy_error = std::abs(dense.energy() - streamed.energy());
   check(error < 1e-8 && energy_error < 1e-9 && streamed.relative_residual < 1e-8,
         "matrix-free potential, field, energy and true residual", comm);
+  check(dense.iterations < 20 && streamed.iterations < 40, "iterations with the space outside", comm);
   if (!mesh.rank)
     std::cout << "PASS matrix_free_exterior max_field_error=" << error
               << " energy_error=" << energy_error << " residual=" << streamed.relative_residual
+              << " iterations=" << dense.iterations << ',' << streamed.iterations
               << '\n';
 }
 void scatter_load(MPI_Comm comm) {

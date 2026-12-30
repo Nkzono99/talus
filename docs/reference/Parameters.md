@@ -253,8 +253,8 @@
 | -ksp_atol | solver.ksp_atol | real | 1e-13 | none | PETSc KSP | Poisson: 絶対残差 |
 | -ksp_max_it | solver.ksp_max_it | int | 2000 | none | PETSc KSP | Poisson: 反復上限 |
 | -pc_gamg_threshold | solver.pc_gamg_threshold | real | PETSc default | none | PETSc KSP | Poisson: GAMG 接続閾値 |
-| -exterior_ksp_type | solver.exterior.ksp_type | string | gmres | none | PETSc KSP | FEM-BEM 外部結合: KSP 法 |
-| -exterior_pc_type | solver.exterior.pc_type | string | none | none | PETSc KSP | FEM-BEM 外部結合: 前処理 |
+| -exterior_ksp_type | solver.exterior.ksp_type | string | fgmres | none | PETSc KSP | FEM-BEM 外部結合: KSP 法 |
+| -exterior_pc_type | solver.exterior.pc_type | string | gamg | none | PETSc KSP | FEM-BEM 外部結合: 前処理 |
 | -exterior_ksp_rtol | solver.exterior.ksp_rtol | real | 1e-10 | none | PETSc KSP | FEM-BEM 外部結合: 相対残差 |
 | -exterior_ksp_atol | solver.exterior.ksp_atol | real | 1e-13 | none | PETSc KSP | FEM-BEM 外部結合: 絶対残差 |
 | -exterior_ksp_max_it | solver.exterior.ksp_max_it | int | 4000 | none | PETSc KSP | FEM-BEM 外部結合: 反復上限 |
@@ -262,7 +262,7 @@
 | -exterior_pc_gamg_threshold | solver.exterior.pc_gamg_threshold | real | PETSc default | none | PETSc KSP | FEM-BEM 外部結合: GAMG 接続閾値 |
 | -exterior_ksp_gmres_restart | solver.exterior.ksp_gmres_restart | int | 200 | none | PETSc KSP | FEM-BEM 外部結合: GMRES restart 長 |
 | — | solver.petsc | table | {} | none | case | PETSc の任意オプション（先頭 dash なし、scalar 値） |
-| -shared_memory_solver | solver.shared_memory | bool | true | none | CG + GAMG, several ranks | 複数の rank では、PETSc の CG + GAMG の代わりに、1 ノードの rank が共有メモリの上で解く組込の CG + 多重格子を使う |
+| -shared_memory_solver | solver.shared_memory | bool | true | none | CG + GAMG, several ranks | 複数の rank では、PETSc の CG + GAMG の代わりに、1 ノードの rank が共有メモリの上で解く組込の CG + 多重格子を使う。自由空間境界の前処理も、KSP 法が fgmres なら組込の多重格子になる |
 | -direct_max_dofs | solver.direct_max_dofs | int | 0 | none | Poisson LU/Cholesky | 直接法を許可する自由度上限（0 は無制限） |
 
 ## normalization

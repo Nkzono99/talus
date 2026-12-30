@@ -8,13 +8,15 @@
 #include <numeric>
 
 namespace ps {
-namespace {
-struct Triangle {
+struct Exterior::Triangle {
+  std::uint64_t key; // surface_key
   std::array<PetscInt, 3> gid;
   std::array<V3, 3> x;
   V3 normal, center;
   double area;
 };
+using Triangle = Exterior::Triangle;
+namespace {
 // Gauss-Legendre on [0,1]; Duffy coordinates handle the weak self singularity.
 std::vector<std::array<double, 2>> gauss(int n) {
   std::vector<std::array<double, 2>> rule(n);
@@ -63,6 +65,46 @@ std::array<double, 4> kernels(const V3 &target, const Triangle &source, bool sel
       }
   }
   return value;
+}
+// Solves V X = T for the dense matrices of which each rank holds some rows, first[r] to first[r + 1]. rows: those of
+// this rank one after the other, width entries each: V, then T, in whose place X is on return. V, the potential of
+// charges on the triangles, is up to the areas of these close to a symmetric positive definite matrix. So the
+// elimination looks for pivots only within blocks of rows of one rank. It also clears the rows above each block:
+// all ranks have the same work to the end.
+void eliminate(std::vector<double> &rows, int width, const std::vector<int> &first, int rank, MPI_Comm comm) {
+  constexpr int most = 32, part = 512; // rows of a block, and columns of it that fit into the cache
+  const auto stride = static_cast<std::size_t>(width);
+  std::vector<double> block; // of the solved rows, from the column after them on
+  for (int owner = 0; owner + 1 < static_cast<int>(first.size()); ++owner)
+    for (int begin = first[owner]; begin < first[owner + 1]; begin += most) {
+      const int end = std::min(begin + most, first[owner + 1]), size = end - begin, rest = width - end;
+      const int own = owner == rank ? begin - first[rank] : -1; // the first row of the block, on its owner
+      block.resize(static_cast<std::size_t>(size) * rest);
+      if (own >= 0) {
+        double *base = &rows[own * stride];
+        for (int k = 0; k < size; ++k) {
+          const int column = begin + k;
+          int largest = k;
+          for (int i = k + 1; i < size; ++i)
+            if (std::abs(base[i * stride + column]) > std::abs(base[largest * stride + column])) largest = i;
+          if (largest != k) std::swap_ranges(base + k * stride + column, base + (k + 1) * stride, base + largest * stride + column);
+          double *row = base + k * stride;
+          const double pivot = row[column];
+          require(pivot != 0 && is_finite(pivot), "Singular free-space boundary matrix");
+          for (int j = column + 1; j < width; ++j) row[j] /= pivot;
+          for (int i = 0; i < size; ++i)
+            if (i != k) subtract_multiples(base + i * stride + column, row + column + 1, stride, 1, base + i * stride + column + 1, width - column - 1);
+        }
+        for (int k = 0; k < size; ++k) std::copy_n(base + k * stride + end, rest, &block[static_cast<std::size_t>(k) * rest]);
+      }
+      MPI_Bcast(block.data(), mpi_count(block.size()), MPI_DOUBLE, owner, comm);
+      for (int from = 0; from < rest; from += part)
+        parallel_for(static_cast<std::size_t>(first[rank + 1] - first[rank]), [&](std::size_t i) {
+          if (own >= 0 && static_cast<int>(i) >= own && static_cast<int>(i) < own + size) return;
+          double *row = &rows[i * stride];
+          subtract_multiples(row + begin, &block[from], rest, size, row + end + from, std::min(part, rest - from));
+        });
+    }
 }
 } // namespace
 struct ExteriorKernel {
@@ -183,12 +225,49 @@ struct ExteriorKernel {
     PetscFunctionReturn(PETSC_SUCCESS);
   }
 };
-Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_faces,
-                   bool matrix_free, const std::vector<PetscInt> &fixed,
-                   const std::function<PetscInt(PetscInt)> &dof, bool warm_start) {
-  PetscInt owned_nodes, global_nodes;
+namespace {
+// Runs a member function on the context of a matrix or a preconditioner, for PETSc.
+template <class T, class Call> PetscErrorCode run(void *context, Call call) {
+  PetscFunctionBeginUser;
+  try {
+    call(*static_cast<T *>(context));
+  } catch (const std::exception &e) {
+    SETERRQ(PETSC_COMM_SELF, PETSC_ERR_LIB, "%s", e.what());
+  }
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+PetscErrorCode condensed_product(Mat a, Vec x, Vec y) {
+  void *context;
+  PetscFunctionBeginUser;
+  PetscCall(MatShellGetContext(a, &context));
+  PetscCall(run<Exterior>(context, [&](Exterior &e) { e.condensed(x, y); }));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+PetscErrorCode condensed_vectors(Mat a, Vec *right, Vec *left) {
+  void *context;
+  PetscFunctionBeginUser;
+  PetscCall(MatShellGetContext(a, &context));
+  for (auto *target : {right, left})
+    if (target) PetscCall(VecDuplicate(static_cast<Exterior *>(context)->unknowns(), target));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+PetscErrorCode precondition(PC pc, Vec x, Vec y) {
+  void *context;
+  PetscFunctionBeginUser;
+  PetscCall(PCShellGetContext(pc, &context));
+  PetscCall(run<Exterior>(context, [&](Exterior &e) { e.precondition(x, y); }));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+} // namespace
+Exterior::Exterior(const Mesh &m, Mat matrix, Mat close, std::vector<V3> points, Vec potential, Vec load,
+                   int max_faces, bool matrix_free, const std::vector<PetscInt> &fixed,
+                   const std::function<PetscInt(PetscInt)> &dof, bool warm_start)
+    : stiffness(matrix), approximation(close), phi(potential), right(load), solver_points(std::move(points)),
+      comm(m.comm), node_counts(m.size), node_begins(m.size) {
+  PetscInt owned_nodes, global_nodes, first_node, last_node;
   PS_PETSC(VecGetLocalSize(phi, &owned_nodes));
   PS_PETSC(VecGetSize(phi, &global_nodes));
+  PS_PETSC(VecGetOwnershipRange(phi, &first_node, &last_node));
   for (int periodic : m.options.periodic)
     require(!periodic, "Free-space Green function cannot be combined with periodic directions");
   std::vector<Triangle> local;
@@ -196,6 +275,7 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
     for (int face = 0; face < 4; ++face)
       if (c.neighbor_rank[face] < 0 && c.boundary[face] == 50) {
         Triangle t{};
+        t.key = surface_key(c, face);
         int j = 0;
         for (int i = 0; i < 4; ++i)
           if (i != face) {
@@ -206,24 +286,23 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
         t.area = c.area(face);
         t.normal = c.outward(face);
         local.push_back(t);
-        faces.push_back(surface_key(c, face));
       }
-  const int count = mpi_count(local.size());
-  std::vector<int> counts(m.size), offsets(m.size);
-  MPI_Allgather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, m.comm);
-  int total = 0, first = 0;
-  for (int r = 0; r < m.size; ++r) {
-    if (r == m.rank)
-      first = total;
-    if (!matrix_free)
-      offsets[r] = total;
-    require(counts[r] <= std::numeric_limits<int>::max() - total,
-            "Exterior face count exceeds MPI/PETSc index range");
-    total += counts[r];
-  }
-  require(total > 0 && (matrix_free || total <= max_faces),
-          "Dense free-space reference exceeds -bem_max_faces; coarsen exterior mesh or explicitly "
+  // Every rank takes as many triangles as the others, wherever its cells are. Their order is that of the keys.
+  auto triangles = allgather_records(local, m.comm);
+  const int total = mpi_count(triangles.size());
+  require(total > 0, "Free space outside needs an outer boundary");
+  require(matrix_free || total <= max_faces,
+          "The outer boundary has " + std::to_string(total) + " faces, more than -bem_max_faces; coarsen the mesh there or "
           "increase the limit");
+  std::sort(triangles.begin(), triangles.end(), [](const Triangle &a, const Triangle &b) { return a.key < b.key; });
+  std::vector<int> begins(m.size + 1), counts(m.size);
+  for (int r = 0; r <= m.size; ++r) begins[r] = static_cast<int>(static_cast<std::int64_t>(total) * r / m.size);
+  for (int r = 0; r < m.size; ++r) counts[r] = begins[r + 1] - begins[r];
+  const int first = begins[m.rank], count = counts[m.rank];
+  local.assign(triangles.begin() + first, triangles.begin() + first + count);
+  double area = 0;
+  for (const auto &t : triangles) area += t.area;
+  for (const auto &t : local) faces.push_back(t.key);
   // FEM: K phi - integral_Gamma(N_i t) = load.
   std::vector<PetscInt> row, col;
   std::vector<double> data;
@@ -240,112 +319,257 @@ Exterior::Exterior(const Mesh &m, Mat stiffness, Vec phi, Vec load, int max_face
   PS_PETSC(MatSetValuesCOO(coupling, data.data(), ADD_VALUES));
   PS_PETSC(MatZeroRows(coupling, fixed.size(), fixed.data(), 0., nullptr, nullptr));
   PS_PETSC(VecCreateMPI(m.comm, count, total, &flux));
-  PS_PETSC(VecDuplicate(flux, &external_trace));
+  PS_PETSC(VecSet(flux, 0));
+  // Far away, the potential of a charge on a sphere of this radius falls off like 1/r: t = -phi / radius. The
+  // variation along the surface takes about as much energy outside as inside, hence the factor 2. The multigrid is
+  // built for the stiffness with this simple exterior.
+  Vec robin;
+  PS_PETSC(VecDuplicate(flux, &robin));
+  PS_PETSC(VecSet(robin, -2 / std::sqrt(area / (4 * pi))));
+  Vec diagonal;
+  PS_PETSC(VecDuplicate(phi, &diagonal));
+  PS_PETSC(MatMult(coupling, robin, diagonal));
+  PS_PETSC(MatDiagonalSet(approximation, diagonal, ADD_VALUES));
+  PS_PETSC(VecDestroy(&robin));
+  PS_PETSC(VecDestroy(&diagonal));
+  MatNullSpace near_null = nullptr;
+  PS_PETSC(MatNullSpaceCreate(m.comm, PETSC_TRUE, 0, nullptr, &near_null));
+  PS_PETSC(MatSetNearNullSpace(approximation, near_null));
+  PS_PETSC(MatNullSpaceDestroy(&near_null));
+  PS_PETSC(MatSetOption(approximation, MAT_SPD, PETSC_TRUE));
+  PS_PETSC(KSPCreate(m.comm, &solver));
+  PS_PETSC(KSPSetOptionsPrefix(solver, "exterior_"));
+  // The multigrid may work in single precision, and is then not exactly linear. The type comes before the settings
+  // below, because a later change of it would undo them.
+  char type[128] = KSPFGMRES;
+  PS_PETSC(ps::OptionsGetString(nullptr, nullptr, "-exterior_ksp_type", type, sizeof(type), nullptr));
+  PS_PETSC(KSPSetType(solver, type));
+  PS_PETSC(KSPSetPCSide(solver, PC_RIGHT)); // the tolerance is one for the residual itself
+  PS_PETSC(KSPGMRESSetRestart(solver, 200));
+  // A good conductor on a floating body has one very small eigenvalue. Without the second orthogonalization the
+  // iteration then stagnates before it reaches the tolerance.
+  PS_PETSC(KSPGMRESSetCGSRefinementType(solver, KSP_GMRES_CGS_REFINE_IFNEEDED));
+  PS_PETSC(KSPSetTolerances(solver, 1e-10, 1e-13, PETSC_DEFAULT, 4000));
   if (matrix_free) {
     require(global_nodes <= std::numeric_limits<PetscInt>::max() - total,
             "Exterior block exceeds PETSc index range");
-    kernel = std::make_unique<ExteriorKernel>(m, stiffness, coupling, phi, flux, std::move(local),
-                                              counts);
-    PS_PETSC(MatCreateShell(m.comm, owned_nodes + count, owned_nodes + count,
-                            global_nodes + total, global_nodes + total, kernel.get(), &block));
-    PS_PETSC(MatShellSetOperation(block, MATOP_MULT,
-                                  reinterpret_cast<void (*)(void)>(ExteriorKernel::mult)));
-    PS_PETSC(MatShellSetOperation(block, MATOP_CREATE_VECS,
-                                  reinterpret_cast<void (*)(void)>(ExteriorKernel::vectors)));
-  } else {
-    std::vector<Triangle> triangles(total);
-    const MpiRecord<Triangle> record;
-    MPI_Allgatherv(local.data(), count, record,
-                   triangles.data(), counts.data(), offsets.data(), record, m.comm);
-    row.clear();
-    col.clear();
-    data.clear();
-    row.reserve(static_cast<std::size_t>(count) * 3 * total);
-    col.reserve(row.capacity());
-    data.reserve(row.capacity());
-    PS_PETSC(MatCreateDense(m.comm, count, count, total, total, nullptr, &single_layer));
-    std::vector<PetscInt> all_columns(total);
-    std::iota(all_columns.begin(), all_columns.end(), 0);
+    PS_PETSC(VecDuplicate(flux, &external_trace));
+    PS_PETSC(VecSet(external_trace, 0));
+    PS_PETSC(VecDuplicate(flux, &single_layer));
+    PS_PETSC(VecDuplicate(phi, &work));
     const auto rule = gauss(12);
-    for (int i = 0; i < count; ++i) {
-      const PetscInt global = first + i;
-      std::vector<double> values(total);
-      for (int j = 0; j < total; ++j) {
-        const auto kernel = kernels(local[i].center, triangles[j], global == j, rule);
-        values[j] = kernel[0];
-        for (int k = 0; k < 3; ++k) {
-          row.push_back(global);
-          col.push_back(triangles[j].gid[k]);
-          data.push_back((global == j ? 1. / 6 : 0) - kernel[k + 1]);
-        }
-      }
-      PS_PETSC(MatSetValues(single_layer, 1, &global, total, all_columns.data(), values.data(),
-                            INSERT_VALUES));
-    }
-    PS_PETSC(MatAssemblyBegin(single_layer, MAT_FINAL_ASSEMBLY));
-    PS_PETSC(MatAssemblyEnd(single_layer, MAT_FINAL_ASSEMBLY));
-    // Exterior trace: (1/2 - K_BEM) phi + V t = 0, phi(infinity)=0, without the external part of phi.
-    PS_PETSC(MatCreate(m.comm, &trace));
-    PS_PETSC(MatSetSizes(trace, count, owned_nodes, total, global_nodes));
-    PS_PETSC(MatSetType(trace, MATAIJ));
-    PS_PETSC(MatSetPreallocationCOO(trace, row.size(), row.data(), col.data()));
-    PS_PETSC(MatSetValuesCOO(trace, data.data(), ADD_VALUES));
-    Mat blocks[4] = {stiffness, coupling, trace, single_layer};
-    PS_PETSC(MatCreateNest(m.comm, 2, nullptr, 2, nullptr, blocks, &block));
-    PS_PETSC(MatNestSetVecType(block, VECNEST));
+    PetscScalar *own;
+    PS_PETSC(VecGetArrayWrite(single_layer, &own));
+    for (int i = 0; i < count; ++i) own[i] = kernels(local[i].center, local[i], true, rule)[0];
+    PS_PETSC(VecRestoreArrayWrite(single_layer, &own));
+    kernel = std::make_unique<ExteriorKernel>(m, stiffness, coupling, phi, flux, std::move(local), counts);
+    PS_PETSC(MatCreateShell(m.comm, owned_nodes + count, owned_nodes + count,
+                            global_nodes + total, global_nodes + total, kernel.get(), &system));
+    PS_PETSC(MatShellSetOperation(system, MATOP_MULT, reinterpret_cast<void (*)(void)>(ExteriorKernel::mult)));
+    PS_PETSC(MatShellSetOperation(system, MATOP_CREATE_VECS, reinterpret_cast<void (*)(void)>(ExteriorKernel::vectors)));
+    Vec solutions[2] = {phi, flux}, loads[2] = {right, external_trace};
+    PS_PETSC(VecCreateNest(m.comm, 2, nullptr, solutions, &both));
+    PS_PETSC(VecCreateNest(m.comm, 2, nullptr, loads, &both_right));
+  } else {
+    condense(m, triangles, begins, first_node, last_node);
+    PS_PETSC(MatCreateShell(m.comm, owned_nodes, owned_nodes, global_nodes, global_nodes, this, &system));
+    PS_PETSC(MatShellSetOperation(system, MATOP_MULT, reinterpret_cast<void (*)(void)>(condensed_product)));
+    PS_PETSC(MatShellSetOperation(system, MATOP_CREATE_VECS, reinterpret_cast<void (*)(void)>(condensed_vectors)));
+    // PETSc adds several plain vectors at once, and the last bit of the sum then depends on where they lie in memory:
+    // a restart would not go on bit by bit. Nested vectors it adds one after the other.
+    PS_PETSC(VecCreateNest(m.comm, 1, nullptr, &phi, &both));
+    PS_PETSC(VecCreateNest(m.comm, 1, nullptr, &work, &both_right));
   }
-  PS_PETSC(VecSet(flux, 0));
-  PS_PETSC(VecSet(external_trace, 0));
-  Vec solutions[2] = {phi, flux}, loads[2] = {load, external_trace};
-  PS_PETSC(VecCreateNest(m.comm, 2, nullptr, solutions, &solution));
-  PS_PETSC(VecCreateNest(m.comm, 2, nullptr, loads, &right));
-  PS_PETSC(KSPCreate(m.comm, &solver));
-  PS_PETSC(KSPSetOptionsPrefix(solver, "exterior_"));
-  PS_PETSC(KSPSetOperators(solver, block, block));
-  PS_PETSC(KSPSetType(solver, KSPGMRES));
-  PS_PETSC(KSPGMRESSetRestart(solver, 200));
-  PS_PETSC(KSPSetTolerances(solver, 1e-10, 1e-13, PETSC_DEFAULT, 4000));
-  PC pc;
-  PS_PETSC(KSPGetPC(solver, &pc));
-  PS_PETSC(PCSetType(pc, PCNONE));
+  PS_PETSC(KSPSetOperators(solver, system, system));
+  PC outer;
+  PS_PETSC(KSPGetPC(solver, &outer));
+  PS_PETSC(PCSetOptionsPrefix(outer, "exterior_outer_"));
+  PS_PETSC(PCSetType(outer, PCSHELL));
+  PS_PETSC(PCShellSetContext(outer, this));
+  PS_PETSC(PCShellSetApply(outer, ps::precondition));
+  PS_PETSC(PCCreate(m.comm, &multigrid));
+  PS_PETSC(PCSetOptionsPrefix(multigrid, "exterior_"));
+  PS_PETSC(PCSetOperators(multigrid, approximation, approximation));
+  PS_PETSC(PCSetType(multigrid, PCGAMG));
+  PS_PETSC(PCSetCoordinates(multigrid, 3, owned_nodes, reinterpret_cast<PetscReal *>(solver_points.data())));
+  PS_PETSC(PCSetFromOptions(multigrid));
   PS_PETSC(KSPSetFromOptions(solver));
   configure_initial_guess(solver, warm_start);
-  record_solver_options(solver);
+  record_solver_options(solver, multigrid);
   PS_PETSC(KSPSetErrorIfNotConverged(solver, PETSC_TRUE));
+}
+// (1/2 - K_BEM) phi + V t = 0 on the triangles, for the part of phi that vanishes far away, gives t = -response phi.
+void Exterior::condense(const Mesh &m, const std::vector<Triangle> &triangles, const std::vector<int> &begins,
+                        PetscInt first_node, PetscInt last_node) {
+  std::vector<PetscInt> nodes; // of the triangles, in the order of the unknowns
+  for (const auto &t : triangles) nodes.insert(nodes.end(), t.gid.begin(), t.gid.end());
+  std::sort(nodes.begin(), nodes.end());
+  nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
+  for (const auto node : nodes)
+    if (node >= first_node && node < last_node) boundary_nodes.push_back(node - first_node);
+  const int total = begins.back(), first = begins[m.rank], count = begins[m.rank + 1] - first,
+            width = mpi_count(triangles.size() + nodes.size());
+  std::vector<double> rows(static_cast<std::size_t>(count) * width);
+  std::vector<std::array<int, 3>> column;
+  for (const auto &t : triangles) {
+    auto &c = column.emplace_back();
+    for (int k = 0; k < 3; ++k)
+      c[k] = total + static_cast<int>(std::lower_bound(nodes.begin(), nodes.end(), t.gid[k]) - nodes.begin());
+  }
+  const auto rule = gauss(12);
+  parallel_for(static_cast<std::size_t>(count), [&](std::size_t i) {
+    auto *row = &rows[i * width];
+    for (int j = 0; j < total; ++j) {
+      const bool self = first + static_cast<int>(i) == j;
+      const auto kernel = kernels(triangles[first + i].center, triangles[j], self, rule);
+      row[j] = kernel[0];
+      for (int k = 0; k < 3; ++k) row[column[j][k]] += (self ? 1. / 6 : 0) - kernel[k + 1];
+    }
+  });
+  // The products of both sides with one vector tell whether the elimination has kept its accuracy.
+  std::vector<double> probe(nodes.size()), given(count), product(count), solution(total);
+  for (std::size_t k = 0; k < probe.size(); ++k) probe[k] = 1 + .5 * std::sin(1. + k);
+  const auto times_probe = [&](std::vector<double> &result) {
+    for (int i = 0; i < count; ++i) result[i] = std::inner_product(probe.begin(), probe.end(), &rows[static_cast<std::size_t>(i) * width + total], 0.);
+  };
+  times_probe(given);
+  std::vector<double> single(static_cast<std::size_t>(count) * total);
+  for (int i = 0; i < count; ++i) std::copy_n(&rows[static_cast<std::size_t>(i) * width], total, &single[static_cast<std::size_t>(i) * total]);
+  eliminate(rows, width, begins, m.rank, m.comm);
+  times_probe(product);
+  std::vector<int> counts(m.size);
+  for (int r = 0; r < m.size; ++r) counts[r] = begins[r + 1] - begins[r];
+  MPI_Allgatherv(product.data(), count, MPI_DOUBLE, solution.data(), counts.data(), begins.data(), MPI_DOUBLE, m.comm);
+  std::array<double, 2> error{};
+  for (int i = 0; i < count; ++i) {
+    const double back = std::inner_product(solution.begin(), solution.end(), &single[static_cast<std::size_t>(i) * total], 0.);
+    error[0] += (back - given[i]) * (back - given[i]);
+    error[1] += given[i] * given[i];
+  }
+  MPI_Allreduce(MPI_IN_PLACE, error.data(), 2, MPI_DOUBLE, MPI_SUM, m.comm);
+  require(error[0] <= 1e-20 * error[1], "The free-space boundary matrix is too ill-conditioned; make the outer mesh more even");
+  const int own_nodes = mpi_count(boundary_nodes.size());
+  MPI_Allgather(&own_nodes, 1, MPI_INT, node_counts.data(), 1, MPI_INT, m.comm);
+  for (int r = 1; r < m.size; ++r) node_begins[r] = node_begins[r - 1] + node_counts[r - 1];
+  response.rows = count;
+  response.stride = mpi_count((nodes.size() + 15) / 16 * 16);
+  response.value.assign(static_cast<std::size_t>(count) * response.stride, 0);
+  for (int i = 0; i < count; ++i)
+    std::copy_n(&rows[static_cast<std::size_t>(i) * width + total], nodes.size(), &response.value[static_cast<std::size_t>(i) * response.stride]);
+  own_trace.resize(own_nodes);
+  trace.resize(response.stride);
+  PS_PETSC(VecDuplicate(flux, &outflow));
+  PS_PETSC(VecDuplicate(phi, &work));
 }
 Exterior::~Exterior() {
   KSPDestroy(&solver);
-  VecDestroy(&solution);
-  VecDestroy(&right);
-  VecDestroy(&flux);
-  VecDestroy(&external_potential);
-  VecDestroy(&external_trace);
-  MatDestroy(&block);
-  MatDestroy(&coupling);
-  MatDestroy(&trace);
-  MatDestroy(&single_layer);
+  PCDestroy(&multigrid);
+  for (auto *vector : {&flux, &external_potential, &external_trace, &outflow, &work, &single_layer, &both, &both_right})
+    VecDestroy(vector);
+  for (auto *matrix : {&system, &coupling, &approximation}) MatDestroy(matrix);
 }
-void Exterior::setup_solver() {
+void Exterior::setup_solver(bool shared) {
+  PetscBool gamg, flexible;
+  PS_PETSC(PetscObjectTypeCompare(reinterpret_cast<PetscObject>(multigrid), PCGAMG, &gamg));
+  PS_PETSC(PetscObjectTypeCompare(reinterpret_cast<PetscObject>(solver), KSPFGMRES, &flexible));
+  const auto points = std::move(solver_points);
+  if (node_counts.size() > 1 && shared && gamg && flexible) {
+    team = std::make_unique<NodeSolver>(approximation, approximation, points);
+    PetscInt first, last;
+    PS_PETSC(VecGetOwnershipRange(phi, &first, &last));
+    std::vector<PetscInt> rows(last - first);
+    std::iota(rows.begin(), rows.end(), first);
+    team->connect(rows, mpi_count(rows.size()));
+    shares.resize(rows.size());
+    values.resize(rows.size());
+  } else PS_PETSC(PCSetUp(multigrid));
   PS_PETSC(KSPSetUp(solver));
 }
+// t = -response x
+void Exterior::respond(Vec x, Vec t) {
+  const PetscScalar *all;
+  PetscScalar *result;
+  PS_PETSC(VecGetArrayRead(x, &all));
+  for (std::size_t k = 0; k < own_trace.size(); ++k) own_trace[k] = -all[boundary_nodes[k]];
+  PS_PETSC(VecRestoreArrayRead(x, &all));
+  MPI_Allgatherv(own_trace.data(), mpi_count(own_trace.size()), MPI_DOUBLE, trace.data(), node_counts.data(), node_begins.data(),
+                 MPI_DOUBLE, comm);
+  PS_PETSC(VecGetArrayWrite(t, &result));
+  multiply(response, trace.data(), result);
+  PS_PETSC(VecRestoreArrayWrite(t, &result));
+}
+void Exterior::condensed(Vec nested_x, Vec nested_y) {
+  Vec x, y;
+  PS_PETSC(VecNestGetSubVec(nested_x, 0, &x));
+  PS_PETSC(VecNestGetSubVec(nested_y, 0, &y));
+  respond(x, outflow);
+  PS_PETSC(MatMult(stiffness, x, y));
+  PS_PETSC(MatMultAdd(coupling, outflow, y, y));
+}
+// Of the nodes alone the multigrid for the approximation; of both unknowns the inverse of
+// [approximation, coupling; 0, diagonal of V].
+void Exterior::precondition(Vec x, Vec y) {
+  Vec xp, xt, yp, yt;
+  PS_PETSC(VecNestGetSubVec(x, 0, &xp));
+  PS_PETSC(VecNestGetSubVec(y, 0, &yp));
+  if (!kernel) return smooth(xp, yp);
+  PS_PETSC(VecNestGetSubVec(x, 1, &xt));
+  PS_PETSC(VecNestGetSubVec(y, 1, &yt));
+  PS_PETSC(VecPointwiseDivide(yt, xt, single_layer));
+  PS_PETSC(MatMult(coupling, yt, work));
+  PS_PETSC(VecAYPX(work, -1, xp));
+  smooth(work, yp);
+}
+void Exterior::smooth(Vec x, Vec y) {
+  if (!team) {
+    PS_PETSC(PCApply(multigrid, x, y));
+    return;
+  }
+  const PetscScalar *given;
+  PetscScalar *result;
+  PS_PETSC(VecGetArrayRead(x, &given));
+  std::copy_n(given, shares.size(), shares.begin());
+  PS_PETSC(VecRestoreArrayRead(x, &given));
+  team->precondition(shares, values);
+  PS_PETSC(VecGetArrayWrite(y, &result));
+  std::copy(values.begin(), values.end(), result);
+  PS_PETSC(VecRestoreArrayWrite(y, &result));
+}
 void Exterior::solve(PetscInt &iterations, double &relative_residual) {
+  double nr, nb;
+  if (!kernel) {
+    PS_PETSC(VecCopy(right, work));
+    if (external_potential) {
+      respond(external_potential, outflow);
+      PS_PETSC(MatMultAdd(coupling, outflow, work, work));
+    }
+  }
   // Updating a VecNest child does not invalidate the parent's cached norm.
   // Assemble the parent through the public API before KSP computes ||b||.
-  PS_PETSC(VecAssemblyBegin(right));
-  PS_PETSC(VecAssemblyEnd(right));
-  PS_PETSC(KSPSolve(solver, right, solution));
+  PS_PETSC(VecAssemblyBegin(both_right));
+  PS_PETSC(VecAssemblyEnd(both_right));
+  PS_PETSC(VecNorm(both_right, NORM_2, &nb));
+  PS_PETSC(KSPSolve(solver, both_right, both));
+  if (kernel) {
+    Vec residual;
+    PS_PETSC(VecDuplicate(both_right, &residual));
+    PS_PETSC(MatMult(system, both, residual));
+    PS_PETSC(VecAXPY(residual, -1, both_right));
+    PS_PETSC(VecAssemblyBegin(residual));
+    PS_PETSC(VecAssemblyEnd(residual));
+    PS_PETSC(VecNorm(residual, NORM_2, &nr));
+    PS_PETSC(VecDestroy(&residual));
+  } else {
+    PS_PETSC(VecCopy(phi, work));
+    if (external_potential) PS_PETSC(VecAXPY(work, -1, external_potential));
+    respond(work, flux);
+    PS_PETSC(MatMult(stiffness, phi, work));
+    PS_PETSC(MatMultAdd(coupling, flux, work, work));
+    PS_PETSC(VecAXPY(work, -1, right));
+    PS_PETSC(VecNorm(work, NORM_2, &nr));
+  }
   PS_PETSC(KSPGetIterationNumber(solver, &iterations));
-  Vec residual;
-  PS_PETSC(VecDuplicate(right, &residual));
-  PS_PETSC(MatMult(block, solution, residual));
-  PS_PETSC(VecAXPY(residual, -1, right));
-  PS_PETSC(VecAssemblyBegin(residual));
-  PS_PETSC(VecAssemblyEnd(residual));
-  double nr, nb;
-  PS_PETSC(VecNorm(residual, NORM_2, &nr));
-  PS_PETSC(VecNorm(right, NORM_2, &nb));
   relative_residual = nr / std::max(nb, 1e-30);
-  PS_PETSC(VecDestroy(&residual));
   require(is_finite(nr) && is_finite(nb) && is_finite(relative_residual),
           "Nonfinite exterior Poisson residual");
 }
@@ -356,8 +580,6 @@ std::map<std::uint64_t, double> Exterior::solution_flux() const {
   PS_PETSC(VecGetArrayRead(flux, &values));
   for (std::size_t i = 0; i < faces.size(); ++i) local[i] = {faces[i], values[i]};
   PS_PETSC(VecRestoreArrayRead(flux, &values));
-  MPI_Comm comm;
-  PS_PETSC(PetscObjectGetComm(reinterpret_cast<PetscObject>(flux), &comm));
   std::map<std::uint64_t, double> all;
   for (const auto &entry : allgather_records(local, comm)) all.emplace(entry.face, entry.value);
   return all;
@@ -371,25 +593,24 @@ void Exterior::restore_flux(const std::map<std::uint64_t, double> &saved) {
 void Exterior::set_external_potential(Vec given) {
   if (!external_potential) PS_PETSC(VecDuplicate(given, &external_potential));
   PS_PETSC(VecCopy(given, external_potential));
+  if (!kernel) return;
   Vec none, rows, parts[2], results[2], from, to;
   PS_PETSC(VecDuplicate(flux, &none));
   PS_PETSC(VecSet(none, 0));
   PS_PETSC(VecDuplicate(given, &rows));
   parts[0] = external_potential, parts[1] = none;
   results[0] = rows, results[1] = external_trace;
-  MPI_Comm comm;
-  PS_PETSC(PetscObjectGetComm(reinterpret_cast<PetscObject>(flux), &comm));
   PS_PETSC(VecCreateNest(comm, 2, nullptr, parts, &from));
   PS_PETSC(VecCreateNest(comm, 2, nullptr, results, &to));
-  PS_PETSC(MatMult(block, from, to));
+  PS_PETSC(MatMult(system, from, to));
   for (auto *vector : {&from, &to, &rows, &none}) PS_PETSC(VecDestroy(vector));
 }
-double Exterior::energy(Vec phi) const {
+double Exterior::energy(Vec potential) const {
   Vec boundary;
-  PS_PETSC(VecDuplicate(phi, &boundary));
+  PS_PETSC(VecDuplicate(potential, &boundary));
   PS_PETSC(MatMult(coupling, flux, boundary));
   double energy, external = 0;
-  PS_PETSC(VecDot(phi, boundary, &energy));
+  PS_PETSC(VecDot(potential, boundary, &energy));
   if (external_potential) PS_PETSC(VecDot(external_potential, boundary, &external));
   energy -= external;
   PS_PETSC(VecDestroy(&boundary));

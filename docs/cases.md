@@ -219,4 +219,4 @@ pc_gamg_threshold = 0.02              # 1 rank のとき
 pc_gamg_aggressive_coarsening = 2
 ```
 
-自由空間境界を使う計算は、`[solver.exterior]` の GMRES で解く。速くする設定は [performance.md](performance.md) にまとめてある。
+自由空間境界を使う計算は、`[solver.exterior]` の FGMRES と多重格子の前処理で解く。速くする設定は [performance.md](performance.md) にまとめてある。

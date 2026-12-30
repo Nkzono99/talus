@@ -207,7 +207,15 @@ void uniform_or_potential(MPI_Comm comm) {
       for (std::size_t i = 0; i < m.nodes.size(); ++i)
         error = finite_max(error, std::abs(f.potential[i] + linear(m.nodes[i].x) - g.potential[i]));
     }
-    if (open) report(m, "external_field_or_potential", error, 1e-7);
+    if (!open) continue;
+    report(m, "external_field_or_potential", error, 1e-7);
+    // Nothing responds to a constant potential, which is then all of the right-hand side.
+    Field constant(m, 3, {}, options);
+    set_potential(constant, [](const V3 &) { return 5.; });
+    constant.solve();
+    error = constant.relative_residual;
+    for (const double value : constant.potential) error = finite_max(error, std::abs(value - 5));
+    report(m, "constant_external_potential", error, 1e-7);
   }
 }
 // Over a flat dielectric, a field along the surface stays as it is; across it, D is continuous.

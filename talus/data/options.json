@@ -1894,7 +1894,7 @@
   {
     "option": "-exterior_ksp_type",
     "type": "string",
-    "default": "gmres",
+    "default": "fgmres",
     "unit": "none",
     "key": "solver.exterior.ksp_type",
     "physical": "",
@@ -1905,7 +1905,7 @@
   {
     "option": "-exterior_pc_type",
     "type": "string",
-    "default": "none",
+    "default": "gamg",
     "unit": "none",
     "key": "solver.exterior.pc_type",
     "physical": "",
@@ -2791,7 +2791,7 @@
     "physical": "",
     "section": "solver",
     "modes": "CG + GAMG, several ranks",
-    "description": "複数の rank では、PETSc の CG + GAMG の代わりに、1 ノードの rank が共有メモリの上で解く組込の CG + 多重格子を使う"
+    "description": "複数の rank では、PETSc の CG + GAMG の代わりに、1 ノードの rank が共有メモリの上で解く組込の CG + 多重格子を使う。自由空間境界の前処理も、KSP 法が fgmres なら組込の多重格子になる"
   },
   {
     "option": "-direct_max_dofs",

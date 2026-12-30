@@ -151,7 +151,6 @@ surface_conductivity_siemens = 1.0e-11
 - 月の暗いレゴリスは 1e-14 S/m 程度で、ε/σ は 1 時間ほどになる。日光の下では 10⁶ 倍以上に上がる
   （Carrier et al. 1991, Lunar Sourcebook 9 章）
 - ε/σ が `dt` より短くても安定に解ける。その場合、落ち着いた電位は正しいが、落ち着くまでの変化は追えない。
-  `free_space = true` では、導電率が大きいと Poisson の反復が収束しないことがある（[design.md](design.md#電気を通す誘電体)）
 - 値は部品の中で一様で、時間によっても変わらない。光が当たった所だけ、電場が強い所だけ上げることはできない
 
 `cases/leaky_ground.toml` は、電子ビームが当たり続ける地面の例である。
