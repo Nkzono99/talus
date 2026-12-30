@@ -13,7 +13,7 @@ dependencies = ["numpy>=1.22", "h5py>=3.7", "matplotlib>=3.5", "Pillow>=9", "jso
 
 [project.optional-dependencies]
 pyvista = ["pyvista>=0.42"]
-mesh = ["gmsh>=4.13"]
+mesh = ["gmsh>=4.13,<5"]
 
 [project.scripts]
 talusx = "talus.cli:main"

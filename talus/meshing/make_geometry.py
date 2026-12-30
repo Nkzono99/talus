@@ -19,6 +19,7 @@ import gmsh
 import numpy as np
 
 from .obj_surface import read_obj
+from .sized_mesh import mesh_volumes
 
 
 def _table(value, allowed, label):
@@ -63,7 +64,7 @@ def _normalize_scene(path, scene):
         raise ValueError("domain.tags: expected the tags of the bottom, the top and the sides")
     span = min(b - a for a, b in zip(lo, hi))
     mesh = _table(scene.get("mesh", {}),
-                  {"surface_size", "bulk_size", "distance_min", "distance_max", "min_sicn", "max_tets"}, "mesh")
+                  {"surface_size", "bulk_size", "distance_min", "distance_max", "min_sicn", "max_tets", "field_error", "debye_length"}, "mesh")
     sizes = {key: _number(mesh.get(key, default * span), f"mesh.{key}", positive=True)
              for key, default in (("surface_size", .05), ("bulk_size", .14),
                                   ("distance_max", .25))}
@@ -74,6 +75,8 @@ def _normalize_scene(path, scene):
         raise ValueError("require 0 <= mesh.distance_min < mesh.distance_max")
     sizes["min_sicn"] = _number(mesh.get("min_sicn", .05), "mesh.min_sicn", positive=True)
     sizes["max_tets"] = mesh.get("max_tets", 5000000)
+    for key in ("field_error", "debye_length"):
+        sizes[key] = _number(mesh.get(key, 0.), f"mesh.{key}")
     objects = scene.get("objects", [])
     if not isinstance(objects, list) or not objects:
         raise ValueError("at least one [[objects]] table is required")
@@ -86,7 +89,7 @@ def _normalize_scene(path, scene):
                 or obj["shape"] not in params):
             raise ValueError(f"{label}.shape must be one of {sorted(params)}")
         shape = obj["shape"]
-        _table(obj, {"name", "shape", "position", "scale", "rotation_deg", "surface_size", "surface_model", "boundary_tag",
+        _table(obj, {"name", "shape", "position", "scale", "rotation_deg", "surface_size", "size_limit", "surface_model", "boundary_tag",
                      "volume_tag", "body"}
                | params[shape], label)
         name = obj.get("name", f"object_{index}")
@@ -112,6 +115,7 @@ def _normalize_scene(path, scene):
                                        f"{label}.surface_size", positive=True)
         if item["surface_size"] > sizes["bulk_size"]:
             raise ValueError(f"{label}.surface_size must not exceed mesh.bulk_size")
+        item["size_limit"] = _number(obj.get("size_limit", item["surface_size"]), f"{label}.size_limit", positive=True)
         for key in params[shape]:
             if key not in obj:
                 raise ValueError(f"{label}.{key} is required for {shape}")
@@ -210,28 +214,31 @@ def join_bodies(items, volumes, details):
         if not others:
             continue
         box = lambda tags_: np.array([gmsh.model.occ.getBoundingBox(3, v) for v in tags_])
+        sizes = lambda part: (part["surface_size"], part["size_limit"])
         item["part_sizes"] = [(np.min(q[:, :3], axis=0), np.max(q[:, 3:], axis=0), size) for q, size in
-                              [(box(tags), item["surface_size"])] + [(box(more), other["surface_size"]) for other, more, _ in others]]
+                              [(box(tags), sizes(item))] + [(box(more), sizes(other)) for other, more, _ in others]]
         fused, _ = gmsh.model.occ.fuse([(3, v) for v in tags], [(3, v) for _, more, _ in others for v in more])
         row[1] = [v for d, v in fused if d == 3]
-        item["surface_size"] = min([item["surface_size"]] + [other["surface_size"] for other, _, _ in others])
+        for key in ("surface_size", "size_limit"):
+            item[key] = min([item[key]] + [other[key] for other, _, _ in others])
         info.update(body=item["body"], parts=[item["name"]] + [other["name"] for other, _, _ in others],
                     reference_volume=sum(gmsh.model.occ.getMass(3, v) for v in row[1]))
     return [row[0] for row in out], [row[1] for row in out], [row[2] for row in out]
 
 
 def sized_surfaces(item, surfaces):
-    """[(surfaces, size)]: on a joined body each face keeps the size of the smallest part whose box contains it."""
+    """[(surfaces, size, limit)]: on a joined body each face keeps the sizes of the smallest part whose box contains it."""
+    whole = item["surface_size"], item["size_limit"]
     if "part_sizes" not in item:
-        return [(sorted(surfaces), item["surface_size"])]
+        return [(sorted(surfaces), *whole)]
     rows = {}
     for surface in sorted(surfaces):
         q = np.array(gmsh.model.occ.getBoundingBox(2, surface)); slack = 1e-5 + 1e-6 * np.max(np.abs(q))
         inside = [(np.prod(high - low), size) for low, high, size in item["part_sizes"] if np.all(q[:3] >= low - slack) and np.all(q[3:] <= high + slack)]
         # A face made of several parts takes the smallest size among the parts it touches.
         near = [size for low, high, size in item["part_sizes"] if np.all(q[:3] <= high + slack) and np.all(q[3:] >= low - slack)]
-        rows.setdefault(min(inside)[1] if inside else min(near, default=item["surface_size"]), []).append(surface)
-    return [(own, size) for size, own in rows.items()]
+        rows.setdefault(min(inside)[1] if inside else min(near, default=whole), []).append(surface)
+    return [(own, *size) for size, own in rows.items()]
 
 
 def _surfaces(volumes):
@@ -368,42 +375,46 @@ def _build(scene):
     for tag, surfaces in groups.items():
         if surfaces:
             gmsh.model.addPhysicalGroup(2, surfaces, tag)
-    offset, fields = 0, []
-    sizes = scene["mesh"]
+    offset, sized = 0, []
     for obj, original, info in zip(scene_objects, objects, details):
         volumes = set().union(*pieces[offset:offset + len(original)])
         offset += len(original)
         surfaces = sorted(_surfaces(volumes))
         info["volume_entities"] = sorted(volumes)
         info["surface_entities"] = surfaces
-        for own, size in sized_surfaces(obj, surfaces):
-            distance = gmsh.model.mesh.field.add("Distance")
-            gmsh.model.mesh.field.setNumbers(distance, "SurfacesList", own)
-            gmsh.model.mesh.field.setNumber(distance, "Sampling", 100)
-            threshold = gmsh.model.mesh.field.add("Threshold")
-            for key, value in (("InField", distance), ("SizeMin", size),
-                               ("SizeMax", sizes["bulk_size"]), ("DistMin", sizes["distance_min"]),
-                               ("DistMax", sizes["distance_max"])):
-                gmsh.model.mesh.field.setNumber(threshold, key, value)
-            fields.append(threshold)
-    minimum = gmsh.model.mesh.field.add("Min")
-    gmsh.model.mesh.field.setNumbers(minimum, "FieldsList", fields)
-    gmsh.model.mesh.field.setAsBackgroundMesh(minimum)
-    return details, materials, groups
+        sized += [(*row, 100) for row in sized_surfaces(obj, surfaces)]
+    holes = solid - set(dielectric)
+    if holes:
+        occ.remove([(3, v) for v in holes], recursive=True)
+        occ.synchronize()
+    return details, materials, groups, sized
+
+
+def _enclosed(points, tets, triangles):
+    """Volume inside a closed surface with tetrahedra only on its outer side."""
+    key = lambda f: np.sort(f, axis=1) @ np.array([1, len(points), len(points)**2])
+    faces = np.array([(1, 2, 3), (0, 2, 3), (0, 1, 3), (0, 1, 2)])
+    keys = np.concatenate([key(tets[:, f]) for f in faces])
+    order = np.argsort(keys); found = order[np.searchsorted(keys, key(triangles), sorter=order)]
+    behind = points[tets[found % len(tets), found // len(tets)]]
+    a, b, c = (points[triangles[:, i]] for i in range(3))
+    normal = np.cross(b - a, c - a); normal *= np.sign(np.einsum('ij,ij->i', normal, behind - a))[:, None]
+    return float(np.einsum('ij,ij->', a, normal) / 6)
 
 
 def _measure(scene, materials, details, groups):
     node_tags, coordinates, _ = gmsh.model.mesh.getNodes()
     order = np.argsort(node_tags)
     node_tags, points = node_tags[order], coordinates.reshape(-1, 3)[order]
-    counts, volumes, quality = {}, {}, []
+    counts, volumes, quality, cells = {}, {}, [], []
     for material, entities in materials.items():
         counts[material], volumes[material] = 0, 0.0
         for entity in entities:
             types, element_tags, nodes = gmsh.model.mesh.getElements(3, entity)
             if list(types) != [4] or len(element_tags[0]) == 0:
                 raise ValueError(f"volume {entity} was not meshed with linear tetrahedra")
-            x = points[np.searchsorted(node_tags, nodes[0])].reshape(-1, 4, 3)
+            cells.append(np.searchsorted(node_tags, nodes[0]).reshape(-1, 4))
+            x = points[cells[-1]]
             determinants = np.einsum("ij,ij->i", x[:, 1] - x[:, 0],
                                      np.cross(x[:, 2] - x[:, 0], x[:, 3] - x[:, 0]))
             scale = np.max(np.linalg.norm(x[:, 1:] - x[:, :1], axis=2), axis=1)
@@ -413,17 +424,20 @@ def _measure(scene, materials, details, groups):
             volumes[material] += float(np.sum(determinants) / 6)
             quality.extend(gmsh.model.mesh.getElementQualities(element_tags[0]).tolist())
     expected = math.prod(b - a for a, b in zip(scene["domain"]["min"], scene["domain"]["max"]))
-    # Hole surfaces are faceted; compare against the actual tetrahedral hole
-    # volume, not its analytic curved volume.
+    # Hole surfaces are faceted; compare against the volume inside the
+    # triangles, not the analytic curved volume.
     for info in details:
         if info.get('surface_model','insulator')!='insulator':
-            expected-=sum(gmsh.model.mesh.getElementQualities(gmsh.model.mesh.getElements(3,e)[1][0],'volume').sum() for e in info['volume_entities'])
+            nodes = np.concatenate([gmsh.model.mesh.getElementsByType(2, e)[1] for e in info['surface_entities']])
+            info["mesh_volume"] = _enclosed(points, np.concatenate(cells), np.searchsorted(node_tags, nodes).reshape(-1, 3))
+            expected -= info["mesh_volume"]
     if not math.isclose(sum(volumes.values()), expected, rel_tol=1e-8):
         raise ValueError("tetrahedral volume does not match the domain; check surface intersections")
     for info in details:
-        info["mesh_volume"] = float(sum(gmsh.model.mesh.getElementQualities(
-            gmsh.model.mesh.getElements(3, entity)[1][0], "volume").sum()
-            for entity in info["volume_entities"]))
+        if "mesh_volume" not in info:
+            info["mesh_volume"] = float(sum(gmsh.model.mesh.getElementQualities(
+                gmsh.model.mesh.getElements(3, entity)[1][0], "volume").sum()
+                for entity in info["volume_entities"]))
         # OCC mass integration itself is approximate for transformed curved CAD.
         # Use analytic primitive volumes / signed OBJ polygon integrals instead.
         info["relative_volume_error"] = info["mesh_volume"] / info["reference_volume"] - 1
@@ -458,16 +472,14 @@ def generate(config, output, *, force=False, quiet=False):
         gmsh.option.setNumber("General.Terminal", 0 if quiet else 1)
         gmsh.option.setNumber("General.NumThreads", 1)
         gmsh.model.add(config.stem)
-        details, materials, groups = _build(scene)
-        for name, value in (("Mesh.MeshSizeExtendFromBoundary", 0), ("Mesh.MeshSizeFromPoints", 0),
-                            ("Mesh.MeshSizeFromCurvature", 0), ("Mesh.ElementOrder", 1),
-                            ("Mesh.Algorithm3D", 1), ("Mesh.MshFileVersion", 2.2), ("Mesh.Binary", 0)):
+        details, materials, groups, sized = _build(scene)
+        for name, value in (("Mesh.MshFileVersion", 2.2), ("Mesh.Binary", 0)):
             gmsh.option.setNumber(name, value)
-        gmsh.model.mesh.generate(3)
+        _, quality = mesh_volumes(sized, scene["mesh"], (), materials, groups, {})
         report = {"schema": 1, "gmsh_version": gmsh.__version__, "config": str(config),
                   "config_sha256": hashlib.sha256(config.read_bytes()).hexdigest(),
                   "scene": scene, "objects": details,
-                  "mesh": _measure(scene, materials, details, groups)}
+                  "mesh": {**_measure(scene, materials, details, groups), **quality}}
         # Only publish after meshing and checks succeeded. Keep prior output on failure.
         for destination in (output, report_path):
             fd, name = tempfile.mkstemp(prefix=f".{output.stem}-", suffix=destination.suffix,

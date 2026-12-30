@@ -286,6 +286,7 @@
 | — | mesh.bulk_size / mesh.bulk_size_m | real | 0.25*span | length | case | 遠方の最大格子幅（mesh.sizing = auto では自動） |
 | — | mesh.sizing | string | auto without surface_size/bulk_size/dx; otherwise manual | none | case | auto / manual。auto は書かれていない格子幅をデバイ長と形から決める |
 | — | mesh.refine | real | 1 | none | case | 自動で決めた格子幅をこの数で割る |
+| — | mesh.field_error | real | 0.02 without written sizes; otherwise 0 | none | case | Gmsh の格子の、場の誤差（エネルギーの相対値）の目標。超えていれば幅を配り直して作り直す。0 で作り直さない。mesh.refine の 2 乗で割って使う |
 | — | mesh.distance_min / mesh.distance_min_m | real | 0 | length | case | 細分化の内側距離 |
 | — | mesh.distance_max / mesh.distance_max_m | real | 0.4*span | length | case | 細分化の外側距離 |
 | — | mesh.dx / mesh.dx_m | real | surface_size | length | case | Kuhn の横方向格子幅 |

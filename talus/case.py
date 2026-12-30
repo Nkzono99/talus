@@ -50,6 +50,11 @@ def legacy_scene(path, terrain):
     """Internal adapter to the existing OCC kernels, never an alternate input schema."""
     result=resolve(path);s=result['scene'];d=s['domain'];m=dict(s['mesh']);parts=m.pop('parts',[])
     sizes={k:v for k,v in m.items() if k in ('mode','surface_size','bulk_size','distance_min','distance_max','z_grading','fine_height','growth','solid_growth','dx','min_sicn','max_tets')}
+    sizing=result.get('mesh_sizing',{})
+    if sizing.get('field_error'):  # the mesher may refine below the automatic sizes, and coarsen up to the limits
+        limits={p['name']:p['limit'] for p in sizing['parts']};sizes.update({k:sizing[k] for k in ('field_error','debye_length')})
+        parts=[{**p,'size_limit':limits[p['name']]} for p in parts]
+        if terrain:sizes['size_limit']=next((p['size_limit'] for p in parts if p['kind']=='ground'),sizing['bulk_size'])
     lo=d.get('box_min',[0.,0.,0.]);hi=d.get('box_max',[1.,1.,1.])
     if terrain:
         ground=next((p for p in parts if p['kind']=='ground'),{'name':None,'surface_model':'none'})
@@ -90,7 +95,7 @@ def legacy_scene(path, terrain):
             if p.get('surface_model','insulator')!='insulator':o.update(surface_model=p['surface_model'],boundary_tag=result['surfaces'][p['name']])
             objects.append(o)
         tags=[result['surfaces'][m.get('boundaries',{}).get(side,side)] for side in ('bottom','top','sides')]
-        raw={'domain':{'min':lo,'max':hi,'tags':tags},'mesh':{k:v for k,v in sizes.items() if k in ('surface_size','bulk_size','distance_min','distance_max','min_sicn','max_tets')},'objects':objects}
+        raw={'domain':{'min':lo,'max':hi,'tags':tags},'mesh':{k:v for k,v in sizes.items() if k in ('surface_size','bulk_size','distance_min','distance_max','min_sicn','max_tets','field_error','debye_length')},'objects':objects}
     return raw,result
 
 def mesh(path,binary=None):
@@ -118,7 +123,20 @@ def sizing_text(result):
     u,unit=(result['scales']['length'],' m') if 'length' in result.get('scales',{}) else (1.,' lambda_D')
     rows=[f"mesh ({result['mesh_mode']}): about {s['estimated_tetrahedra']:,} tetrahedra; bulk size {s['bulk_size']*u:.4g}{unit}, reached {s['distance_max']*u:.4g}{unit} from a surface; Debye length {s['debye_length']*u:.4g}{unit}"]
     if 'kuhn_dx' in s:rows.append(f"  Kuhn edge length {s['kuhn_dx']*u:.4g}{unit}, the largest that fits every wall and depth")
+    if 'field_error' in s:rows.append(f"  meshed again with other sizes until the field error is below {100*s['field_error']:.2g} % (mesh.field_error); the sizes of the first mesh:")
     return '\n'.join(rows+[f"  {p['name']}: {p['size']*u:.4g}{unit} ({p['limited_by']})" for p in s['parts']])
+
+def mesh_text(path):
+    """What the report next to a mesh of the Gmsh generators says about it, in one line."""
+    report=next((p for p in (path.with_suffix('.mesh.json'),path.with_suffix('.json')) if p.exists()),None)
+    if not report:return ''
+    m=json.loads(report.read_text());m=m.get('mesh',m)
+    if 'dihedral_min' not in m:return ''
+    count=m['tets'] if 'tets' in m else sum(m['tetrahedra'].values())
+    text=f"{count:,} tetrahedra; dihedral angles {m['dihedral_min']:.0f} to {m['dihedral_max']:.0f} degrees"
+    if 'field_error' not in m:return text
+    text+=f"; field error {100*m['field_error']:.2g} % (mesh.field_error {100*m['field_error_target']:.2g} %, meshed {len(m['passes'])} times)".replace('meshed 1 times','meshed once')
+    return text+('; the last mesh is still above the target: a lower mesh.field_error brings it closer' if m['field_error']>1.05*m['field_error_target'] else '')
 
 def estimates(result):
     s=result['scene'];m=s['mesh'];d=s['domain'];lo=d.get('box_min',[0,0,0]);hi=d.get('box_max',[1,1,1])
@@ -160,7 +178,10 @@ def main(argv):
             if not matches:raise ValueError('Unknown key: '+args.key)
             for row in matches:print(f"{row['key']} {row['physical']} ({row['option']})\n  {row['description']}\n  type={row['type']} default={row['default']} unit={row['unit']} modes={row['modes']}")
             return 0
-        if args.command=='mesh':print(mesh(args.path,args.binary));return 0
+        if args.command=='mesh':
+            output=mesh(args.path,args.binary);print(output);text=mesh_text(output)
+            if text:print(text,file=sys.stderr)
+            return 0
         path=Path(args.path)
         if args.command=='inspect' and path.is_dir():
             print(json.dumps(tomllib.loads((path/'case.resolved.toml').read_text()),indent=2,ensure_ascii=False));return 0

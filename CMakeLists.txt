@@ -303,7 +303,7 @@ ps_check(leaky_ground_python 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_D
   "${CMAKE_SOURCE_DIR}/cases/leaky_ground.toml" "${CMAKE_BINARY_DIR}/checks/leaky_ground/run")
 set_tests_properties(leaky_ground_python PROPERTIES DEPENDS leaky_ground)
 ps_check(python_package 1 1 FALSE "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/run_python_checks.py")
-foreach(kind geometry terrain shapes sheath_reservoir)
+foreach(kind geometry terrain shapes field_error sheath_reservoir)
   ps_check(python_${kind} 1 1 FALSE "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_SOURCE_DIR}/tests" -p "test_${kind}.py" -v)
 endforeach()
