@@ -46,7 +46,7 @@ def part(kind, name, **keys):
     return f'[[mesh.parts]]\nkind = "{kind}"\nname = "{name}"\n' + ''.join(f'{k} = {json.dumps(v)}\n' for k, v in keys.items())
 
 
-class ShapeTests(unittest.TestCase):
+class CaseTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -59,6 +59,8 @@ class ShapeTests(unittest.TestCase):
         self.unit = self.result['scales']['length']
         return self.result
 
+
+class ShapeTests(CaseTests):
     def volumes(self, *parts, sizes='surface_size_m = 0.8\nbulk_size_m = 2.5', axes='"x", "y"', **box):
         """{material: volume [m^3]}, {tag: area [m^2]} of the mesh, after the check of every face."""
         self.case(*parts, sizes=sizes, axes=axes, **box)
@@ -99,6 +101,10 @@ class ShapeTests(unittest.TestCase):
             solid, skin = math.pi * 5 * 4, 2 * math.pi * (5 * 4 + 5)
             self.assertAlmostEqual(16 * 16 * 20 - volumes[1], solid, delta=.02 * solid)
             self.assertAlmostEqual(areas[tag], skin, delta=.02 * skin)
+        # Without periodic sides, the volume of a hollow conductor comes from its surface.
+        self.case(part('tube', 'tube', center_m=[8.0, 8.0, 0.0], radius_m=3.0, inner_radius_m=2.0, height_m=4.0, surface_model='conductor'), axes='',
+                  sizes='surface_size_m = 0.5\nbulk_size_m = 2.5')
+        self.assertLess(abs(json.loads(mesh(self.path).with_suffix('.mesh.json').read_text())['objects'][0]['relative_volume_error']), .02)
         with self.assertRaisesRegex(ValueError, 'smaller than radius'):
             self.case(part('tube', 'tube', center_m=[8.0, 8.0, 0.0], radius_m=3.0, inner_radius_m=3.0, height_m=4.0))
 
@@ -317,7 +323,7 @@ class ShapeTests(unittest.TestCase):
         self.assertAlmostEqual(size()['a'][0], .1)
         self.assertEqual(size()['a'][1], 'gap')
         # In one Gmsh mesh, a small pit is fine and the ground away from it is not.
-        self.case(part('ground', 'ground'), part('cylindrical_pit', 'pit', center_m=[4.0, 4.0], radius_m=0.5, depth_m=1.0), extra=SUNLIT)
+        self.case(part('ground', 'ground'), part('cylindrical_pit', 'pit', center_m=[4.0, 4.0], radius_m=0.5, depth_m=1.0))
         points, h = inspect_mesh(mesh(self.path))[2] * self.unit, size()
         self.assertAlmostEqual(h['pit'][0], .1)
         flat = points[np.abs(points[:, 2]) < 1e-9]

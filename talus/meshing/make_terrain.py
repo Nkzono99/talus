@@ -21,6 +21,7 @@ import numpy as np
 
 from .make_geometry import _table, _number, _object_volumes, _surfaces, check_solids, closure, contact, join_bodies, sized_surfaces
 from .obj_surface import read_obj
+from .sized_mesh import mesh_volumes
 from .terrain_mesh import kuhn, check_periodic, measure, write_msh
 
 
@@ -124,7 +125,7 @@ def _normalize_scene(path, raw):
     if ground['kind'] == 'hole' and 'bottom_tag' in g:
         raise ValueError('ground.bottom_tag requires dielectric ground; a solid hole has no bottom mesh')
     m = _table(raw.get('mesh', {}), {'mode', 'surface_size', 'bulk_size', 'distance_min', 'distance_max',
-               'z_grading', 'fine_height', 'growth', 'solid_growth', 'dx', 'min_sicn', 'max_tets'}, 'mesh')
+               'z_grading', 'fine_height', 'growth', 'solid_growth', 'dx', 'min_sicn', 'max_tets', 'field_error', 'debye_length', 'size_limit'}, 'mesh')
     span = min(domain[k][1] - domain[k][0] for k in ('x', 'y'))
     mesh = {'mode': choice(m.get('mode', 'gmsh'), ('gmsh', 'kuhn'), 'mesh.mode')}
     for key, default in (('surface_size', .08 * span), ('bulk_size', .25 * span),
@@ -152,6 +153,9 @@ def _normalize_scene(path, raw):
     mesh['max_tets'] = m.get('max_tets', 5000000)
     if isinstance(mesh['max_tets'], bool) or not isinstance(mesh['max_tets'], int) or mesh['max_tets'] < 6:
         raise ValueError('mesh.max_tets must be an integer >=6')
+    for key in ('field_error', 'debye_length'):
+        mesh[key] = _number(m.get(key, 0.), f'mesh.{key}')
+    mesh['size_limit'] = _number(m.get('size_limit', mesh['surface_size']), 'mesh.size_limit', True)
     features = raw.get('features', [])
     if not isinstance(features, list):
         raise ValueError('features must be an array of tables')
@@ -164,9 +168,9 @@ def _normalize_scene(path, raw):
     normalized, names = [], {}
     for i, f in enumerate(features):
         label = f'features[{i}]'
-        _table(f, set().union(*allowed.values()) | {'name', 'shape', 'center', 'surface_size'}, label)
+        _table(f, set().union(*allowed.values()) | {'name', 'shape', 'center', 'surface_size', 'size_limit'}, label)
         shape = choice(f.get('shape'), tuple(allowed), f'{label}.shape')
-        _table(f, allowed[shape] | {'name', 'shape', 'center', 'surface_size'}, label)
+        _table(f, allowed[shape] | {'name', 'shape', 'center', 'surface_size', 'size_limit'}, label)
         name = f.get('name', f'feature_{i}')
         if not isinstance(name, str) or not name.strip() or name in names:
             raise ValueError(f'{label}.name must be a unique nonempty string')
@@ -176,6 +180,7 @@ def _normalize_scene(path, raw):
             item['surface_size'] = length(f['surface_size'], f'{name}.surface_size', True)
             if item['surface_size'] > mesh['bulk_size']:
                 raise ValueError(f'{name}.surface_size must not exceed mesh.bulk_size')
+            item['size_limit'] = _number(f.get('size_limit', item['surface_size']), f'{name}.size_limit', True)
         if 'waist' in f:
             item['waist'] = _number(f['waist'], f'{name}.waist', True)
         for key in ('radius', 'depth', 'height', 'rim_radius', 'rim_width', 'rim_height'):
@@ -287,10 +292,11 @@ def _normalize_scene(path, raw):
             'mesh':{k:mesh[k] for k in ('surface_size','bulk_size','distance_min','distance_max')},'objects':raw['bodies']})['objects']
     result['plates'] = []
     for i, p in enumerate(raw.get('plates', [])):
-        _table(p, {'name', 'axis', 'position', 'thickness', 'hole_radius', 'surface_size', 'surface_model', 'boundary_tag', 'volume_tag', 'body'}, f'plates[{i}]')
+        _table(p, {'name', 'axis', 'position', 'thickness', 'hole_radius', 'surface_size', 'size_limit', 'surface_model', 'boundary_tag', 'volume_tag', 'body'}, f'plates[{i}]')
         axis = choice(p.get('axis', 'z'), ('x', 'y', 'z'), f"{p['name']}.axis")
         plate = {**p, 'axis': axis, 'position': vector(p['position'], 3, f"{p['name']}.center"), 'thickness': _number(p['thickness'], f"{p['name']}.thickness", True),
                  'hole_radius': _number(p.get('hole_radius', 0.), f"{p['name']}.hole_radius"), 'surface_size': _number(p.get('surface_size', mesh['surface_size']), f"{p['name']}.surface_size", True)}
+        plate['size_limit'] = _number(p.get('size_limit', plate['surface_size']), f"{p['name']}.size_limit", True)
         limits = [domain['x'], domain['y'], [domain['z_bottom'], domain['z_top']]]
         a = 'xyz'.index(axis)
         if not limits[a][0] < plate['position'][a] - plate['thickness'] / 2 < plate['position'][a] + plate['thickness'] / 2 < limits[a][1]:
@@ -588,62 +594,22 @@ def build_occ(scene):
     skip = sides | own_surfaces
     terrain_surfaces = [s for s in groups[30] if s not in skip] + [s for tag in groups if tag not in (11, 30, 50) for s in groups[tag]
                         if s not in skip and abs(occ.getCenterOfMass(2, s)[2] - bottom) > tolerance]
-    # One field per size: the ground, the pits and stones that ask for a finer one, and each body.
-    fields, sized = [], [(terrain_surfaces, sizing['surface_size'])] if terrain_surfaces else []
+    # One row per size: the ground, the pits and stones that ask for another one, and each body.
+    plain = sizing['surface_size'], sizing['size_limit']
+    sized = [(terrain_surfaces, *plain)] if terrain_surfaces else []
     for f in scene['features']:
-        if f.get('surface_size', sizing['surface_size']) != sizing['surface_size']:
+        own = f.get('surface_size', plain[0]), f.get('size_limit', plain[1])
+        if own != plain:
             low, high = np.array(f['bounds'][:2]) - tolerance, np.array(f['bounds'][2:]) + tolerance
             boxes = {s: np.array(occ.getBoundingBox(2, s)) for s in terrain_surfaces}
-            sized.append(([s for s, q in boxes.items() if np.all(q[:2] > low) and np.all(q[3:5] < high)], f['surface_size']))
+            sized.append(([s for s, q in boxes.items() if np.all(q[:2] > low) and np.all(q[3:5] < high)], *own))
     span = max(x1 - x0, y1 - y0)
-    for surfaces, size in sized + body_surfaces:
-        distance = gmsh.model.mesh.field.add('Distance')
-        gmsh.model.mesh.field.setNumbers(distance, 'SurfacesList', surfaces)
-        gmsh.model.mesh.field.setNumber(distance, 'Sampling', max(100, min(400, math.ceil(span / size))))
-        threshold = gmsh.model.mesh.field.add('Threshold')
-        for key, value in (('InField', distance), ('SizeMin', size),
-                           ('SizeMax', sizing['bulk_size']), ('DistMin', sizing['distance_min']),
-                           ('DistMax', sizing['distance_max'])):
-            gmsh.model.mesh.field.setNumber(threshold, key, value)
-        fields.append(threshold)
+    sized = [(*row, max(100, min(400, math.ceil(span / row[1])))) for row in sized + body_surfaces]
+    formulas = []
     if sizing['z_grading']:
-        field = gmsh.model.mesh.field.add('MathEval')
         h, bulk, fine, growth = (sizing[k] for k in ('surface_size', 'bulk_size', 'fine_height', 'growth'))
-        gmsh.model.mesh.field.setString(field, 'F',
-            f'Min({bulk:.17g},{h:.17g}+{growth-1:.17g}*(Max(0,z-{fine:.17g})+Max(0,-z)))')
-        fields.append(field)
-    if fields:
-        minimum = gmsh.model.mesh.field.add('Min')
-        gmsh.model.mesh.field.setNumbers(minimum, 'FieldsList', fields)
-        gmsh.model.mesh.field.setAsBackgroundMesh(minimum)
-    return materials, groups, lateral, cad_volume, details
-
-
-def extract_occ(materials, groups, lateral):
-    node_tags, coordinates, _ = gmsh.model.mesh.getNodes()
-    order = np.argsort(node_tags)
-    node_tags, points = node_tags[order], coordinates.reshape(-1, 3)[order]
-    tets, mats, triangles, tags = [], [], [], []
-    for mat, entities in materials.items():
-        for entity in entities:
-            kinds, elements, nodes = gmsh.model.mesh.getElements(3, entity)
-            if list(kinds) != [4] or len(elements[0]) == 0:
-                raise ValueError('terrain volume must contain only linear tetrahedra')
-            tets.append(np.searchsorted(node_tags, nodes[0]).reshape(-1, 4))
-            mats.append(np.full(len(elements[0]), mat))
-    def faces(entities):
-        arrays = [np.searchsorted(node_tags, gmsh.model.mesh.getElementsByType(2, e)[1]).reshape(-1, 3)
-                  for e in entities]
-        return np.concatenate(arrays) if arrays else np.empty((0, 3), int)
-    for tag, entities in groups.items():
-        f = faces(entities)
-        triangles.append(f); tags.append(np.full(len(f), tag))
-    periodic = {a: [faces(sides[0]), faces(sides[1])] for a, sides in lateral.items()}
-    tets, mats = np.concatenate(tets), np.concatenate(mats)
-    used = np.unique(tets)
-    remap = np.full(len(points), -1, dtype=int); remap[used] = np.arange(len(used))
-    return (points[used], remap[tets], mats, remap[np.concatenate(triangles)], np.concatenate(tags),
-            {a: [remap[f] for f in fs] for a, fs in periodic.items()})
+        formulas.append(f'Min({bulk:.17g},{h:.17g}+{growth-1:.17g}*(Max(0,z-{fine:.17g})+Max(0,-z)))')
+    return materials, groups, lateral, cad_volume, details, sized, formulas
 
 
 def probes(scene, points, triangles, tags):
@@ -720,15 +686,8 @@ def generate(config, output, *, force=False, quiet=False):
         if scene['mesh']['mode'] == 'kuhn':
             points, tets, mats, triangles, tags, periodic, grid = kuhn(scene)
         else:
-            materials, groups, lateral, cad, details = build_occ(scene)
-            for key, value in (('Mesh.MeshSizeExtendFromBoundary', 0), ('Mesh.MeshSizeFromPoints', 0),
-                               ('Mesh.MeshSizeFromCurvature', 0), ('Mesh.ElementOrder', 1),
-                               ('Mesh.Algorithm3D', 1), ('Mesh.MeshSizeMax', scene['mesh']['bulk_size']),
-                               ('Mesh.MeshSizeMin', min([scene['mesh']['surface_size']] +
-                                                        [o['surface_size'] for o in scene.get('bodies', []) + scene['plates'] + scene['features'] if 'surface_size' in o]))):
-                gmsh.option.setNumber(key, value)
-            gmsh.model.mesh.generate(3)
-            points, tets, mats, triangles, tags, periodic = extract_occ(materials, groups, lateral)
+            materials, groups, lateral, cad, details, sized, formulas = build_occ(scene)
+            (points, tets, mats, triangles, tags, periodic, _), grid = mesh_volumes(sized, scene['mesh'], formulas, materials, groups, lateral)
         if len(tets) > scene['mesh']['max_tets']:
             raise ValueError('mesh exceeds mesh.max_tets; coarsen the mesh or increase the explicit limit')
         periodic_info = check_periodic(points, periodic, scene['domain']['periodic'])

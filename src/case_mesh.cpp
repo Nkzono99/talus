@@ -170,6 +170,8 @@ void validate_case_geometry(CaseConfig &c) {
   require(sizing=="auto"||sizing=="manual","mesh.sizing must be auto or manual");
   require(is_finite(get(m,"refine",1))&&get(m,"refine",1)>0,"mesh.refine must be positive");
   require(sizing=="auto"||!m.contains("refine"),"mesh.refine scales automatic sizes; use mesh.sizing = \"auto\"");
+  require(is_finite(get(m,"field_error",0))&&get(m,"field_error",0)>=0&&get(m,"field_error",0)<1,"mesh.field_error must be in [0,1)");
+  require(sizing=="auto"||get(m,"field_error",0)==0,"mesh.field_error refines automatic sizes; use mesh.sizing = \"auto\"");
   auto mode=m["mode"].value_or(std::string("auto"));
   require(mode=="auto"||mode=="slab"||mode=="kuhn"||mode=="gmsh","mesh.mode must be auto/slab/kuhn/gmsh");
   // The size of the ground is the common one in every generator; other parts keep what they had.
@@ -181,8 +183,14 @@ void validate_case_geometry(CaseConfig &c) {
   }
   const bool automatic=mode=="auto";
   if(mode=="auto")mode=gmsh||(bodies&&features)?"gmsh":bodies?"builtin":terrain?"kuhn":"slab";
+  // Only the Gmsh generator meshes again until the error of the field is small enough.
+  const bool controlled=get(m,"field_error",0)>0&&(mode=="builtin"||mode=="kuhn");
+  require(!controlled||automatic,"mesh.field_error requires mesh.mode auto or gmsh");
+  require(!controlled||!m.contains("dx"),"mesh.field_error makes the mesh with Gmsh, which does not use mesh.dx");
+  require(get(m,"field_error",0)==0||mode!="slab","mesh.field_error requires parts to mesh; the slab has none");
+  if(controlled)mode="gmsh";
   require(!explicit_builtin||mode!="gmsh","Explicit builtin part conflicts with gmsh scene; use generator=auto for fallback");
-  c.generator_reason=!automatic?"explicit mesh.mode":gmsh?"part requests gmsh or has unsupported curved/imported geometry":bodies&&features?"terrain features with bodies require gmsh":bodies?"simple bodies with optional flat ground supported by builtin":terrain?"rectangular terrain supported by Kuhn":"slab/default scene";
+  c.generator_reason=!automatic?"explicit mesh.mode":controlled?"mesh.field_error requires gmsh":gmsh?"part requests gmsh or has unsupported curved/imported geometry":bodies&&features?"terrain features with bodies require gmsh":bodies?"simple bodies with optional flat ground supported by builtin":terrain?"rectangular terrain supported by Kuhn":"slab/default scene";
   require(mode!="kuhn"||(!gmsh&&!bodies&&ground),"Kuhn supports ground, rectangular_pit/trench/step without curved geometry");
   require(mode!="slab"||(!parts||parts->empty()||slab),"slab mode requires a slab part");
   c.mesh_mode=mode;
@@ -202,7 +210,7 @@ void validate_case_geometry(CaseConfig &c) {
 void automatic_sizes(CaseConfig &c) {
   auto &scene=c.data->scene;const auto &d=*scene["domain"].as_table();auto &m=*scene["mesh"].as_table();
   if(m["sizing"].value_or(std::string(m.contains("surface_size")||m.contains("bulk_size")||m.contains("dx")?"manual":"auto"))!="auto"||c.mesh_mode=="slab"||!m["parts"].as_array())return;
-  constexpr double slope=.2,per_debye=4,per_pit=10,per_radius=8,tet=.2; // tet: mean volume of a Gmsh tetrahedron in units of the size^3
+  constexpr double per_debye=4,per_pit=10,per_radius=8,tet=.2; // tet: mean volume of a Gmsh tetrahedron in units of the size^3
   const auto lo=vec(d["box_min"],{0,0,0}),hi=vec(d["box_max"],{1,1,1});const double span=std::min(hi[0]-lo[0],hi[1]-lo[1]),pi=std::acos(-1.),none=std::numeric_limits<double>::infinity();
   const auto option=[&](const std::string &key,double fallback){auto it=c.options.find(key);return it==c.options.end()?fallback:std::stod(it->second);};
   const auto option3=[&](const std::string &key,std::array<double,3> r){auto it=c.options.find(key);if(it!=c.options.end()){std::istringstream in(it->second);std::string word;for(double &x:r)if(std::getline(in,word,','))x=std::stod(word);}return r;};
@@ -225,9 +233,17 @@ void automatic_sizes(CaseConfig &c) {
     add(option(key+"photo_flux",0),option(key+"photo_temperature",1));add(option(key+"thermal_flux",0),option(key+"thermal_temperature",1));
     add(option(key+"yield_max",0)*electron_flux,option(key+"secondary_temperature",1));return length;
   };
+  // The octree of the builtin generator halves its cells, so they are finer than asked for. Without a ground and without emitted particles,
+  // whose sheath needs the slow growth, twice the slope gives the same error with half the tetrahedra.
+  const bool octree=c.mesh_mode=="builtin";bool sheaths=false;
+  for(auto &node:*m["parts"].as_array()){const auto &p=*node.as_table();sheaths=sheaths||p["kind"]=="ground"||is_finite(emitted(c.surfaces.at(p["name"].value_or(std::string{}))));}
+  const double slope=octree&&!sheaths?.4:.2;
   const double refine=get(m,"refine",1);const bool given_surface=m.contains("surface_size"),given_bulk=m.contains("bulk_size"),given_distance=m.contains("distance_max");
   double bulk=given_bulk?get(m,"bulk_size",0):std::min(debye/2,span/4)/refine;
   const auto sheath=[&](int tag){return std::min({emitted(tag)/per_debye,debye/per_debye,span/per_pit})/refine;};
+  // The Gmsh generator starts from these sizes, solves test fields and meshes again until their error is below this number. Written sizes stay.
+  bool written_size=given_surface||given_bulk||given_distance;for(auto &node:*m["parts"].as_array())written_size=written_size||node.as_table()->contains("surface_size");
+  const double field_error=get(m,"field_error",written_size?0:.02)/(refine*refine);
   double surface=none,area=0,facets=0;std::string reason;
   auto &parts=*m["parts"].as_array();toml::array rows;
   // Free-standing solids, for the gaps between them: centre, half extents of the bounding box, radius of a sphere (otherwise 0).
@@ -259,10 +275,10 @@ void automatic_sizes(CaseConfig &c) {
     double shape=none,s=0; // the size the shape asks for, and the surface area
     if(kind=="ground")s=(hi[0]-lo[0])*(hi[1]-lo[1]);
     else if(kind=="sphere"||(kind=="boulder"&&radii.empty())){shape=r/per_radius;s=4*pi*r*r;}
-    else if(kind=="ellipsoid"||kind=="boulder"){shape=smallest(radii)/per_radius;const double a=*std::max_element(radii.begin(),radii.end());s=4*pi*a*a;}
-    else if(kind=="cylinder"){shape=std::min(r/6,thin(height,2*r));s=2*pi*r*(r+height);}
+    else if(kind=="ellipsoid"||kind=="boulder"){shape=smallest(radii)/(octree?4:per_radius);const double a=*std::max_element(radii.begin(),radii.end());s=4*pi*a*a;}
+    else if(kind=="cylinder"){shape=std::min(r/(octree?4:6),thin(height,2*r));s=2*pi*r*(r+height);}
     else if(kind=="tube"){const double inner=get(p,"inner_radius",0),wall=r-inner;shape=std::min(inner/4,thin(std::min(wall,height),std::max(wall,height)));if(wall<height)shape=std::min(shape,std::max(4*wall,inner/10));s=2*pi*(r+inner)*(height+r-inner);}
-    else if(kind=="box"){auto e=size;std::sort(e.begin(),e.end());shape=thin(e[0],e[1]);s=2*(size[0]*size[1]+size[1]*size[2]+size[2]*size[0]);}
+    else if(kind=="box"){auto e=size;std::sort(e.begin(),e.end());shape=octree?std::min(e[1]/8,thin(e[0],e[1])):thin(e[0],e[1]);s=2*(size[0]*size[1]+size[1]*size[2]+size[2]*size[0]);}
     else if(kind=="plate"){const double hole=get(p,"hole_radius",0);shape=thin(get(p,"thickness",0),hole>0?hole:span);s=2*(hi[0]-lo[0])*(hi[1]-lo[1]);}
     else if(kind=="rectangular_pit"||kind=="trench"){shape=std::min(smallest(size)*std::min(1.,get(p,"waist",1))/per_pit,depth/4);s=2*depth*(size[0]+size[1]);}
     else if(kind=="cylindrical_pit"){shape=std::min(2*r*std::min(1.,get(p,"waist",1))/per_pit,depth/4);s=2*pi*r*depth;}
@@ -279,10 +295,11 @@ void automatic_sizes(CaseConfig &c) {
     const bool written=given_surface||p.contains("surface_size");
     double h=written?get(p,"surface_size",get(m,"surface_size",0)):std::min({shape/refine,sheath(tag),bulk});const double free=gap(name)/2/refine;const bool narrow=!written&&free<h;
     if(narrow)h=std::max(free,h/4);
+    const double limit=written||narrow?h:std::min({sheath(tag),bulk,2*shape/refine}); // for the meshes after the first one
     if(kind=="ground")surface=h;
     else if(!p.contains("surface_size"))p.insert("surface_size",h);
     area+=s;facets+=2*s/(2*tet*slope/refine*h*h);
-    toml::table row;row.insert("name",name);row.insert("size",h);row.insert("limited_by",written?"case":narrow?"gap":note(h,tag,shape/refine));rows.push_back(row);
+    toml::table row;row.insert("name",name);row.insert("size",h);row.insert("limit",limit);row.insert("limited_by",written?"case":narrow?"gap":note(h,tag,shape/refine));rows.push_back(row);
   }
   if(!is_finite(surface)){surface=bulk;for(auto &node:parts)surface=std::min(surface,get(*node.as_table(),"surface_size",bulk));}
   // The Kuhn grid needs one edge length that hits every wall and depth.
@@ -312,7 +329,7 @@ void automatic_sizes(CaseConfig &c) {
   if(!given_bulk)m.insert("bulk_size",bulk);
   if(!given_distance)m.insert("distance_max",get(m,"distance_min",0)+std::max((bulk-surface)*refine/slope,1e-6*span));
   auto &report=c.data->sizing;report.insert("debye_length",is_finite(debye)?debye:0.);report.insert("surface_size",surface);report.insert("bulk_size",bulk);
-  report.insert("distance_max",get(m,"distance_max",0));report.insert("refine",refine);report.insert("parts",rows);
+  report.insert("distance_max",get(m,"distance_max",0));report.insert("refine",refine);if(field_error>0&&c.mesh_mode=="gmsh")report.insert("field_error",field_error);report.insert("parts",rows);
   if(!report.contains("estimated_tetrahedra")) {
     const double volume=(hi[0]-lo[0])*(hi[1]-lo[1])*(hi[2]-lo[2]),estimate=facets+volume/(tet*bulk*bulk*bulk);report.insert("estimated_tetrahedra",static_cast<std::int64_t>(std::min(estimate,9e15)));
     const double limit=get(m,"max_tets",5000000);std::ostringstream text;text<<std::setprecision(4)<<"mesh.sizing auto: about "<<estimate<<" tetrahedra (surface size "<<surface<<", bulk size "<<bulk<<" for a Debye length of "<<debye<<") exceed mesh.max_tets = "<<limit<<". Use a smaller box, raise mesh.max_tets, or write surface_size and bulk_size";

@@ -48,7 +48,7 @@ Poisson 方程式を解き、誘電体と浮遊導体の表面にたまる電荷
 
 ## 検証
 
-全テスト（54 本。`TALUS_SHEATH_MODEL` で 2 本、`TALUS_COTOCOA` で 1 本増える）は 1 つの割り当ての中で並列に流す。32 core で約 10 分。
+全テスト（55 本。`TALUS_SHEATH_MODEL` で 2 本、`TALUS_COTOCOA` で 1 本増える）は 1 つの割り当ての中で並列に流す。32 core で約 10 分。
 
 ```bash
 sbatch -p gr10451a -t 0:40:00 --rsc p=32:t=1:c=1 -o LOG scripts/check_all_kudpc.sh "$PWD" /shared/task/check HEAD

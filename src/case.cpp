@@ -339,28 +339,32 @@ CaseConfig CaseConfig::read(const std::string &filename) {
     for(int i=0;i<3;++i)if(values[i]=="1")axes.push_back(std::string(1,"xyz"[i]));
     c.data->scene["domain"].as_table()->insert("periodic_axes",axes);
   }
+  const toml::table written=*c.data->scene["mesh"].as_table();
   automatic_sizes(c);
-  auto mesh=*c.data->scene["mesh"].as_table();mesh.erase("sizing");mesh.erase("refine");mesh.erase("cache");mesh.erase("file");mesh.erase("write");mesh.erase("only");
+  // Under automatic selection a scene the builtin mesher rejects up front
+  // (overlapping bounds, background above max_tets, ...) goes to gmsh instead
+  // of stopping. An explicit mode or part generator keeps the error.
+  if(c.mesh_mode=="builtin"&&c.generator_reason!="explicit mesh.mode") {
+    bool forced=false;
+    if(auto parts=c.data->scene["mesh"]["parts"].as_array())for(auto &p:*parts)forced=forced||(*p.as_table())["generator"].value_or(std::string{})=="builtin";
+    if(case_builtin_rounded_features(c.data->scene)) {
+      if(forced)c.generator_reason+="; explicit builtin: rotated box/cylinder edges are rounded";
+      else {c.mesh_mode="gmsh";c.generator_reason="rotated box/cylinder requires gmsh to preserve sharp edges";}
+    }
+    if(!forced&&c.mesh_mode=="builtin")try{case_builtin_auto_scope(c.data->scene);c.make_mesh(true);}catch(const std::exception &e){c.mesh_mode="gmsh";c.generator_reason=std::string("builtin rejected the scene (")+e.what()+"); auto fell back to gmsh";}
+    if(c.mesh_mode=="gmsh"){c.data->scene.insert_or_assign("mesh",written);c.data->sizing.clear();automatic_sizes(c);} // the sizes for this generator
+  }
+  auto mesh=*c.data->scene["mesh"].as_table();mesh.erase("sizing");mesh.erase("refine");mesh.erase("field_error");mesh.erase("cache");mesh.erase("file");mesh.erase("write");mesh.erase("only");
   // The mesh depends on the volume tags, not on the materials behind them.
   if(auto parts=mesh["parts"].as_array())for(auto &p:*parts)for(const auto *key:material_keys)p.as_table()->erase(key);
   // Canonical normalized scene includes normalization and OBJ content; changing
   // a referenced surface or the physical length scale invalidates its cache.
   std::string external;
   if(auto parts=mesh["parts"].as_array())for(auto &p:*parts)if(auto file=(*p.as_table())["path"].value<std::string>())external+=file_sha256(resolve_path(c.path,*file));
-  // Under automatic selection a scene the builtin mesher rejects up front
-  // (overlapping bounds, background above max_tets, ...) goes to gmsh instead
-  // of stopping. An explicit mode or part generator keeps the error.
-  if(c.mesh_mode=="builtin"&&c.generator_reason!="explicit mesh.mode") {
-    bool forced=false;
-    if(auto parts=mesh["parts"].as_array())for(auto &p:*parts)forced=forced||(*p.as_table())["generator"].value_or(std::string{})=="builtin";
-    if(case_builtin_rounded_features(c.data->scene)) {
-      if(forced)c.generator_reason+="; explicit builtin: rotated box/cylinder edges are rounded";
-      else {c.mesh_mode="gmsh";c.generator_reason="rotated box/cylinder requires gmsh to preserve sharp edges";}
-    }
-    if(!forced&&c.mesh_mode=="builtin")try{case_builtin_auto_scope(c.data->scene);c.make_mesh(true);}catch(const std::exception &e){c.mesh_mode="gmsh";c.generator_reason=std::string("builtin rejected the scene (")+e.what()+"); auto fell back to gmsh";}
-  }
   if(c.mesh_mode=="kuhn"||c.mesh_mode=="builtin")c.make_mesh(true);
-  c.cache_key=sha256((c.mesh_mode=="builtin"?"talus-builtin-v3\n":c.mesh_mode=="gmsh"?"talus-mesh-v2\n":"talus-mesh-v1\n")+canonical(*c.data->scene["domain"].node())+canonical(mesh)+external);
+  // The Gmsh generator also reads the target of the error, the limits of the sizes and the Debye length.
+  if(c.mesh_mode=="gmsh"&&c.data->sizing.contains("field_error"))external+=canonical(c.data->sizing);
+  c.cache_key=sha256((c.mesh_mode=="builtin"?"talus-builtin-v3\n":c.mesh_mode=="gmsh"?"talus-mesh-v3\n":"talus-mesh-v1\n")+canonical(*c.data->scene["domain"].node())+canonical(mesh)+external);
   return c;
 }
 bool CaseConfig::generates_mesh()const {return data&&(mesh_mode=="kuhn"||mesh_mode=="builtin")&&!options.count("-mesh")&&!options.count("-mesh_state");}
@@ -508,7 +512,7 @@ void CaseConfig::write_resolved(const std::string &output,const std::map<std::st
   toml::table result;
   const auto supplied=[&](const char *key){auto it=final.find(key);return it!=final.end()&&!it->second.empty();};
   const bool external=supplied("-mesh_state")||supplied("-restart")||(supplied("-mesh")&&(!origins.count("-mesh")||origins.at("-mesh")!="case:mesh cache"));
-  result.insert("case_sha256",case_sha256);result.insert("mesh_sha256",mesh_sha256);result.insert("mesh_cache_key",cache_key);result.insert("generator_version",!external&&mesh_mode=="builtin"?"talus-builtin-v3":!external&&mesh_mode=="gmsh"?"talus-mesh-v2":"talus-mesh-v1");
+  result.insert("case_sha256",case_sha256);result.insert("mesh_sha256",mesh_sha256);result.insert("mesh_cache_key",cache_key);result.insert("generator_version",!external&&mesh_mode=="builtin"?"talus-builtin-v3":!external&&mesh_mode=="gmsh"?"talus-mesh-v3":"talus-mesh-v1");
   result.insert("mesh_hash_kind",mesh_hash_kind);
   result.insert("generator_used",external?"external":mesh_mode);result.insert("generator_reason",external?"mesh/restart input overrides case generation":generator_reason);
   result.insert("input",data?data->input:toml::table{});
