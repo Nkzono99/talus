@@ -72,7 +72,7 @@ int main(int argc, char **argv) {
                             a.surface_geometry.area.capacity() + a.surface_geometry.body_area.capacity() +
                             a.faces.capacity();
       const double array_bytes = ps::global_sum(static_cast<double>(sizeof(double) * scalars +
-          sizeof(std::size_t) * a.surface_geometry.stencil.capacity()), mesh.comm);
+          sizeof(std::size_t) * a.surface_geometry.cells.capacity()), mesh.comm);
       const double face_count = ps::global_sum(static_cast<double>(p.observables.faces.size()), mesh.comm);
       if (!rank) std::cout << std::setprecision(17) << "EMA_BENCHMARK every=" << every
         << " ranks=" << mesh.size << " threads=" << ps::thread_count()

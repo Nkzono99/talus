@@ -199,7 +199,8 @@ void plane(MPI_Comm comm, const std::string &directory) {
       const double collected = p.floating_charge.at(12);
       collection_sign = collection_sign && std::abs(collected - before + .002) < 1e-14;
       std::vector<Flight> born;
-      p.emit_electrons(ci, face, x, 0, 1, 1, rng, nullptr, born);
+      const int emitted = p.physics.surface(m.cells[ci].boundary[face]).emitted_species;
+      p.emit_electrons(ci, face, x, 0, emitted, p.emission(emitted, 1), 1, rng, nullptr, born);
       double emitted_charge = 0;
       for (const auto &particle : born) emitted_charge += p.charge(particle) * particle.weight;
       emission_sign = emission_sign &&

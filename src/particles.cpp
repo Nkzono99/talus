@@ -172,26 +172,37 @@ void ParticleSet::begin_deposit(Field &field, std::vector<double> *moments) cons
   field.clear_load();
   if (moments) moments->assign(mesh.cells.size() * physics.species.size() * 7, 0);
 }
+namespace {
+// Adds particle i, which is in cell c, to the load of the cell.
+struct Accumulate {
+  const ParticleSet &set;
+  std::vector<double> *moments;
+  std::vector<double> charges{};
+  Accumulate(const ParticleSet &p, std::vector<double> *m) : set(p), moments(m) {
+    for (const auto &s : set.physics.species) charges.push_back(s.charge);
+  }
+  void operator()(std::size_t c, std::size_t i, FaceLoad &sum) const {
+    const auto &particles = set.particles;
+    // Same geometry as mesh.cells[c], in a third of its size.
+    const auto w = node_shares(set.mesh.walk_cells[c], particles.position(i));
+    const auto species = static_cast<std::size_t>(particles.species(i));
+    const double q = particles.weight[i] * charges[species];
+    for (int k = 0; k < 4; ++k) sum[k] += q * w[k];
+    if (moments) add_moments(particles.weight[i], particles.velocity(i), moments->data() + (c * charges.size() + species) * 7);
+  }
+};
+} // namespace
 void ParticleSet::add_deposit(Field &field, std::size_t first, std::vector<double> *moments) const {
   auto &load = field.plasma_load;
   const auto ns = physics.species.size();
   auto &clock = phase_clock();
   const auto caller = clock.enter(Phase::index);
-  std::vector<double> charges;
-  for (const auto &s : physics.species) charges.push_back(s.charge);
-  const auto accumulate = [&](std::size_t c, std::size_t i, FaceLoad &sum) {
-    // Same geometry as mesh.cells[c], in a third of its size.
-    const auto w = node_shares(mesh.walk_cells[c], particles.position(i));
-    const auto species = static_cast<std::size_t>(particles.species(i));
-    const double q = particles.weight[i] * charges[species];
-    for (int k = 0; k < 4; ++k) sum[k] += q * w[k];
-    if (moments) add_moments(particles.weight[i], particles.velocity(i), moments->data() + (c * ns + species) * 7);
-  };
+  const Accumulate accumulate(*this, moments);
   if (thread_count() == 1) {
     // Both branches add a cell's particles in storage order, so they agree to
     // the last bit; this one reads the particles once and in sequence.
     clock.enter(Phase::accumulate);
-    if (!moments && ns <= 8 && vector_kernels()) deposit_particles(particles, first, mesh, charges, load);
+    if (!moments && ns <= 8 && vector_kernels()) deposit_particles(particles, first, mesh, accumulate.charges, load);
     else for (auto i = first; i < particles.size(); ++i) {
       const auto c = static_cast<std::size_t>(particles.cell(i));
       require(c < mesh.cells.size(), "Invalid deposition cell");
@@ -207,6 +218,20 @@ void ParticleSet::add_deposit(Field &field, std::size_t first, std::vector<doubl
     });
   }
   clock.enter(caller);
+}
+void ParticleSet::deposit_again(Field &field, const std::vector<int> &cells, std::vector<double> *moments) const {
+  const PhaseScope scope(Phase::accumulate);
+  auto &load = field.plasma_load;
+  const auto columns = physics.species.size() * 7;
+  std::vector<unsigned char> again(mesh.cells.size());
+  for (const int c : cells) {
+    again[c] = 1;
+    load[c] = {};
+    if (moments) std::fill_n(moments->begin() + c * columns, columns, 0.);
+  }
+  const Accumulate accumulate(*this, moments);
+  for (std::size_t i = 0; i < particles.size(); ++i)
+    if (const int c = particles.cell(i); again[c]) accumulate(c, i, load[c]);
 }
 void ParticleSet::end_deposit(Field &field) const {
   auto &clock = phase_clock();
@@ -296,6 +321,24 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     return slot;
   };
   std::vector<Flight> active;
+  // What a wall does to the particles that hit it, by its tag. Looked up once per step instead of once per hit.
+  struct WallRule {
+    int tag;
+    bool sheath_plane, reservoir;
+    SurfaceLaw law;
+    Species secondary;
+  };
+  std::vector<WallRule> rules;
+  SurfaceLaw mirror; // for what the sheath above its plane sends back
+  mirror.specular = 1;
+  const auto rule_of = [&](int tag) -> const WallRule & {
+    for (const auto &rule : rules)
+      if (rule.tag == tag) return rule;
+    WallRule rule{tag, sheath && tag == sheath->tag(), physics.reservoir(tag), physics.surface(tag), {}};
+    if (rule.law.yield_max > 0) rule.secondary = emission(rule.law.emitted_species, rule.law.secondary_temperature);
+    rules.push_back(std::move(rule));
+    return rules.back();
+  };
   // Finish migration to the next surface event before assigning secondary IDs.
   // Each generation then consumes cell birth counters in parent-ID order,
   // independent of rank ownership, arrival order, and OpenMP scheduling.
@@ -303,9 +346,11 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       [](const auto &entry) { return entry.second.yield_max > 0; });
   struct Event { Flight particle; int face; };
   std::vector<Event> deferred;
+  std::vector<std::pair<std::uint64_t, std::size_t>> turns; // the ID and the place of each of them
   const bool timed = !cell_seconds.empty();
   std::vector<int> busy; // the cells of the births and of the hits, which share the time until settle has ended
-  auto handle = [&](Flight p, int face, std::vector<Flight> &retry) {
+  // Moves p on, which the caller gives up.
+  auto handle = [&](Flight &p, int face, std::vector<Flight> &retry) {
     auto wall = p.wall_state < 0 ? ParticleWallState{} : walls.at(p.wall_state);
     auto release_wall = [&]() {
       if (p.wall_state >= 0) free_walls.push_back(p.wall_state);
@@ -420,14 +465,14 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       }
       retry_particle();
     };
-    auto law = physics.surface(boundary);
-    const bool sheath_plane = sheath && boundary == sheath->tag();
+    const auto &rule = rule_of(boundary);
+    const bool sheath_plane = rule.sheath_plane;
     // A particle that has just left the wall can be pulled back within the step. Its straight path
     // then meets the wall while it still moves away. A surface that may send it back must not see
     // that velocity: reflecting it would drive the particle into the wall. Nor may one that emits:
     // its secondaries would be born too early. The particle returns first.
     if (dot(hit_velocity, normal) < 0 &&
-        (sheath_plane || (!physics.reservoir(boundary) && law.specular + law.diffuse + law.backscatter + law.yield_max > 0))) {
+        (sheath_plane || (!rule.reservoir && rule.law.specular + rule.law.diffuse + rule.law.backscatter + rule.law.yield_max > 0))) {
       leave_wall(hit_velocity);
       return;
     }
@@ -437,7 +482,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       const double speed = dot(hit_velocity, normal);
       returned = sheath->returns(p.species, .5 * mass(p) * speed * speed, p.weight);
     }
-    if (physics.reservoir(boundary) && !returned) {
+    if (rule.reservoir && !returned) {
       external_charge -= charge(p) * p.weight;
       external_energy -= hit_energy * p.weight;
       ++escaped;
@@ -445,16 +490,12 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       release_wall();
       return;
     }
-    if (returned) {
-      law = {};
-      law.specular = 1;
-    }
+    const auto &law = returned ? mirror : rule.law;
     auto rng = Random::restore_particle(p.id, p.random_state);
     if (law.yield_max > 0) {
-      const auto &secondary = physics.species.at(law.emitted_species);
       const auto number = stochastic_count(
-          law.secondary_yield(hit_energy) * p.weight / secondary.macro_weight, rng);
-      emit_electrons(p.cell, face, p.x, p.remaining, law.secondary_temperature, number, rng,
+          law.secondary_yield(hit_energy) * p.weight / rule.secondary.macro_weight, rng);
+      emit_electrons(p.cell, face, p.x, p.remaining, law.emitted_species, rule.secondary, number, rng,
                      field, retry);
     }
     const double draw = rng.uniform();
@@ -486,7 +527,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       release_wall();
     }
   };
-  auto route = [&](const Flight &p, int face, std::vector<Flight> &retry) {
+  auto route = [&](Flight &p, int face, std::vector<Flight> &retry) {
     const bool hop_end = face < 0 && p.wall_state >= 0 &&
                          walls.at(p.wall_state).wall_mode == 1;
     if (ordered_births && ((face >= 0 && face < 4) || hop_end))
@@ -582,52 +623,39 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     particles.end_kick = field ? .5 * dt : 0;
     std::vector<std::array<std::size_t, 2>> kept;
     std::vector<Event> events;
-    for (const auto &chunk : chunks) {
+    for (auto &chunk : chunks) {
       kept.push_back(chunk.kept);
       for (const auto tag : chunk.released) particles.release(tag);
       for (const auto &migrant : chunk.migrants) send(migrant.first, nullptr, migrant.second);
-      events.insert(events.end(), chunk.events.begin(), chunk.events.end());
+      if (events.empty()) events = std::move(chunk.events);
+      else events.insert(events.end(), chunk.events.begin(), chunk.events.end());
     }
     particles.keep(kept);
     return events;
   };
-  // Free flights that no wall has touched yet: the births, and what arrives from other ranks.
-  const auto trace = [&](std::vector<Flight> &moved, std::vector<Event> &events) {
-    std::vector<int> terminal(moved.size(), flight_unfinished);
+  // Moves free flights on, each to its next event or to its rest: the births, what the walls have sent back, and
+  // what arrives from other ranks.
+  std::vector<int> terminal;
+  const auto trace = [&](std::vector<Flight> &moved) {
+    terminal.assign(moved.size(), flight_unfinished);
     const bool vector = vector_kernels();
     clock.enter(Phase::trace);
     parallel_for((moved.size() + flight_block - 1) / flight_block, [&](std::size_t block) {
       const auto from = block * flight_block, end = std::min(moved.size(), from + flight_block);
-      if (vector) trace_flights(&moved[from], static_cast<int>(end - from), mesh, &terminal[from]);
+      if (vector) trace_flights(&moved[from], static_cast<int>(end - from), mesh, walls, &terminal[from]);
       for (auto i = from; i < end; ++i)
         if (terminal[i] == flight_unfinished) terminal[i] = trace_to_event(moved[i], mesh, walls, vector);
     }, 1);
     clock.enter(Phase::route);
-    for (std::size_t i = 0; i < moved.size(); ++i) {
-      if (terminal[i] < 0) come_to_rest(moved[i]);
-      else if (terminal[i] < 4) events.push_back({moved[i], terminal[i]});
-      else send(moved[i], nullptr, terminal[i] - 4);
-    }
   };
   // Follow the active flights until each has come to rest, is queued for another rank or
   // waits for its turn among the births. This began at `start` with what made them active.
   const auto settle = [&](double start) {
+    std::vector<Flight> retry;
     while (!active.empty()) {
-      std::vector<Flight> retry;
-      if (walls.empty()) {
-        std::vector<Event> events;
-        trace(active, events);
-        for (const auto &event : events) route(event.particle, event.face, retry);
-      } else {
-        std::vector<int> terminal(active.size());
-        clock.enter(Phase::trace);
-        parallel_for(active.size(), [&](std::size_t i) {
-          terminal[i] = trace_to_event(active[i], mesh, walls);
-        });
-        clock.enter(Phase::route);
-        for (std::size_t i = 0; i < active.size(); ++i)
-          route(active[i], terminal[i], retry);
-      }
+      trace(active);
+      retry.clear();
+      for (std::size_t i = 0; i < active.size(); ++i) route(active[i], terminal[i], retry);
       active.swap(retry);
     }
     const double share = (clock_seconds() - start) / std::max<std::size_t>(1, busy.size());
@@ -669,9 +697,13 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
   const double start = clock_seconds();
   if (timed)
     for (const auto &p : born) busy.push_back(p.cell);
-  trace(born, events);
+  trace(born);
+  for (std::size_t i = 0; i < born.size(); ++i) {
+    if (terminal[i] >= 0 && terminal[i] < 4) events.push_back({born[i], terminal[i]});
+    else handle(born[i], terminal[i], active);
+  }
   born.clear();
-  for (const auto &event : events) route(event.particle, event.face, active);
+  for (auto &event : events) route(event.particle, event.face, active);
   settle(start);
   if (mesh.size > 1) {
     clock.enter(Phase::exchange);
@@ -700,10 +732,11 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     }
     if (!waiting) break;
     const double turn = clock_seconds();
-    std::sort(deferred.begin(), deferred.end(),
-              [](const Event &a, const Event &b) { return a.particle.id < b.particle.id; });
-    for (const auto &event : deferred)
-      handle(event.particle, event.face, active);
+    turns.clear();
+    for (std::size_t i = 0; i < deferred.size(); ++i) turns.emplace_back(deferred[i].particle.id, i);
+    std::sort(turns.begin(), turns.end());
+    for (const auto &[id, i] : turns)
+      handle(deferred[i].particle, deferred[i].face, active);
     deferred.clear();
     settle(turn);
   }

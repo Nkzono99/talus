@@ -1,3 +1,4 @@
+#include "talus/balance.hpp"
 #include "talus/output.hpp"
 #include "talus/state_io.hpp"
 #include <algorithm>
@@ -305,6 +306,52 @@ void average_window(MPI_Comm comm) {
   check(good, "every averaging window holds all of its steps", comm);
   if (!rank) std::cout << "PASS surface_average_window_and_reset\n";
 }
+// The averages keep what they need of the mesh from one step to the next. After cells have moved between the
+// ranks, they still integrate the fields of the present faces.
+void average_after_repartition(MPI_Comm comm) {
+  auto m = distribute([&] {
+    int rank;
+    MPI_Comm_rank(comm, &rank);
+    return rank == 0 ? make_slab(4, 0, 1, true) : RawMesh{};
+  }(), comm);
+  ParticleSet p(m);
+  p.observables.options = {0, 0, true};
+  p.initialize(pair_model(8)); // only half of the cells hold particles
+  p.averages.reset(m, 2, {.3, 0, 1});
+  const double part = ExponentialAverages::alpha(.1, .3);
+  for (std::size_t ci = 0; ci < m.cells.size(); ++ci)
+    for (int face = 0; face < 4; ++face)
+      if (m.cells[ci].material == 1 && m.cells[ci].boundary[face] == 30)
+        for (int i = 0; i < 4; ++i)
+          if (i != face) p.surface[ci][face][i] = m.cells[ci].area(face) * m.cells[ci].x[i][0];
+  Field f(m, 4, [](const Node &n) { return n.x[1]; });
+  bool good = true;
+  for (int step = 1; step <= 4; ++step) {
+    if (step == 3) {
+      BalanceOptions options;
+      options.min_improvement = 0;
+      check(rebalance(m, p, f, options, true).changed == (m.size > 1), "cells move between the ranks", comm);
+    }
+    p.deposit(f, &p.averages.deposition);
+    f.solve();
+    const auto before = p.observables.faces;
+    const auto earlier = p.averages.faces;
+    p.observables.sample(f, p, step * .1, .1);
+    p.averages.sample(f, p, step, .1);
+    const auto now = surface_fields(f, p, true);
+    for (std::size_t i = 0; i < before.size(); ++i) {
+      const auto &face = p.observables.faces[i];
+      const auto fields = face_fields(f, now, face.cell, face.face);
+      for (int k = 0; k < 4; ++k) good = good && std::abs(face.integral[k] - before[i].integral[k] - .1 * fields[k]) < 1e-12;
+      const std::array<double, 2> latest{face_sigma(m, now, face.cell, face.face), fields[2]};
+      for (std::size_t k = 0; k < 2; ++k) {
+        const auto at = i * p.averages.face_width() + k;
+        good = good && std::abs(p.averages.faces[at] - (1 - part) * earlier[at] - part * latest[k]) < 1e-12;
+      }
+    }
+  }
+  check(good, "surface averages after a repartition", comm);
+}
 }
 void verify_observables(MPI_Comm comm, const std::string &) {
   loading(comm);
@@ -314,6 +361,7 @@ void verify_observables(MPI_Comm comm, const std::string &) {
         "charged-sphere surface flux accuracy and refinement", comm);
   buried_conductor(comm);
   average_window(comm);
+  average_after_repartition(comm);
   int rank;
   MPI_Comm_rank(comm, &rank);
   if (!rank) std::cout << "PASS surface_observables_flux_and_loading\n";

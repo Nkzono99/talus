@@ -22,11 +22,11 @@ bool observable_face(const Cell &c, int face) {
 namespace {
 // Sums over the cells around every local node, whichever ranks the cells are on.
 template <class F> std::vector<double> node_sum(const Field &field, F contribution,
-                                               const std::vector<std::size_t> *stencil = nullptr) {
+                                               const std::vector<std::size_t> *cells = nullptr) {
   std::vector<double> sum(field.mesh.nodes.size());
-  const auto count = stencil ? stencil->size() : field.mesh.cells.size();
+  const auto count = cells ? cells->size() : field.mesh.cells.size();
   for (std::size_t i = 0; i < count; ++i) {
-    const auto ci = stencil ? (*stencil)[i] : i;
+    const auto ci = cells ? (*cells)[i] : i;
     const auto values = contribution(ci);
     for (int k = 0; k < 4; ++k) sum[field.first_image[field.mesh.cells[ci].node[k]]] += values[k];
   }
@@ -34,11 +34,10 @@ template <class F> std::vector<double> node_sum(const Field &field, F contributi
   return sum;
 }
 }
-SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, bool filter,
-                             const SurfaceFields *geometry) {
+void SurfaceGeometry::find(const Field &field) {
+  if (known) return;
   const auto &mesh = field.mesh;
-  SurfaceFields result;
-  result.area = geometry ? geometry->area : node_sum(field, [&](std::size_t ci) {
+  area = node_sum(field, [&](std::size_t ci) {
     std::array<double, 4> a{};
     const auto &c = mesh.cells[ci];
     for (int f = 0; f < 4; ++f)
@@ -47,6 +46,33 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
           if (i != f) a[i] += c.area(f) / 3;
     return a;
   });
+  const auto &bodies = field.options.floating;
+  body_area.clear();
+  if (!bodies.empty()) body_area = node_sum(field, [&](std::size_t ci) {
+    std::array<double, 4> a{};
+    const auto &c = mesh.cells[ci];
+    for (int f = 0; f < 4; ++f) if (bodies.count(c.boundary[f]))
+      for (int i = 0; i < 4; ++i) if (i != f) a[i] += c.area(f) / 3;
+    return a;
+  });
+  cells.clear();
+  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci) {
+    const auto &nodes = mesh.cells[ci].node;
+    if (std::any_of(nodes.begin(), nodes.end(), [&](int node) { return area[node] > 0 || (!body_area.empty() && body_area[node] > 0); }))
+      cells.push_back(ci);
+  }
+  known = true;
+}
+SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, bool filter,
+                             const SurfaceGeometry *geometry) {
+  const auto &mesh = field.mesh;
+  SurfaceGeometry own;
+  if (!geometry) {
+    own.find(field);
+    geometry = &own;
+  }
+  SurfaceFields result;
+  result.area = geometry->area;
   double background_density = 0;
   if (field.neutralizing_charge != 0) {
     double volume = 0;
@@ -65,13 +91,13 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
         a[i] = -c.volume * dot(c.grad[i], field.electric[ci]) -
                field.plasma_load.at(ci)[i] - background_density * c.volume / 4;
     return a;
-  }, geometry ? &geometry->stencil : nullptr);
+  }, &geometry->cells);
   result.sigma = node_sum(field, [&](std::size_t ci) {
     std::array<double, 4> a{};
     for (const auto &face : particles.surface[ci])
       for (int i = 0; i < 4; ++i) a[i] += face[i];
     return a;
-  }, geometry ? &geometry->stencil : nullptr);
+  }, &geometry->cells);
   if (field.conducted) {
     const auto conducted = field.local_values(field.conducted);
     for (std::size_t i = 0; i < conducted.size(); ++i) result.sigma[i] += conducted[i];
@@ -82,13 +108,7 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
   }
   if (!field.options.floating.empty()) {
     for (const auto &body : field.options.floating) result.body_tags.insert(body.first);
-    result.body_area = geometry ? geometry->body_area : node_sum(field, [&](std::size_t ci) {
-      std::array<double, 4> a{};
-      const auto &c = mesh.cells[ci];
-      for (int f = 0; f < 4; ++f) if (field.options.floating.count(c.boundary[f]))
-        for (int i = 0; i < 4; ++i) if (i != f) a[i] += c.area(f) / 3;
-      return a;
-    });
+    result.body_area = geometry->body_area;
     const auto external = field.external_electric();
     // The unmerged consistent flux includes dielectric contact. Subtract all
     // imposed loads so a nearby dielectric sheet is not counted as body charge.
@@ -108,7 +128,7 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
           if (c.neighbor_rank[f] < 0 && c.boundary[f] > 0 && !field.options.floating.count(c.boundary[f]))
             for (int i = 0; i < 4; ++i) if (i != f) a[i] += c.area(f) / 3 * dot(external[ci], c.outward(f));
       return a;
-    }, geometry ? &geometry->stencil : nullptr);
+    }, &geometry->cells);
     for (std::size_t i = 0; i < result.body_area.size(); ++i)
       result.body_sigma[i] = result.body_area[i] > 0 ? result.body_sigma[i] / result.body_area[i] : 0.;
   }
@@ -126,7 +146,7 @@ SurfaceFields surface_fields(const Field &field, const ParticleSet &particles, b
             if (i != f) a[i] += c.area(f) / 12 * (total + result.flux[c.node[i]]);
         }
       return a;
-    });
+    }, &geometry->cells);
     for (std::size_t i = 0; i < result.area.size(); ++i)
       result.filtered[i] = result.area[i] > 0 ? result.filtered[i] / result.area[i] : 0;
   }
@@ -153,6 +173,7 @@ double face_sigma(const Mesh &mesh, const SurfaceFields &values, int ci, int fac
   return result;
 }
 void SurfaceObservables::set_slots(const Mesh &mesh, PetscInt first) {
+  geometry = {};
   first_cell = first;
   slots.assign(mesh.cells.size(), {-1, -1, -1, -1});
   for (std::size_t i = 0; i < faces.size(); ++i) slots.at(faces[i].cell)[faces[i].face] = static_cast<int>(i);
@@ -237,7 +258,8 @@ void SurfaceObservables::sample(const Field &field, const ParticleSet &p, double
   const double overlap = std::min(dt, std::max(0., end - std::max(start, window_start)));
   duration += overlap;
   if (averaging) {
-    const auto values = surface_fields(field, p, options.filter);
+    geometry.find(field);
+    const auto values = surface_fields(field, p, options.filter, &geometry);
     for (auto &face : faces) {
       const auto current = face_fields(field, values, face.cell, face.face);
       for (int i = 0; i < 4; ++i) face.integral[i] += overlap * current[i];

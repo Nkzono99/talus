@@ -34,13 +34,14 @@ SUITES = {
     "sheath": ("-verify_sheath", "SHEATH VERIFICATIONS PASSED"),
     "io": ("-verify_io", "PASS parallel_HDF5"),
     "ranks": ("-verify", "ALL VERIFICATIONS PASSED"),
+    "extensions_ranks": ("-verify_extensions", "PHYSICS EXTENSION VERIFICATIONS PASSED"),
     "external_ranks": ("-verify_external", "EXTERNAL FIELD VERIFICATIONS PASSED"),
     "solver": (None, "PASS node_solver"),
     "exchange": (None, "PASS exchanges"),
     "terrain": (None, "OK"),
     "builtin": (None, "OK"),
 }
-RANKS = {"hybrid": 2, "io": 2, "ranks": 4, "external_ranks": 4, "solver": 4, "exchange": 4}  # the others run on one
+RANKS = {"hybrid": 2, "io": 2, "ranks": 4, "extensions_ranks": 4, "external_ranks": 4, "solver": 4, "exchange": 4}  # the others run on one
 PROGRAMS = {"solver": "node_solver_test", "exchange": "exchange_test"}  # instead of talus
 
 

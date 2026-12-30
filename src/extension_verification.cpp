@@ -375,10 +375,11 @@ void joint_step(MPI_Comm comm) {
     joint.finish_step(f);
     apart.finish_step(g);
   }
-  std::array<std::uint64_t, 5> events{joint.injected, joint.emitted, joint.escaped, joint.reflected, joint.weight_splits};
-  MPI_Allreduce(MPI_IN_PLACE, events.data(), 5, MPI_UINT64_T, MPI_SUM, comm);
+  std::array<std::uint64_t, 6> events{joint.injected, joint.emitted, joint.escaped, joint.reflected, joint.weight_splits,
+                                      joint.weight_merges};
+  MPI_Allreduce(MPI_IN_PLACE, events.data(), 6, MPI_UINT64_T, MPI_SUM, comm);
   if (mesh.rank == 0) {
-    std::cout << "joint_step injected, emitted, escaped, reflected, split:";
+    std::cout << "joint_step injected, emitted, escaped, reflected, split, merged:";
     for (const auto count : events) std::cout << ' ' << count;
     std::cout << '\n';
   }

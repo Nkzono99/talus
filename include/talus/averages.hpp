@@ -21,7 +21,7 @@ struct ExponentialAverages {
   // sigma, consistent E_n, absorbed[ns], emitted[ns].
   // Tail: pending absorbed[ns], emitted[ns], retained between updates/restarts.
   std::vector<double> faces;
-  SurfaceFields surface_geometry; // static areas only; invalidated on repartition
+  SurfaceGeometry surface_geometry; // static areas only; invalidated on repartition
   std::size_t cell_width() const { return 3 + 7 * species_count; }
   std::size_t face_width() const { return 2 + 4 * species_count; }
   bool enabled() const { return options.tau > 0; }
