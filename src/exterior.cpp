@@ -243,6 +243,14 @@ PetscErrorCode condensed_product(Mat a, Vec x, Vec y) {
   PetscCall(run<Exterior>(context, [&](Exterior &e) { e.condensed(x, y); }));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
+PetscErrorCode condensed_vectors(Mat a, Vec *right, Vec *left) {
+  void *context;
+  PetscFunctionBeginUser;
+  PetscCall(MatShellGetContext(a, &context));
+  for (auto *target : {right, left})
+    if (target) PetscCall(VecDuplicate(static_cast<Exterior *>(context)->unknowns(), target));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
 PetscErrorCode precondition(PC pc, Vec x, Vec y) {
   void *context;
   PetscFunctionBeginUser;
@@ -361,6 +369,11 @@ Exterior::Exterior(const Mesh &m, Mat matrix, Mat close, std::vector<V3> points,
     condense(m, triangles, begins, first_node, last_node);
     PS_PETSC(MatCreateShell(m.comm, owned_nodes, owned_nodes, global_nodes, global_nodes, this, &system));
     PS_PETSC(MatShellSetOperation(system, MATOP_MULT, reinterpret_cast<void (*)(void)>(condensed_product)));
+    PS_PETSC(MatShellSetOperation(system, MATOP_CREATE_VECS, reinterpret_cast<void (*)(void)>(condensed_vectors)));
+    // PETSc multiplies a plain vector with all those of the Krylov space at once, and the last bit of the result can
+    // differ from run to run: a restart would not go on bit by bit. Of nested vectors it takes one product at a time.
+    PS_PETSC(VecCreateNest(m.comm, 1, nullptr, &phi, &both));
+    PS_PETSC(VecCreateNest(m.comm, 1, nullptr, &work, &both_right));
   }
   PS_PETSC(KSPSetOperators(solver, system, system));
   PC outer;
@@ -480,7 +493,10 @@ void Exterior::respond(Vec x, Vec t) {
   multiply(response, trace.data(), result);
   PS_PETSC(VecRestoreArrayWrite(t, &result));
 }
-void Exterior::condensed(Vec x, Vec y) {
+void Exterior::condensed(Vec nested_x, Vec nested_y) {
+  Vec x, y;
+  PS_PETSC(VecNestGetSubVec(nested_x, 0, &x));
+  PS_PETSC(VecNestGetSubVec(nested_y, 0, &y));
   respond(x, outflow);
   PS_PETSC(MatMult(stiffness, x, y));
   PS_PETSC(MatMultAdd(coupling, outflow, y, y));
@@ -488,11 +504,11 @@ void Exterior::condensed(Vec x, Vec y) {
 // Of the nodes alone the multigrid for the approximation; of both unknowns the inverse of
 // [approximation, coupling; 0, diagonal of V].
 void Exterior::precondition(Vec x, Vec y) {
-  if (!kernel) return smooth(x, y);
   Vec xp, xt, yp, yt;
   PS_PETSC(VecNestGetSubVec(x, 0, &xp));
-  PS_PETSC(VecNestGetSubVec(x, 1, &xt));
   PS_PETSC(VecNestGetSubVec(y, 0, &yp));
+  if (!kernel) return smooth(xp, yp);
+  PS_PETSC(VecNestGetSubVec(x, 1, &xt));
   PS_PETSC(VecNestGetSubVec(y, 1, &yt));
   PS_PETSC(VecPointwiseDivide(yt, xt, single_layer));
   PS_PETSC(MatMult(coupling, yt, work));
@@ -516,12 +532,19 @@ void Exterior::smooth(Vec x, Vec y) {
 }
 void Exterior::solve(PetscInt &iterations, double &relative_residual) {
   double nr, nb;
+  if (!kernel) {
+    PS_PETSC(VecCopy(right, work));
+    if (external_potential) {
+      respond(external_potential, outflow);
+      PS_PETSC(MatMultAdd(coupling, outflow, work, work));
+    }
+  }
+  // Updating a VecNest child does not invalidate the parent's cached norm.
+  // Assemble the parent through the public API before KSP computes ||b||.
+  PS_PETSC(VecAssemblyBegin(both_right));
+  PS_PETSC(VecAssemblyEnd(both_right));
+  PS_PETSC(KSPSolve(solver, both_right, both));
   if (kernel) {
-    // Updating a VecNest child does not invalidate the parent's cached norm.
-    // Assemble the parent through the public API before KSP computes ||b||.
-    PS_PETSC(VecAssemblyBegin(both_right));
-    PS_PETSC(VecAssemblyEnd(both_right));
-    PS_PETSC(KSPSolve(solver, both_right, both));
     Vec residual;
     PS_PETSC(VecDuplicate(both_right, &residual));
     PS_PETSC(MatMult(system, both, residual));
@@ -532,16 +555,9 @@ void Exterior::solve(PetscInt &iterations, double &relative_residual) {
     PS_PETSC(VecNorm(both_right, NORM_2, &nb));
     PS_PETSC(VecDestroy(&residual));
   } else {
-    if (external_potential) {
-      respond(external_potential, outflow);
-      PS_PETSC(MatMultAdd(coupling, outflow, right, work));
-      PS_PETSC(KSPSolve(solver, work, phi));
-      PS_PETSC(VecWAXPY(work, -1, external_potential, phi));
-      respond(work, flux);
-    } else {
-      PS_PETSC(KSPSolve(solver, right, phi));
-      respond(phi, flux);
-    }
+    PS_PETSC(VecCopy(phi, work));
+    if (external_potential) PS_PETSC(VecAXPY(work, -1, external_potential));
+    respond(work, flux);
     PS_PETSC(MatMult(stiffness, phi, work));
     PS_PETSC(MatMultAdd(coupling, flux, work, work));
     PS_PETSC(VecAXPY(work, -1, right));

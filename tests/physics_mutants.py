@@ -205,7 +205,7 @@ one("X07", "uniform external field missing from the total", "src/field.cpp", "el
 one("X08", "built-in solver of several ranks without the external field", "src/field.cpp", "(external ? external[i] : 0)", "0", "external_ranks")
 one("X09", "built-in solver of several ranks keeps an old external field", "src/field.cpp", "after they have set the given potentials of the fixed rows.\n  constant_changed = true;", "after they have set the given potentials of the fixed rows.", "external_ranks")
 one("X10", "charge of the step counted again with an external field", "src/field.cpp", "  PS_PETSC(VecSet(local, 0));\n  add_loads(all_cells, local,", "  PS_PETSC(VecCopy(local_load, local));\n  add_loads(all_cells, local,", "external_ranks")
-one("O01", "the flux to the outside counts the external potential", "src/exterior.cpp", "respond(work, flux);", "respond(phi, flux);", "external")
+one("O01", "the flux to the outside counts the external potential", "src/exterior.cpp", "PS_PETSC(VecAXPY(work, -1, external_potential));", ";", "external")
 one("O02", "the elimination leaves the rows above a block", "src/exterior.cpp", "if (own >= 0 && static_cast<int>(i) >= own &&", "if (own >= 0 &&", "external")
 one("O03", "no multigrid for the space outside", "src/exterior.cpp", "PS_PETSC(PCApply(multigrid, x, y));", "PS_PETSC(VecCopy(x, y));", "conduction")
 one("O04", "the iteration for the space outside loses its orthogonality", "src/exterior.cpp", "KSP_GMRES_CGS_REFINE_IFNEEDED", "KSP_GMRES_CGS_REFINE_NEVER", "conduction")

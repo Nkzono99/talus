@@ -32,13 +32,15 @@ public:
   // whole solution: the energy needs it, and the next solve starts from it. Collective.
   std::map<std::uint64_t, double> solution_flux() const;
   void restore_flux(const std::map<std::uint64_t, double> &);
-  void condensed(Vec x, Vec y);    // y = the matrix of the nodes alone times x
-  void precondition(Vec x, Vec y); // of both unknowns
+  void condensed(Vec x, Vec y); // y = the matrix of the nodes alone times x
+  void precondition(Vec x, Vec y);
+  Vec unknowns() const { return both; }
 
 private:
   Mat stiffness, approximation, coupling = nullptr, system = nullptr;
   Vec phi, right, flux = nullptr, external_potential = nullptr, work = nullptr;
-  Vec external_trace = nullptr, single_layer = nullptr, both = nullptr, both_right = nullptr; // matrix-free
+  Vec both = nullptr, both_right = nullptr;             // nested: the unknowns of the solver and the right-hand side
+  Vec external_trace = nullptr, single_layer = nullptr; // matrix-free
   KSP solver = nullptr;
   PC multigrid = nullptr;
   std::unique_ptr<NodeSolver> team; // applies the multigrid instead of PETSc
