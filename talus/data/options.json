@@ -2191,6 +2191,17 @@
   {
     "option": "",
     "type": "real",
+    "default": "0.02 without written sizes; otherwise 0",
+    "unit": "none",
+    "key": "mesh.field_error",
+    "physical": "",
+    "section": "geometry",
+    "modes": "case",
+    "description": "Gmsh の格子の、場の誤差（エネルギーの相対値）の目標。超えていれば幅を配り直して作り直す。0 で作り直さない。mesh.refine の 2 乗で割って使う"
+  },
+  {
+    "option": "",
+    "type": "real",
     "default": "0",
     "unit": "length",
     "key": "mesh.distance_min",

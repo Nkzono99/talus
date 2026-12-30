@@ -43,7 +43,7 @@ jobs:
           create-args: >-
             python=3.12 cmake make pkg-config cxx-compiler c-compiler fortran-compiler openmpi
             petsc=3.22.*=real* hdf5=*=mpi_openmpi* openssl
-            numpy h5py matplotlib-base pillow jsonschema python-gmsh
+            numpy h5py matplotlib-base pillow jsonschema python-gmsh=4.*
       - name: Build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=mpicxx -DCMAKE_C_COMPILER=mpicc \

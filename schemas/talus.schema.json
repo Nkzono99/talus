@@ -745,6 +745,10 @@
           "type": "number",
           "description": "自動で決めた格子幅をこの数で割る; default=1; normalized unit=none"
         },
+        "field_error": {
+          "type": "number",
+          "description": "Gmsh の格子の、場の誤差（エネルギーの相対値）の目標。超えていれば幅を配り直して作り直す。0 で作り直さない。mesh.refine の 2 乗で割って使う; default=0.02 without written sizes; otherwise 0; normalized unit=none"
+        },
         "distance_min": {
           "type": "number",
           "description": "細分化の内側距離; default=0; normalized unit=length"
