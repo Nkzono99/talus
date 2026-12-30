@@ -101,15 +101,27 @@ void check_kernels() {
     a[i] = rng.uniform() - .5;
     b[i] = rng.uniform() - .5;
   }
+  std::vector<double> several(7 * 160); // rows: one with factors and values, and six to subtract from it
+  for (auto &v : several) v = rng.uniform() - .5;
   std::array<std::vector<double>, 2> result;
   for (const bool vector : {false, true}) {
     allow_vector_kernels(vector);
     result[vector] = b;
     subtract_multiple(.7, a.data(), result[vector].data(), 56);
     result[vector].push_back(dot_product(a.data(), b.data(), 64));
+    for (const int count : {5, 64, 77, 152}) {
+      auto values = several;
+      subtract_multiples(several.data(), &several[160], 160, 6, values.data(), count);
+      for (int i = 0; i < 160; ++i) {
+        double expected = several[i];
+        for (int k = 0; k < 6 && i < count; ++k) expected -= several[k] * several[160 * (k + 1) + i];
+        check(std::abs(values[i] - expected) < 1e-14, "several updates");
+      }
+      result[vector].insert(result[vector].end(), values.begin(), values.begin() + 160);
+    }
   }
   check(same_bits(result[0], result[1]), "vector and scalar updates differ");
-  check(std::abs(result[0].back() - std::inner_product(a.begin(), a.end(), b.begin(), 0.)) < 1e-14, "dot product");
+  check(std::abs(result[0][64] - std::inner_product(a.begin(), a.end(), b.begin(), 0.)) < 1e-14, "dot product");
   for (int i = 0; i < 64; ++i) check(std::abs(result[0][i] - (b[i] - (i < 56 ? .7 * a[i] : 0))) < 1e-15, "update");
 }
 

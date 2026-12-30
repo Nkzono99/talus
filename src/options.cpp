@@ -103,11 +103,11 @@ PetscErrorCode OptionsGetString(PetscOptions db,const char *prefix,const char *k
  registered_option(key);PetscBool present=PETSC_FALSE;auto error=PetscOptionsGetString(db,prefix,key,value,count,&present);if(set)*set=present;if(!error&&present)observed_options()[key]=value;return error;
 }
 PetscErrorCode OptionsHasName(PetscOptions db,const char *prefix,const char *key,PetscBool *set) {registered_option(key);return PetscOptionsHasName(db,prefix,key,set);}
-void record_solver_options(KSP solver) {
+void record_solver_options(KSP solver, PC preconditioner) {
   const char *prefix=nullptr,*type=nullptr;PS_PETSC(KSPGetOptionsPrefix(solver,&prefix));
   const std::string p="-"+std::string(prefix?prefix:"");
   PS_PETSC(KSPGetType(solver,&type));observed_options()[p+"ksp_type"]=type;
-  PC pc;PS_PETSC(KSPGetPC(solver,&pc));PS_PETSC(PCGetType(pc,&type));observed_options()[p+"pc_type"]=type;
+  PC pc=preconditioner;if(!pc)PS_PETSC(KSPGetPC(solver,&pc));PS_PETSC(PCGetType(pc,&type));observed_options()[p+"pc_type"]=type;
   PetscReal rtol,atol,dtol;PetscInt maxit;PS_PETSC(KSPGetTolerances(solver,&rtol,&atol,&dtol,&maxit));
   remember((p+"ksp_rtol").c_str(),&rtol,1);remember((p+"ksp_atol").c_str(),&atol,1);remember((p+"ksp_max_it").c_str(),&maxit,1);
   PetscBool guess;PS_PETSC(KSPGetInitialGuessNonzero(solver,&guess));remember((p+"ksp_initial_guess_nonzero").c_str(),&guess,1);

@@ -120,6 +120,26 @@ TALUS_VECTOR void vector_subtract(double factor, const double *x, double *y, int
   for (int i = 0; i < count; i += 8)
     _mm512_storeu_pd(y + i, _mm512_sub_pd(_mm512_loadu_pd(y + i), _mm512_mul_pd(f, _mm512_loadu_pd(x + i))));
 }
+TALUS_VECTOR void vector_subtract(const double *factors, const double *x, std::size_t stride, int rows, double *y, int count) {
+  int j = 0;
+  for (; j + 64 <= count; j += 64) {
+    __m512d value[8];
+    for (int i = 0; i < 8; ++i) value[i] = _mm512_loadu_pd(y + j + 8 * i);
+    for (int k = 0; k < rows; ++k) {
+      const __m512d f = _mm512_set1_pd(factors[k]);
+      const double *row = x + k * stride + j;
+      for (int i = 0; i < 8; ++i) value[i] = _mm512_sub_pd(value[i], _mm512_mul_pd(f, _mm512_loadu_pd(row + 8 * i)));
+    }
+    for (int i = 0; i < 8; ++i) _mm512_storeu_pd(y + j + 8 * i, value[i]);
+  }
+  for (; j < count; j += 8) {
+    const auto here = static_cast<__mmask8>(count - j >= 8 ? 0xff : (1 << (count - j)) - 1);
+    __m512d value = _mm512_maskz_loadu_pd(here, y + j);
+    for (int k = 0; k < rows; ++k)
+      value = _mm512_sub_pd(value, _mm512_mul_pd(_mm512_set1_pd(factors[k]), _mm512_maskz_loadu_pd(here, x + k * stride + j)));
+    _mm512_mask_storeu_pd(y + j, here, value);
+  }
+}
 #endif
 template <bool subtract, class T> void product(const SlicedRows<T> &a, const T *x, T *y) {
 #ifdef TALUS_AVX512
@@ -169,5 +189,18 @@ void subtract_multiple(double factor, const double *x, double *y, int count) {
   if (vector_kernels()) return vector_subtract(factor, x, y, count);
 #endif
   for (int i = 0; i < count; ++i) y[i] -= factor * x[i];
+}
+void subtract_multiples(const double *factors, const double *x, std::size_t stride, int rows, double *y, int count) {
+#ifdef TALUS_AVX512
+  if (vector_kernels()) return vector_subtract(factors, x, stride, rows, y, count);
+#endif
+  int k = 0;
+  for (; k + 4 <= rows; k += 4) {
+    const double *a = x + k * stride, *b = a + stride, *c = b + stride, *d = c + stride;
+    const double fa = factors[k], fb = factors[k + 1], fc = factors[k + 2], fd = factors[k + 3];
+    for (int j = 0; j < count; ++j) y[j] = y[j] - fa * a[j] - fb * b[j] - fc * c[j] - fd * d[j];
+  }
+  for (; k < rows; ++k)
+    for (int j = 0; j < count; ++j) y[j] -= factors[k] * x[k * stride + j];
 }
 } // namespace ps

@@ -342,6 +342,21 @@ NodeSolver::Report NodeSolver::solve(const std::vector<double> &shares, bool all
   common.assign(heading.begin() + 3, heading.end());
   return {static_cast<int>(heading[0]), heading[1], heading[2]};
 }
+void NodeSolver::precondition(const std::vector<double> &shares, std::vector<double> &values) {
+  collect_shares(shares, true, b_.data());
+  std::vector<double> heading(3 + followed_.size());
+  if (team_) {
+    std::array<double, 1> square{dot_product(b_.data(), b_.data(), rows_)};
+    team_->sum(square);
+    double *x = common_.own(1);
+    if (square[0] > 0) {
+      preconditioner_->apply(b_, std::sqrt(square[0]), z_);
+      std::copy_n(z_.data(), rows_, x);
+    } else std::fill_n(x, rows_, 0.);
+    exchange_->hand_out(x, heading.data());
+  }
+  exchange_->take(values.data(), heading.data());
+}
 NodeSolver::Report NodeSolver::iterate(const Limits &limits) {
   auto &team = *team_;
   const int n = rows_;

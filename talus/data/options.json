@@ -1894,7 +1894,7 @@
   {
     "option": "-exterior_ksp_type",
     "type": "string",
-    "default": "gmres",
+    "default": "fgmres",
     "unit": "none",
     "key": "solver.exterior.ksp_type",
     "physical": "",
@@ -1905,7 +1905,7 @@
   {
     "option": "-exterior_pc_type",
     "type": "string",
-    "default": "none",
+    "default": "gamg",
     "unit": "none",
     "key": "solver.exterior.pc_type",
     "physical": "",

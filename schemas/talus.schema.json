@@ -62,11 +62,11 @@
           "properties": {
             "ksp_type": {
               "type": "string",
-              "description": "FEM-BEM 外部結合: KSP 法; default=gmres; normalized unit=none"
+              "description": "FEM-BEM 外部結合: KSP 法; default=fgmres; normalized unit=none"
             },
             "pc_type": {
               "type": "string",
-              "description": "FEM-BEM 外部結合: 前処理; default=none; normalized unit=none"
+              "description": "FEM-BEM 外部結合: 前処理; default=gamg; normalized unit=none"
             },
             "ksp_rtol": {
               "type": "number",

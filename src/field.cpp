@@ -247,8 +247,8 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
     require(!options.neutralizing_background,
             "Free-space Poisson needs no neutralizing background");
     PS_PETSC(MatZeroRowsColumns(stiffness, fixed.size(), fixed.data(), 1., nullptr, nullptr));
-    exterior = std::make_unique<Exterior>(mesh, stiffness, algebra_phi, rhs, options.bem_max_faces,
-                                          options.bem_matrix_free, fixed,
+    exterior = std::make_unique<Exterior>(mesh, stiffness, without_bodies(stiffness), std::move(solver_points), algebra_phi, rhs,
+                                          options.bem_max_faces, options.bem_matrix_free, fixed,
                                           [this](PetscInt gid) { return dof(gid); }, options.warm_start);
     refresh_mesh();
     if (conducted) set_contact_share();
@@ -283,30 +283,7 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
   PS_PETSC(MatNullSpaceCreate(mesh.comm, PETSC_TRUE, 0, nullptr, &near_null));
   PS_PETSC(MatSetNearNullSpace(system, near_null));
   PS_PETSC(MatNullSpaceDestroy(&near_null));
-  if (!floating_dof.empty() && options.floating_block_pc) {
-    // Keep the physical operator coupled. AMG sees the SPD block diagonal
-    // approximation (volume principal block plus individual body diagonals),
-    // avoiding a squared graph with O(N_body_nodes^2) edges around one body.
-    PS_PETSC(MatDuplicate(system, MAT_COPY_VALUES, &preconditioner));
-    PS_PETSC(MatSetNullSpace(preconditioner, nullptr));
-    PS_PETSC(MatSetTransposeNullSpace(preconditioner, nullptr));
-    std::vector<PetscInt> bodies;
-    for (const auto &body : floating_dof)
-      if (body.second >= start && body.second < end) bodies.push_back(body.second);
-    Vec diagonal;
-    PS_PETSC(VecDuplicate(algebra_phi, &diagonal));
-    PS_PETSC(MatGetDiagonal(system, diagonal));
-    std::vector<double> values(bodies.size());
-    PS_PETSC(VecGetValues(diagonal, bodies.size(), bodies.data(), values.data()));
-    PS_PETSC(VecDestroy(&diagonal));
-    PS_PETSC(MatZeroRowsColumns(preconditioner, bodies.size(), bodies.data(), 1., nullptr, nullptr));
-    for (std::size_t i = 0; i < bodies.size(); ++i)
-      PS_PETSC(MatSetValue(preconditioner, bodies[i], bodies[i], values[i], INSERT_VALUES));
-    PS_PETSC(MatAssemblyBegin(preconditioner, MAT_FINAL_ASSEMBLY));
-    PS_PETSC(MatAssemblyEnd(preconditioner, MAT_FINAL_ASSEMBLY));
-    PS_PETSC(MatEliminateZeros(preconditioner, PETSC_TRUE));
-    PS_PETSC(MatSetOption(preconditioner, MAT_SPD, PETSC_TRUE));
-  }
+  if (!floating_dof.empty() && options.floating_block_pc) preconditioner = without_bodies(system);
   PS_PETSC(KSPCreate(mesh.comm, &ksp));
   PS_PETSC(KSPSetOperators(ksp, system, preconditioner ? preconditioner : system));
   PS_PETSC(KSPSetType(ksp, KSPCG));
@@ -329,6 +306,35 @@ Field::Field(const Mesh &m, double eps, const std::function<double(const Node &)
   refresh_mesh();
   if (conducted) set_contact_share();
   clear_load();
+}
+// A copy of the matrix for the multigrid. The physical operator stays coupled; the multigrid sees the symmetric positive
+// definite block diagonal of it, the volume and each floating body by itself. That avoids a squared graph with
+// O(N_body_nodes^2) edges around one body.
+Mat Field::without_bodies(Mat matrix) const {
+  Mat copy;
+  PS_PETSC(MatDuplicate(matrix, MAT_COPY_VALUES, &copy));
+  if (floating_dof.empty() || !options.floating_block_pc) return copy;
+  PS_PETSC(MatSetNullSpace(copy, nullptr));
+  PS_PETSC(MatSetTransposeNullSpace(copy, nullptr));
+  PetscInt start, end;
+  PS_PETSC(MatGetOwnershipRange(matrix, &start, &end));
+  std::vector<PetscInt> bodies;
+  for (const auto &body : floating_dof)
+    if (body.second >= start && body.second < end) bodies.push_back(body.second);
+  Vec diagonal;
+  PS_PETSC(VecDuplicate(algebra_phi, &diagonal));
+  PS_PETSC(MatGetDiagonal(matrix, diagonal));
+  std::vector<double> values(bodies.size());
+  PS_PETSC(VecGetValues(diagonal, bodies.size(), bodies.data(), values.data()));
+  PS_PETSC(VecDestroy(&diagonal));
+  PS_PETSC(MatZeroRowsColumns(copy, bodies.size(), bodies.data(), 1., nullptr, nullptr));
+  for (std::size_t i = 0; i < bodies.size(); ++i)
+    PS_PETSC(MatSetValue(copy, bodies[i], bodies[i], values[i], INSERT_VALUES));
+  PS_PETSC(MatAssemblyBegin(copy, MAT_FINAL_ASSEMBLY));
+  PS_PETSC(MatAssemblyEnd(copy, MAT_FINAL_ASSEMBLY));
+  PS_PETSC(MatEliminateZeros(copy, PETSC_TRUE));
+  PS_PETSC(MatSetOption(copy, MAT_SPD, PETSC_TRUE));
+  return copy;
 }
 void Field::refresh_mesh() {
   if (scatter) assemble_load(); // the cells may have moved, and with them the shares of this rank
@@ -735,16 +741,32 @@ std::vector<double> Field::local_values(Vec nodal) const {
   PS_PETSC(VecDestroy(&local));
   return result;
 }
+namespace {
+// The options for the multigrid of PETSc are fit for a run on one rank with the same case. groups: how the names of
+// options without effect begin. taken: those with one.
+void note_idle_options(MPI_Comm comm, const std::vector<std::string> &groups, const std::set<std::string> &taken) {
+  std::string idle;
+  for (const auto &name : given_options(groups)) {
+    if (taken.count(name)) continue;
+    idle += ' ' + name;
+    // PETSc knows the names of the other groups by now, but reads the last one with its own setup.
+    if (name.rfind(groups.back(), 0) == 0) accept_option(name);
+  }
+  if (!idle.empty())
+    PS_PETSC(PetscPrintf(comm, "NOTE: without effect on the built-in Poisson solver of several ranks:%s\n", idle.c_str()));
+}
+} // namespace
 void Field::setup_solver() {
   if (solver_ready) return;
   solver_ready = true;
-  const auto points = std::move(solver_points);
-  if (exterior) {
-    exterior->setup_solver();
-    return;
-  }
   PetscBool shared = PETSC_TRUE, cg, gamg;
   PS_PETSC(ps::OptionsGetBool(nullptr, nullptr, "-shared_memory_solver", &shared, nullptr));
+  if (exterior) {
+    exterior->setup_solver(shared);
+    if (exterior->solving_team()) note_idle_options(mesh.comm, {"-exterior_pc_", "-exterior_mg_"}, {"-exterior_pc_type"});
+    return;
+  }
+  const auto points = std::move(solver_points);
   PC pc;
   PS_PETSC(KSPGetPC(ksp, &pc));
   PS_PETSC(PetscObjectTypeCompare(reinterpret_cast<PetscObject>(ksp), KSPCG, &cg));
@@ -757,25 +779,16 @@ void Field::setup_solver() {
   for (const auto &body : floating_dof) bodies.push_back(body.second);
   node_solver = std::make_unique<NodeSolver>(system, preconditioner ? preconditioner : system, points, bodies);
   connect_solver();
-  // The options for the multigrid of PETSc are fit for a run on one rank with the same case.
-  std::string idle;
-  for (const auto &name : given_options({"-ksp_", "-pc_", "-mg_"})) {
-    static const std::set<std::string> taken{"-ksp_type", "-pc_type", "-ksp_rtol", "-ksp_atol", "-ksp_max_it",
-                                             "-ksp_initial_guess_nonzero"};
-    if (taken.count(name)) continue;
-    idle += ' ' + name;
-    // PETSc knows the names of the first two groups by now, but reads the third one with its own setup.
-    if (name.rfind("-mg_", 0) == 0) accept_option(name);
-  }
-  if (!idle.empty())
-    PS_PETSC(PetscPrintf(mesh.comm, "NOTE: without effect on the built-in Poisson solver of several ranks:%s\n", idle.c_str()));
+  note_idle_options(mesh.comm, {"-ksp_", "-pc_", "-mg_"},
+                    {"-ksp_type", "-pc_type", "-ksp_rtol", "-ksp_atol", "-ksp_max_it", "-ksp_initial_guess_nonzero"});
 }
 std::string Field::solver_name() const {
-  if (!node_solver) return "petsc";
-  std::string name = "shared_memory ranks=" + std::to_string(node_solver->ranks()) + " rows=";
-  for (std::size_t i = 0; i < node_solver->sizes().size(); ++i)
-    name += (i ? "," : "") + std::to_string(node_solver->sizes()[i]);
-  return name + (node_solver->single_precision() ? " preconditioner=single" : " preconditioner=double");
+  const auto *team = exterior ? exterior->solving_team() : node_solver.get();
+  if (!team) return "petsc";
+  std::string name = "shared_memory ranks=" + std::to_string(team->ranks()) + " rows=";
+  for (std::size_t i = 0; i < team->sizes().size(); ++i)
+    name += (i ? "," : "") + std::to_string(team->sizes()[i]);
+  return name + (team->single_precision() ? " preconditioner=single" : " preconditioner=double");
 }
 void Field::connect_solver() {
   std::vector<PetscInt> rows;

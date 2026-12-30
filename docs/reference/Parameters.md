@@ -253,8 +253,8 @@
 | -ksp_atol | solver.ksp_atol | real | 1e-13 | none | PETSc KSP | Poisson: 絶対残差 |
 | -ksp_max_it | solver.ksp_max_it | int | 2000 | none | PETSc KSP | Poisson: 反復上限 |
 | -pc_gamg_threshold | solver.pc_gamg_threshold | real | PETSc default | none | PETSc KSP | Poisson: GAMG 接続閾値 |
-| -exterior_ksp_type | solver.exterior.ksp_type | string | gmres | none | PETSc KSP | FEM-BEM 外部結合: KSP 法 |
-| -exterior_pc_type | solver.exterior.pc_type | string | none | none | PETSc KSP | FEM-BEM 外部結合: 前処理 |
+| -exterior_ksp_type | solver.exterior.ksp_type | string | fgmres | none | PETSc KSP | FEM-BEM 外部結合: KSP 法 |
+| -exterior_pc_type | solver.exterior.pc_type | string | gamg | none | PETSc KSP | FEM-BEM 外部結合: 前処理 |
 | -exterior_ksp_rtol | solver.exterior.ksp_rtol | real | 1e-10 | none | PETSc KSP | FEM-BEM 外部結合: 相対残差 |
 | -exterior_ksp_atol | solver.exterior.ksp_atol | real | 1e-13 | none | PETSc KSP | FEM-BEM 外部結合: 絶対残差 |
 | -exterior_ksp_max_it | solver.exterior.ksp_max_it | int | 4000 | none | PETSc KSP | FEM-BEM 外部結合: 反復上限 |

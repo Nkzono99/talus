@@ -209,8 +209,8 @@ Mesh coated_body(int n, MPI_Comm comm, bool free_space = false, bool half = fals
     }
   }, {{}, {12}, {}}, comm);
 }
-void leaking_body(MPI_Comm comm, bool free_space) {
-  const double eps = 3, conductivity = .4, dt = .5;
+void leaking_body(MPI_Comm comm, bool free_space, double conductivity = .4) {
+  const double eps = 3, dt = .5;
   const auto m = coated_body(4, comm, free_space);
   auto options = leaky(conductivity, .1, dt);
   options.free_space = free_space;
@@ -224,8 +224,10 @@ void leaking_body(MPI_Comm comm, bool free_space) {
   model.floating = options.floating;
   p.configure(model);
   double charge = 2, error = 0;
+  PetscInt iterations = 0;
   for (int n = 1; n <= 8; ++n) {
     step(p, f);
+    iterations = std::max(iterations, f.iterations);
     charge /= 1 + dt * conductivity / eps;
     error = finite_max(error, std::abs(p.body_charges().at(12) - charge));
     error = finite_max(error, std::abs(f.floating_charge.at(12) - charge));
@@ -240,8 +242,10 @@ void leaking_body(MPI_Comm comm, bool free_space) {
     error = finite_max(error, std::abs(global_sum(flux, comm) - charge));
   }
   check(charge < 1.3 && global_max(error, comm) < 1e-8, "leakage of a floating body", comm);
+  check(!free_space || iterations < 30, "iterations for a good conductor in free space", comm);
   error = global_max(error, comm);
-  if (m.rank == 0) std::cout << "PASS leaking_body free_space=" << free_space << " error=" << error << '\n';
+  if (m.rank == 0) std::cout << "PASS leaking_body free_space=" << free_space << " conductivity=" << conductivity
+                              << " error=" << error << " iterations=" << iterations << '\n';
 }
 
 // A steady current onto a dielectric whose surface meets metal: a body with a coat on one half, or the
@@ -429,6 +433,7 @@ void verify_conduction(MPI_Comm comm, const std::string &directory) {
   check(fine < .025 && coarse / fine > 3.3, "second-order spreading of a surface charge", comm);
   leaking_body(comm, false);
   leaking_body(comm, true);
+  leaking_body(comm, true, 1e4);
   contact_line(comm, true);
   contact_line(comm, false);
   checkpoint(comm, directory);
