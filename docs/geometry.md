@@ -218,13 +218,14 @@ mesh (gmsh): about 987,360 tetrahedra; bulk size 4 m, reached 18.7 m from a surf
 - `field_error = 0` で作り直しを止める。`builtin` や `kuhn` に回る形でも、`mesh.field_error` を書けば `gmsh` で作る
 - 目標に要る要素数が `max_tets` を超えるなら止まる。3 回作り直しても目標に届かないときは、最後の格子を使い、そう表示する
 
-最後に、表面の三角形を変えずに四面体の形を整える（幅を自分で書いた格子も同じ）。10 万要素で 10 秒、100 万要素で 2 分ほどかかる。
+最後に、表面の三角形を変えずに四面体の形を整える（幅を自分で書いた格子も同じ）。10 万要素で 10 秒、100 万要素で 2 分ほどかかり、
+作り直しの分の時間はこれに加わる（25 万要素で合わせて 2 分ほど）。
 `talusx mesh` は、要素数、誤差、二面角の範囲を標準エラー出力に出す。
 
 ```text
 $ talusx mesh case.toml          # 内半径 1 m、外半径 2 m、厚さ 0.2 m の導体の環
 .talus-mesh-cache/3a97….msh
-62,241 tetrahedra; dihedral angles 23 to 142 degrees; field error 1.7 % (mesh.field_error 2 %, meshed 3 times)
+63,021 tetrahedra; dihedral angles 23 to 143 degrees; field error 1.7 % (mesh.field_error 2 %, meshed 3 times)
 ```
 
 誤差は粒子なしの電場のもので、粒子の数や `dt` による誤差と、曲面を三角形で近似した誤差は含まない。
