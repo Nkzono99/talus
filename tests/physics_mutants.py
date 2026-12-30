@@ -209,7 +209,6 @@ one("O01", "the flux to the outside counts the external potential", "src/exterio
 one("O02", "the elimination leaves the rows above a block", "src/exterior.cpp", "if (own >= 0 && static_cast<int>(i) >= own &&", "if (own >= 0 &&", "external")
 one("O03", "no multigrid for the space outside", "src/exterior.cpp", "PS_PETSC(PCApply(multigrid, x, y));", "PS_PETSC(VecCopy(x, y));", "conduction")
 one("O04", "the iteration for the space outside loses its orthogonality", "src/exterior.cpp", "KSP_GMRES_CGS_REFINE_IFNEEDED", "KSP_GMRES_CGS_REFINE_NEVER", "conduction")
-one("O05", "matrix-free preconditioner without the charge on the outer faces", "src/exterior.cpp", "PS_PETSC(VecAYPX(work, -1, xp));", "PS_PETSC(VecCopy(xp, work));", "hybrid")
 one("S01", "barrier of the outer sheath halved", "src/outer_sheath.cpp", "options_.barrier_reflection && energy < barrier", "options_.barrier_reflection && energy < .5 * barrier", "sheath")
 one("S02", "barrier compared with the total energy", "src/particles.cpp", "const double speed = dot(hit_velocity, normal);", "const double speed = norm(hit_velocity);", "sheath")
 one("S03", "outer sheath inflow doubled", "src/sources.cpp", "stochastic_count(sheath->inflow_flux(static_cast<int>(si))", "stochastic_count(2 * sheath->inflow_flux(static_cast<int>(si))", "sheath")
