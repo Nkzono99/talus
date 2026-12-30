@@ -137,6 +137,21 @@ void verify_weights(MPI_Comm comm, const std::string &directory) {
           "Single-merge conservation fixture did not merge");
   require(single.electrode_charge == .125 && single.floating_charge.at(123) == .25,
           "Resampling changed boundary charge ledger");
+  // Three equal weights fit into two of the largest weight up to 2/3 of it, here twice the target weight. Just
+  // below, one group of three in each cell becomes two; just above, nothing happens.
+  for (const bool fits : {true, false}) {
+    ParticleSet equal(mesh);
+    equal.configure(single.physics);
+    equal.physics.weights.merge_max_ratio = 0;
+    for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci)
+      for (int j = 0; j < 5; ++j)
+        equal.particles.push_back(equal.create_particle(ci, 0, mesh.cells[ci].center(), {.1 + .04 * j, .5 - .06 * j, -.2 - .03 * j},
+                                                        mesh.cells[ci].volume * (fits ? 1.33 : 1.34)));
+    equal.control_weights(f, 0, 1);
+    require(equal.weight_splits == 0 && equal.weight_merges == (fits ? mesh.cells.size() : 0) &&
+                equal.particles.size() == (fits ? 4 : 5) * mesh.cells.size(),
+            "The largest weight decides wrongly which particles merge");
+  }
   PS_PETSC(PetscPrintf(comm, "PASS per_operation_weight_conservation\n"));
   // A sparse selection must leave every outside particle in drift order and
   // make the same selected-cell birth decisions after an arbitrary permutation.

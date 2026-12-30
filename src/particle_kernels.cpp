@@ -106,7 +106,7 @@ Push::Push(const ParticleSet &set, const std::vector<V3> *field, double step, bo
 }
 
 #ifndef TALUS_AVX512
-void trace_flights(Flight *, int, const Mesh &, int *) { throw std::logic_error("No vector kernels in this build"); }
+void trace_flights(Flight *, int, const Mesh &, const std::vector<ParticleWallState> &, int *) { throw std::logic_error("No vector kernels in this build"); }
 void push_particles(const Push &push, std::size_t first, int count, PushedBlock &out, std::array<double, 2> &sum) {
   push_scalar(push, first, count, out, sum);
 }
@@ -460,7 +460,7 @@ TALUS_VECTOR inline void kick(__m512d *v, const __m512d *electric, const KickLan
 }
 } // namespace
 
-TALUS_VECTOR void trace_flights(Flight *flights, int count, const Mesh &mesh, int *terminal) {
+TALUS_VECTOR void trace_flights(Flight *flights, int count, const Mesh &mesh, const std::vector<ParticleWallState> &walls, int *terminal) {
   FlightList list;
   int n = 0;
   double extent = 0;
@@ -468,7 +468,8 @@ TALUS_VECTOR void trace_flights(Flight *flights, int count, const Mesh &mesh, in
   for (int i = 0; i < count; ++i) {
     const auto &f = flights[i];
     terminal[i] = f.remaining > 0 ? flight_unfinished : -1;
-    if (terminal[i] == -1 || f.wall_state >= 0 || f.cell < 0 || f.cell >= static_cast<int>(mesh.cells.size())) continue;
+    if (terminal[i] == -1 || f.cell < 0 || f.cell >= static_cast<int>(mesh.cells.size())) continue;
+    if (f.wall_state >= 0 && walls[f.wall_state].wall_mode != 0) continue; // it moves along its wall
     for (int d = 0; d < 3; ++d) {
       list.x[d][n] = f.x[d];
       list.v[d][n] = f.v[d];

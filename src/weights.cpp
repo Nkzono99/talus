@@ -199,212 +199,261 @@ void ParticleSet::configure_weights() {
   }
 }
 
-void ParticleSet::control_weights(const Field &field, double dt, std::uint64_t step) {
+namespace {
+// A species in a cell, as far as the weights go. Most need nothing, and their particles are not touched.
+struct WeightNeed {
+  double target = 0, limit = std::numeric_limits<double>::infinity(); // the wanted weight; a heavier one than limit is split
+  // After the splits, for the merging:
+  double count = 0, lightest = std::numeric_limits<double>::infinity();
+  bool merge = false;
+};
+} // namespace
+std::vector<int> ParticleSet::control_weights(const Field &field, double dt, std::uint64_t step) {
   weight_control_seconds = 0;
   const auto &w = physics.weights;
-  if (!w.due(step)) return;
+  if (!w.due(step)) return {};
   const double start = MPI_Wtime();
   require(weight_selected.size() == mesh.cells.size(), "Unconfigured weight-control cell mask");
-  // Take the particles of the selected cells out, by cell. Outside the band retain
-  // the drift order without sorting or making species groups. Only cell-local birth
-  // decisions need canonical IDs.
-  std::vector<std::size_t> offsets(mesh.cells.size() + 1);
-  for (std::size_t i = 0; i < particles.size(); ++i) {
-    const auto cell = static_cast<std::size_t>(particles.cell(i));
-    require(cell < mesh.cells.size(), "Invalid weight-control cell");
-    if (weight_selected[cell]) ++offsets[cell + 1];
+  const auto ns = physics.species.size();
+  const bool merging = w.mode == "split_merge";
+  std::vector<double> densities, merged_weights; // by species: the reference density, the cap by the birth weight
+  for (std::size_t si = 0; si < ns; ++si) {
+    const auto &s = physics.species[si];
+    densities.push_back(w.reference_density.empty() ? s.density : w.reference_density[w.reference_density.size() == 1 ? 0 : si]);
+    merged_weights.push_back(w.merge_max_ratio > 0 ? w.merge_max_ratio * s.macro_weight : std::numeric_limits<double>::infinity());
   }
-  std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
-  std::vector<Particle> taken(offsets.back()), result;
-  result.reserve(taken.size());
-  auto cursor = offsets;
-  std::vector<std::array<std::size_t, 2>> others;
+  std::vector<WeightNeed> needs(mesh.cells.size() * ns);
+  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci)
+    if (weight_selected[ci] && mesh.cells[ci].material == 1)
+      for (std::size_t si = 0; si < ns; ++si) {
+        auto &need = needs[ci * ns + si];
+        need.target = densities[si] * mesh.cells[ci].volume / w.target_ppc;
+        require(is_finite(need.target) && need.target > 0, "Nonfinite/underflow target macro-particle weight");
+        need.limit = w.split_factor * need.target;
+      }
+  const auto need_of = [&](std::size_t i) -> WeightNeed & {
+    return needs[static_cast<std::size_t>(particles.cell(i)) * ns + particles.species(i)];
+  };
+  // Take out the particles to split, and the groups in which three might merge into two. All others stay
+  // where they are.
+  std::vector<std::uint32_t> places;
   for (std::size_t i = 0; i < particles.size(); ++i) {
-    const int cell = particles.cell(i);
-    if (weight_selected[cell]) {
-      taken[cursor[cell]++] = particles[i];
-      particles.release(particles.tag[i]);
-    } else if (others.empty() || others.back()[1] != i)
-      others.push_back({i, i + 1});
-    else
-      ++others.back()[1];
+    require(static_cast<std::size_t>(particles.cell(i)) < mesh.cells.size(), "Invalid weight-control cell");
+    auto &need = need_of(i);
+    const double weight = particles.weight[i];
+    const bool heavy = weight > need.limit;
+    if (heavy) places.push_back(static_cast<std::uint32_t>(i));
+    if (!merging) continue;
+    const double number = heavy ? std::floor(weight / need.target) : 1;
+    need.count += number;
+    need.lightest = std::min(need.lightest, weight / number);
+  }
+  if (merging) {
+    bool any = false;
+    for (std::size_t k = 0; k < needs.size(); ++k) {
+      auto &need = needs[k];
+      // Two merged particles hold at most 2 max_weight; the margin is far above the round-off of their sum.
+      need.merge = need.target > 0 && need.count > w.max_ppc &&
+                   3 * need.lightest <= 2 * std::min(need.limit, merged_weights[k % ns]) * (1 + 1e-12);
+      any = any || need.merge;
+    }
+    if (any) {
+      places.clear();
+      for (std::size_t i = 0; i < particles.size(); ++i) {
+        const auto &need = need_of(i);
+        if (need.merge || particles.weight[i] > need.limit) places.push_back(static_cast<std::uint32_t>(i));
+      }
+    }
+  }
+  std::vector<int> changed;
+  if (places.empty()) {
+    weight_control_seconds = MPI_Wtime() - start;
+    return changed;
+  }
+  // The births in a cell count in the order of the species and of the parents, wherever these are stored.
+  struct Parent {
+    int cell, species;
+    std::uint64_t id;
+    std::uint32_t place;
+  };
+  std::vector<Parent> parents;
+  std::vector<std::array<std::size_t, 2>> others;
+  std::size_t next = 0;
+  for (const auto i : places) {
+    const auto tag = particles.tag[i];
+    parents.push_back({ParticleStore::cell_of(tag), ParticleStore::species_of(tag), particles.record(tag).id, i});
+    if (i > next) others.push_back({next, i});
+    next = i + std::size_t{1};
+  }
+  if (next < particles.size()) others.push_back({next, particles.size()});
+  std::sort(parents.begin(), parents.end(), [](const Parent &a, const Parent &b) {
+    return std::tie(a.cell, a.species, a.id) < std::tie(b.cell, b.species, b.id);
+  });
+  std::vector<Particle> taken, result;
+  taken.reserve(parents.size());
+  for (const auto &parent : parents) {
+    taken.push_back(particles[parent.place]);
+    particles.release(particles.tag[parent.place]);
   }
   particles.keep(others);
-  std::vector<V3> widths(physics.species.size());
+  std::vector<V3> widths(ns);
   for (std::size_t si = 0; si < widths.size(); ++si)
     for (int d = 0; d < 3; ++d)
       widths[si][d] = w.velocity_width *
           std::sqrt(physics.species[si].temperature[d] / physics.species[si].mass);
-  for (std::size_t cell = 0; cell < mesh.cells.size(); ++cell) {
-    if (offsets[cell] == offsets[cell + 1])
-      continue;
-    std::sort(taken.begin() + offsets[cell], taken.begin() + offsets[cell + 1],
-              [](const Particle &a, const Particle &b) {
-                return std::tie(a.species, a.id) < std::tie(b.species, b.id);
-              });
-    const auto cell_start = result.size();
-    for (auto begin = offsets[cell]; begin < offsets[cell + 1];) {
-      auto end = begin + 1;
-      const auto &first = taken[begin];
-      const int ci = first.cell, si = first.species;
-      while (end < offsets[cell + 1] && taken[end].species == si)
-        ++end;
-      const auto &c = mesh.cells[ci];
-      const double density = w.reference_density.empty()
-                                 ? physics.species[si].density
-                                 : w.reference_density[w.reference_density.size() == 1 ? 0 : si];
-      const double target = density * c.volume / w.target_ppc;
-      require(is_finite(target) && target > 0, "Nonfinite/underflow target macro-particle weight");
-      std::vector<Particle> group;
-      group.reserve(end - begin);
-      for (auto i = begin; i < end; ++i) {
-        const auto &parent = taken[i];
-        if (parent.weight <= w.split_factor * target) {
-          group.push_back(parent);
-          continue;
-        }
-        const double ratio = std::floor(parent.weight / target);
-        require(is_finite(ratio) && ratio >= 2 && ratio <= 1000000,
-                "Weight split needs more than 1000000 children; reduce target_ppc or source weight");
-        const auto number = static_cast<std::size_t>(ratio);
-        require(birth_counter[ci] + number <= (std::uint64_t{1} << 32),
-                "Weight split exhausts cell birth IDs");
-        auto rng = Random::resample(physics.seed, parent.id, birth_counter[ci]);
-        const auto start = group.size();
-        for (std::size_t j = 0; j < number; ++j) {
-          auto child = create_particle(ci, si, parent.x, parent.v, parent.weight / number);
-          // Retain the parent's unfinished final kick, including a surface/source substep.
-          child.end_kick = parent.end_kick;
-          group.push_back(child);
-        }
-        for (std::size_t j = 0; j + 1 < number; j += 2) {
-          const auto d = jitter(c, parent.x, w.jitter, rng);
-          group[start + j].x = parent.x + d;
-          group[start + j + 1].x = parent.x - d;
-        }
-        long double du = -potential_energy(field, parent, charge(parent)), dk = -particle_kinetic(parent, mass(parent));
-        for (auto j = start; j < group.size(); ++j) {
-          du += potential_energy(field, group[j], charge(group[j]));
-          dk += particle_kinetic(group[j], mass(group[j]));
-        }
-        weight_potential_change += static_cast<double>(du);
-        weight_kinetic_change += static_cast<double>(dk);
-        ++weight_splits;
-        weight_children += number;
+  for (std::size_t begin = 0; begin < taken.size();) {
+    auto end = begin + 1;
+    const int ci = taken[begin].cell, si = taken[begin].species;
+    while (end < taken.size() && taken[end].cell == ci && taken[end].species == si)
+      ++end;
+    if (changed.empty() || changed.back() != ci) changed.push_back(ci);
+    const auto &c = mesh.cells[ci];
+    const auto &need = needs[static_cast<std::size_t>(ci) * ns + si];
+    const double target = need.target;
+    std::vector<Particle> group;
+    group.reserve(end - begin);
+    for (auto i = begin; i < end; ++i) {
+      const auto &parent = taken[i];
+      if (parent.weight <= need.limit) {
+        group.push_back(parent);
+        continue;
       }
-      if (w.mode == "split_merge" && group.size() > static_cast<std::size_t>(w.max_ppc)) {
-        // Surface events and new source particles can have different final-kick
-        // durations. They may split, but never join a bulk merge in this step.
-        std::vector<Particle> eligible;
-        for (const auto &p : group) {
-          if (p.end_kick == .5 * dt)
-            eligible.push_back(p);
-          else
-            result.push_back(p);
-        }
-        if (eligible.size() > static_cast<std::size_t>(w.max_ppc)) {
-          const auto &species = physics.species[si];
-          const auto &width = widths[si];
-          const double max_weight = w.merge_max_ratio > 0 ?
-              std::min(w.split_factor * target, w.merge_max_ratio * species.macro_weight) :
-              w.split_factor * target;
-          std::vector<std::pair<V3, std::size_t>> keys;
-          keys.reserve(eligible.size());
-          for (std::size_t i = 0; i < eligible.size(); ++i)
-            keys.emplace_back(velocity_bin(eligible[i].v, species, width), i);
-          std::sort(keys.begin(), keys.end(), [&](const auto &a, const auto &b) {
-            return a.first == b.first ? eligible[a.second].id < eligible[b.second].id
-                                      : a.first < b.first;
-          });
-          group.clear();
-          for (const auto &key : keys)
-            group.push_back(eligible[key.second]);
-          eligible.swap(group);
-          std::vector<std::pair<std::size_t, std::size_t>> groups;
-          for (std::size_t a = 0; a < eligible.size();) {
-            auto b = a + 1;
-            long double total = eligible[a].weight;
-            const auto &key = keys[a].first;
-            // Hysteresis: a merged child must not immediately require splitting.
-            while (b < eligible.size() &&
-                   keys[b].first == key &&
-                   total + eligible[b].weight <= 2 * max_weight)
-              total += eligible[b++].weight;
-            groups.emplace_back(a, b);
-            a = b;
-          }
-          for (const auto &[a, b] : groups) {
-            // Each fixed bin is already in parent-ID order.
-            if (b - a <= 2) {
-              result.insert(result.end(), eligible.begin() + a, eligible.begin() + b);
-              continue;
-            }
-            long double total = 0;
-            std::array<long double, 3> x{}, v{}, variance{};
-            long double du = 0, dk = 0;
-            for (auto i = a; i < b; ++i) {
-              const auto &p = eligible[i];
-              total += p.weight;
-              for (int d = 0; d < 3; ++d) {
-                x[d] += static_cast<long double>(p.weight) * p.x[d];
-                v[d] += static_cast<long double>(p.weight) * p.v[d];
-              }
-              du -= potential_energy(field, p, charge(p));
-              dk -= particle_kinetic(p, mass(p));
-            }
-            V3 center{}, mean{}, delta{};
-            for (int d = 0; d < 3; ++d) {
-              center[d] = static_cast<double>(x[d] / total);
-              mean[d] = static_cast<double>(v[d] / total);
-            }
-            for (auto i = a; i < b; ++i)
-              for (int d = 0; d < 3; ++d) {
-                const long double dv = static_cast<long double>(eligible[i].v[d]) - v[d] / total;
-                variance[d] += eligible[i].weight * dv * dv;
-              }
-            require(birth_counter[ci] + 2 <= (std::uint64_t{1} << 32),
-                    "Weight merge exhausts cell birth IDs");
-            auto rng = Random::resample(physics.seed, eligible[a].id, birth_counter[ci]);
-            for (int d = 0; d < 3; ++d)
-              delta[d] =
-                  (rng.uniform() < .5 ? -1 : 1) * std::sqrt(static_cast<double>(variance[d] / total));
-            const auto &key = keys[a].first;
-            // Keep each fixed velocity bin's mass and first/second moments. This
-            // prevents repeated cycles from diffusing particles between bins and
-            // flattening Maxwellian tails. N_max is a trigger, not a hard cap.
-            if (velocity_bin(mean + delta, species, width) != key ||
-                velocity_bin(mean - delta, species, width) != key) {
-              result.insert(result.end(), eligible.begin() + a, eligible.begin() + b);
-              continue;
-            }
-            const auto offset = jitter(c, center, w.jitter, rng);
-            // Nonrelativistic two-particle moment matching (Vranic et al. 2015,
-            // doi:10.1016/j.cpc.2015.01.020), additionally retaining each diagonal variance.
-            for (int sign : {-1, 1}) {
-              auto p = create_particle(ci, si, center + sign * offset, mean + sign * delta,
-                                       static_cast<double>(total / 2));
-              p.end_kick = .5 * dt;
-              du += potential_energy(field, p, charge(p));
-              dk += particle_kinetic(p, mass(p));
-              result.push_back(p);
-            }
-            ++weight_merges;
-            weight_removed += b - a - 2;
-            weight_potential_change += static_cast<double>(du);
-            weight_kinetic_change += static_cast<double>(dk);
-          }
-        } else
-          result.insert(result.end(), eligible.begin(), eligible.end());
-      } else
-        result.insert(result.end(), group.begin(), group.end());
-      begin = end;
+      const double ratio = std::floor(parent.weight / target);
+      require(is_finite(ratio) && ratio >= 2 && ratio <= 1000000,
+              "Weight split needs more than 1000000 children; reduce target_ppc or source weight");
+      const auto number = static_cast<std::size_t>(ratio);
+      require(birth_counter[ci] + number <= (std::uint64_t{1} << 32),
+              "Weight split exhausts cell birth IDs");
+      auto rng = Random::resample(physics.seed, parent.id, birth_counter[ci]);
+      const auto start = group.size();
+      for (std::size_t j = 0; j < number; ++j) {
+        auto child = create_particle(ci, si, parent.x, parent.v, parent.weight / number);
+        // Retain the parent's unfinished final kick, including a surface/source substep.
+        child.end_kick = parent.end_kick;
+        group.push_back(child);
+      }
+      for (std::size_t j = 0; j + 1 < number; j += 2) {
+        const auto d = jitter(c, parent.x, w.jitter, rng);
+        group[start + j].x = parent.x + d;
+        group[start + j + 1].x = parent.x - d;
+      }
+      long double du = -potential_energy(field, parent, charge(parent)), dk = -particle_kinetic(parent, mass(parent));
+      for (auto j = start; j < group.size(); ++j) {
+        du += potential_energy(field, group[j], charge(group[j]));
+        dk += particle_kinetic(group[j], mass(group[j]));
+      }
+      weight_potential_change += static_cast<double>(du);
+      weight_kinetic_change += static_cast<double>(dk);
+      ++weight_splits;
+      weight_children += number;
     }
-    // Canonical deposition order is needed only inside selected cells. Cross-
-    // cell order does not affect deposit(), which accumulates one cell at a time.
-    std::sort(result.begin() + cell_start, result.end(),
-              [](const Particle &a, const Particle &b) { return a.id < b.id; });
+    if (need.merge && group.size() > static_cast<std::size_t>(w.max_ppc)) {
+      // Surface events and new source particles can have different final-kick
+      // durations. They may split, but never join a bulk merge in this step.
+      std::vector<Particle> eligible;
+      for (const auto &p : group) {
+        if (p.end_kick == .5 * dt)
+          eligible.push_back(p);
+        else
+          result.push_back(p);
+      }
+      if (eligible.size() > static_cast<std::size_t>(w.max_ppc)) {
+        const auto &species = physics.species[si];
+        const auto &width = widths[si];
+        const double max_weight = std::min(need.limit, merged_weights[si]);
+        std::vector<std::pair<V3, std::size_t>> keys;
+        keys.reserve(eligible.size());
+        for (std::size_t i = 0; i < eligible.size(); ++i)
+          keys.emplace_back(velocity_bin(eligible[i].v, species, width), i);
+        std::sort(keys.begin(), keys.end(), [&](const auto &a, const auto &b) {
+          return a.first == b.first ? eligible[a.second].id < eligible[b.second].id
+                                    : a.first < b.first;
+        });
+        group.clear();
+        for (const auto &key : keys)
+          group.push_back(eligible[key.second]);
+        eligible.swap(group);
+        std::vector<std::pair<std::size_t, std::size_t>> groups;
+        for (std::size_t a = 0; a < eligible.size();) {
+          auto b = a + 1;
+          long double total = eligible[a].weight;
+          const auto &key = keys[a].first;
+          // Hysteresis: a merged child must not immediately require splitting.
+          while (b < eligible.size() &&
+                 keys[b].first == key &&
+                 total + eligible[b].weight <= 2 * max_weight)
+            total += eligible[b++].weight;
+          groups.emplace_back(a, b);
+          a = b;
+        }
+        for (const auto &[a, b] : groups) {
+          // Each fixed bin is already in parent-ID order.
+          if (b - a <= 2) {
+            result.insert(result.end(), eligible.begin() + a, eligible.begin() + b);
+            continue;
+          }
+          long double total = 0;
+          std::array<long double, 3> x{}, v{}, variance{};
+          long double du = 0, dk = 0;
+          for (auto i = a; i < b; ++i) {
+            const auto &p = eligible[i];
+            total += p.weight;
+            for (int d = 0; d < 3; ++d) {
+              x[d] += static_cast<long double>(p.weight) * p.x[d];
+              v[d] += static_cast<long double>(p.weight) * p.v[d];
+            }
+            du -= potential_energy(field, p, charge(p));
+            dk -= particle_kinetic(p, mass(p));
+          }
+          V3 center{}, mean{}, delta{};
+          for (int d = 0; d < 3; ++d) {
+            center[d] = static_cast<double>(x[d] / total);
+            mean[d] = static_cast<double>(v[d] / total);
+          }
+          for (auto i = a; i < b; ++i)
+            for (int d = 0; d < 3; ++d) {
+              const long double dv = static_cast<long double>(eligible[i].v[d]) - v[d] / total;
+              variance[d] += eligible[i].weight * dv * dv;
+            }
+          require(birth_counter[ci] + 2 <= (std::uint64_t{1} << 32),
+                  "Weight merge exhausts cell birth IDs");
+          auto rng = Random::resample(physics.seed, eligible[a].id, birth_counter[ci]);
+          for (int d = 0; d < 3; ++d)
+            delta[d] =
+                (rng.uniform() < .5 ? -1 : 1) * std::sqrt(static_cast<double>(variance[d] / total));
+          const auto &key = keys[a].first;
+          // Keep each fixed velocity bin's mass and first/second moments. This
+          // prevents repeated cycles from diffusing particles between bins and
+          // flattening Maxwellian tails. N_max is a trigger, not a hard cap.
+          if (velocity_bin(mean + delta, species, width) != key ||
+              velocity_bin(mean - delta, species, width) != key) {
+            result.insert(result.end(), eligible.begin() + a, eligible.begin() + b);
+            continue;
+          }
+          const auto offset = jitter(c, center, w.jitter, rng);
+          // Nonrelativistic two-particle moment matching (Vranic et al. 2015,
+          // doi:10.1016/j.cpc.2015.01.020), additionally retaining each diagonal variance.
+          for (int sign : {-1, 1}) {
+            auto p = create_particle(ci, si, center + sign * offset, mean + sign * delta,
+                                     static_cast<double>(total / 2));
+            p.end_kick = .5 * dt;
+            du += potential_energy(field, p, charge(p));
+            dk += particle_kinetic(p, mass(p));
+            result.push_back(p);
+          }
+          ++weight_merges;
+          weight_removed += b - a - 2;
+          weight_potential_change += static_cast<double>(du);
+          weight_kinetic_change += static_cast<double>(dk);
+        }
+      } else
+        result.insert(result.end(), eligible.begin(), eligible.end());
+    } else
+      result.insert(result.end(), group.begin(), group.end());
+    begin = end;
   }
   for (const auto &p : result) particles.push_back(p);
   weight_control_seconds = MPI_Wtime() - start;
+  return changed;
 }
 } // namespace ps

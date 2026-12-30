@@ -206,24 +206,25 @@ double ParticleSet::surface_transfer(int ci, int face, const V3 &x, double carri
     surface[ci][face][i] += charge * weights[i] / sum;
   return charge - carried;
 }
-void ParticleSet::emit_electrons(int ci, int face, const V3 &x, double remaining,
-                                 double temperature, std::uint64_t number, Random &rng,
-                                 const Field *field, std::vector<Flight> &created, SurfaceEvent kind) {
+Species ParticleSet::emission(int species, double temperature) const {
+  auto s = physics.species.at(species);
+  s.temperature = {temperature, temperature, temperature};
+  s.drift = {};
+  return s;
+}
+void ParticleSet::emit_electrons(int ci, int face, const V3 &x, double remaining, int species, const Species &s,
+                                 std::uint64_t number, Random &rng, const Field *field, std::vector<Flight> &created) {
   if (number == 0)
     return;
   const auto &c = mesh.cells.at(ci);
-  const auto law = physics.surface(c.boundary[face]);
-  auto s = physics.species.at(law.emitted_species);
-  s.temperature = {temperature, temperature, temperature};
-  s.drift = {};
   const auto inward = -1. * c.outward(face);
   for (std::uint64_t i = 0; i < number; ++i) {
-    auto p = create_particle(ci, law.emitted_species, x, incoming_velocity(s, inward, rng),
+    auto p = create_particle(ci, species, x, incoming_velocity(s, inward, rng),
                              s.macro_weight);
     external_charge += surface_transfer(ci, face, x, -charge(p) * p.weight);
     emitted_energy += .5 * mass(p) * p.weight * dot(p.v, p.v);
     ++emitted;
-    observables.record(c, face, law.emitted_species, kind, charge(p) * p.weight);
+    observables.record(c, face, species, secondary_event, charge(p) * p.weight);
     prepare_birth(p, field, magnetic(), charge_mass(p), remaining);
     created.push_back({p, field ? field->electric.at(ci) : V3{}});
   }
@@ -278,9 +279,7 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
     for (int kind = 0; kind < 2; ++kind) {
       const auto count = stochastic_count(source.emission[kind] * source.area * dt / emitted_species.macro_weight, rng);
       if (count == 0) continue;
-      auto s = emitted_species;
-      s.drift = {};
-      s.temperature = {temperature[kind], temperature[kind], temperature[kind]};
+      const auto s = emission(law.emitted_species, temperature[kind]);
       for (std::uint64_t j = 0; j < count; ++j) {
         const auto x = face_position(c, face, rng);
         const double remaining = dt * rng.uniform();
@@ -345,10 +344,7 @@ void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t st
 }
 void ParticleSet::advance_and_deposit(Field &field, double dt, std::uint64_t step, std::vector<double> *moments) {
   begin_deposit(field, moments);
-  // The control of the weights still changes the particles after the drift.
-  const bool controlled = physics.weights.due(step);
-  advance(field, dt, step, controlled ? nullptr : &field, controlled ? nullptr : moments);
-  if (controlled) add_deposit(field, 0, moments);
+  advance(field, dt, step, &field, moments);
   end_deposit(field);
 }
 void ParticleSet::advance(const Field &field, double dt, std::uint64_t step, Field *loaded, std::vector<double> *moments) {
@@ -361,7 +357,8 @@ void ParticleSet::advance(const Field &field, double dt, std::uint64_t step, Fie
   }
   drift(dt, &field, loaded, moments);
   const PhaseScope scope(Phase::weights);
-  control_weights(field, dt, step);
+  const auto changed = control_weights(field, dt, step);
+  if (loaded && !changed.empty()) deposit_again(*loaded, changed, moments);
 }
 std::array<double, 2> ParticleSet::finish_step(const Field &field) {
   auto result = finish_step_share(field);
