@@ -304,6 +304,9 @@ surface_model='conductor'
                 if t==30:self.assertTrue(any(np.all(np.abs(p[list(f),a]-.5-s*r[a])<1e-13) for a in range(3) for s in (-1,1)))
             for corner in np.array(np.meshgrid(*[[-x,x] for x in r])).reshape(3,-1).T+.5:
                 self.assertLess(np.linalg.norm(p-corner,axis=1).min(),1e-13)
+        for thickness in (.03,.05,.07): # thinner than the size: bricks are split until no plane lies inside
+            mesh,_=generate(self.directory,scene('box',h=.12,rotation=(0.,0.,0.)).replace('size=[0.4,0.3,0.35]',f'size=[0.4,0.3,{thickness}]'))
+            conformity(mesh);self.assertAlmostEqual(metrics(mesh)['volume'],.12*thickness,places=13)
         errors=[]
         for h in (.08,.04,.02):
             mesh,_=generate(self.directory,scene('cylinder',h=h,rotation=(0.,0.,0.)))
