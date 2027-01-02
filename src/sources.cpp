@@ -3,6 +3,7 @@
 #include "talus/particles.hpp"
 #include "talus/shadow.hpp"
 #include <algorithm>
+#include <tuple>
 
 namespace ps {
 namespace {
@@ -111,12 +112,20 @@ void ParticleSet::refresh_mesh() {
   }
   source_cells.push_back(source_faces.size());
 }
-Particle ParticleSet::create_particle(int ci, int si, const V3 &x, const V3 &v, double weight) {
-  require(si >= 0 && static_cast<std::size_t>(si) < physics.species.size(), "Unknown particle species");
+std::uint64_t ParticleSet::next_id(int ci) {
   auto &counter = birth_counter.at(ci);
   require(counter < (std::uint64_t{1} << 32), "Cell exhausted its 32-bit particle birth counter");
+  const auto id = (static_cast<std::uint64_t>(mesh.cells.at(ci).id) << 32) | counter++;
+  require(!(id & provisional), "Too many cells for the particle IDs");
+  return id;
+}
+Particle ParticleSet::create_particle(int ci, int si, const V3 &x, const V3 &v, double weight) {
+  return make_particle(next_id(ci), ci, si, x, v, weight);
+}
+Particle ParticleSet::make_particle(std::uint64_t id, int ci, int si, const V3 &x, const V3 &v, double weight) const {
+  require(si >= 0 && static_cast<std::size_t>(si) < physics.species.size(), "Unknown particle species");
   Particle p;
-  p.id = (static_cast<std::uint64_t>(mesh.cells.at(ci).id) << 32) | counter++;
+  p.id = id;
   p.random_state = Random::particle(physics.seed, p.id).state();
   p.cell = ci;
   p.species = si;
@@ -219,14 +228,33 @@ void ParticleSet::emit_electrons(int ci, int face, const V3 &x, double remaining
   const auto &c = mesh.cells.at(ci);
   const auto inward = -1. * c.outward(face);
   for (std::uint64_t i = 0; i < number; ++i) {
-    auto p = create_particle(ci, species, x, incoming_velocity(s, inward, rng),
-                             s.macro_weight);
+    const auto v = incoming_velocity(s, inward, rng);
+    auto p = make_particle(provisional | rng.bits(), ci, species, x, v, s.macro_weight);
     external_charge += surface_transfer(ci, face, x, -charge(p) * p.weight);
     emitted_energy += .5 * mass(p) * p.weight * dot(p.v, p.v);
     ++emitted;
     observables.record(c, face, species, secondary_event, charge(p) * p.weight);
     prepare_birth(p, field, magnetic(), charge_mass(p), remaining);
     created.push_back({p, field ? field->electric.at(ci) : V3{}});
+  }
+}
+void ParticleSet::name_secondaries(const std::vector<std::size_t> &places) {
+  // The ranks handle the hits as they come. So that the IDs do not depend on it, each cell counts its newcomers
+  // in the order of their provisional numbers.
+  struct Newcomer {
+    int cell;
+    std::uint64_t number;
+    std::size_t place;
+  };
+  std::vector<Newcomer> newcomers;
+  newcomers.reserve(places.size());
+  for (const auto i : places) newcomers.push_back({particles.cell(i), particles.record(particles.tag[i]).id, i});
+  std::sort(newcomers.begin(), newcomers.end(), [](const Newcomer &a, const Newcomer &b) {
+    return std::tie(a.cell, a.number) < std::tie(b.cell, b.number);
+  });
+  for (const auto &newcomer : newcomers) {
+    const auto id = next_id(newcomer.cell);
+    particles.rename(newcomer.place, id, Random::particle(physics.seed, id).state());
   }
 }
 void ParticleSet::inject_sources(const Field &field, double dt, std::uint64_t step, bool reverse_faces) {

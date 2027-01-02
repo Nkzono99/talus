@@ -106,6 +106,11 @@ public:
   // Whole particles by value, for everything that is not done in every step.
   Particle operator[](std::size_t i) const;
   void set(std::size_t i, const Particle &);
+  void rename(std::size_t i, std::uint64_t id, const RandomState &state) {
+    auto &r = records_[record_of(tag[i])];
+    r.id = id;
+    r.random_state = state;
+  }
   class Iterator {
     const ParticleStore *store_;
     std::size_t i_;

@@ -26,15 +26,11 @@ struct alignas(32) Parcel : ParticleStore::Row {
 // Ranks of one node read the records where the sender has put them, in common memory. In the first exchange a near
 // rank on another node gets a message, empty or not. All the rest is little: what goes to the other ranks there,
 // and everything after the first exchange. It takes a few messages from each node to each other one, which also
-// say what is left on that node. No other global step is needed to find the end.
+// say how much that is. No other global step is needed to find the end.
 //
 // The records arrive in an order that depends only on what has been pushed so far and on which ranks share a node.
 class FlightExchange {
 public:
-  struct Left {
-    std::uint64_t flights = 0; // that this exchange has carried between any ranks
-    bool waiting = false;      // some rank has called with waiting
-  };
   // To be called before the first push of a step. Collective the first time and for a new communicator. A target of
   // a rank has this rank among its sources, and the same holds for the near ones.
   void connect(const FlightNeighbors &, MPI_Comm);
@@ -48,16 +44,16 @@ public:
   template <class Take> void receive(Take take);
   // Returns when this rank's messages have arrived.
   void complete();
-  // One more exchange, for all ranks together.
-  template <class Take> Left pass_on(bool waiting, Take take) {
-    const auto left = gather_rest(waiting);
-    if (left.flights > 0) {
+  // One more exchange, for all ranks together. Returns how many particles it has carried between any ranks.
+  template <class Take> std::uint64_t pass_on(Take take) {
+    const auto flights = gather_rest();
+    if (flights > 0) {
       const PhaseScope scope(Phase::route);
       for (int place = 0; place < team_->size(); ++place) read(late(), place, take);
       for (int place : relays_) read(boxes_[relay], place, take);
     }
     ++turn_; // others may still be reading
-    return left;
+    return flights;
   }
 
 private:
@@ -122,8 +118,8 @@ private:
   bool put(Box &, const Parcel *, int destination);
   void post(Box &, std::uint64_t round);
   std::size_t receive_messages();
-  Left gather_rest(bool waiting);
-  void exchange_between_nodes(std::array<double, 3> &sums);
+  std::uint64_t gather_rest();
+  void exchange_between_nodes(std::array<double, 2> &sums);
   template <class Take> void read(const Box &box, int place, Take &take) const {
     const auto &slip = slips(box, place)[team_->rank()];
     const auto *entry = entries(box, place) + slip.first;

@@ -4,6 +4,7 @@
 #include <chrono>
 #include <iostream>
 #include <numeric>
+#include <set>
 #include <thread>
 
 namespace ps {
@@ -188,6 +189,16 @@ void emission_order(MPI_Comm comm) {
   const double emitted = global_sum(forward.emitted, comm);
   check(same && emitted > 100,
         "secondary IDs/RNG/trajectories independent of input and migration arrival order", comm);
+  bool named = true, apart = true;
+  std::set<V3> velocities;
+  for (std::size_t i = 0; i < first.size(); ++i) {
+    named = named && (i == 0 || first[i - 1].id != first[i].id) &&
+            (first[i].species == 0 || first[i].id >> 32 == static_cast<std::uint64_t>(mesh.cells[first[i].cell].id)) &&
+            first[i].random_state == Random::particle(model.seed, first[i].id).state();
+    if (first[i].species == 1) apart = velocities.insert(first[i].v).second && apart;
+  }
+  check(named, "a secondary has an ID of the cell where it has come to rest, and the stream of this ID", comm);
+  check(apart, "every secondary has a velocity of its own", comm);
   MPI_Allreduce(MPI_IN_PLACE, &fingerprint, 1, MPI_UINT64_T, MPI_BXOR, comm);
   const auto count = forward.count();
   if (!mesh.rank)
