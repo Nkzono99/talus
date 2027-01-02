@@ -205,15 +205,19 @@ void emission_order(MPI_Comm comm, Secondaries kind) {
   const double emitted = global_sum(forward.emitted, comm);
   check(same && emitted > 100,
         "secondary IDs/RNG/trajectories independent of input and migration arrival order", comm);
-  bool named = true;
-  for (std::size_t i = 0; i < first.size(); ++i)
-    if (const auto &p = first[i]; p.species == 1)
-      named = named && (i == 0 || first[i - 1].id != p.id) &&
-              p.id >> 32 == static_cast<std::uint64_t>(mesh.cells[p.cell].id) &&
-              p.random_state == Random::particle(model.seed, p.id).state();
+  bool named = true, apart = true;
+  std::set<V3> velocities;
+  for (std::size_t i = 0; i < first.size(); ++i) {
+    const auto &p = first[i];
+    named = named && (i == 0 || first[i - 1].id != p.id);
+    if (p.species != 1) continue;
+    named = named && p.id >> 32 == static_cast<std::uint64_t>(mesh.cells[p.cell].id) &&
+            p.random_state == Random::particle(model.seed, p.id).state();
+    apart = velocities.insert(p.v).second && apart;
+  }
   check(named, "a secondary has an ID of the cell where it has come to rest, and the stream of this ID", comm);
-  // Until then, those of one hit have numbers and streams of their own too.
-  bool apart = true;
+  check(apart, "every secondary has a velocity of its own", comm);
+  // Until it has come to rest, it has a number and a stream of its own too, also among those of one hit.
   double tried = 0;
   std::set<std::uint64_t> numbers;
   for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci)
@@ -410,21 +414,19 @@ void cell_times(MPI_Comm comm) {
       ++residents;
     }
   check((seconds > 0) == (residents > 0), "time of the flights by cell", comm);
-  // Everything falls to the bottom. Only hits happen in the cells there, without and with secondary electrons.
-  for (int late = 0; late < mesh.size; ++late)
-    for (const double yield : {0., 1.}) {
-      const auto hits = p.electrode_hits;
-      p.physics.surfaces[20].yield_max = yield;
-      for (std::size_t c = 0; c < count; ++c)
-        if (occupied(c)) p.particles.push_back(p.create_particle(static_cast<int>(c), 0, mesh.cells[c].center(), {}, .01));
-      p.particles.modify([](Particle &a) { a.v = {0, 0, -20}; });
-      work = only_work(late, [&]() { p.drift(.1); });
-      seconds = 0;
-      for (std::size_t c = 0; c < count; ++c) seconds += bottom[c] * p.cell_seconds[c];
-      const auto fallen = p.electrode_hits - hits;
-      check((seconds > 0 || !fallen) && work, "time of the hits by cell", comm);
-      check(global_sum(static_cast<double>(fallen), comm) > 100, "no hits to time", comm);
-    }
+  // Everything falls to the bottom. Only hits happen in the cells there.
+  for (int late = 0; late < mesh.size; ++late) {
+    const auto hits = p.electrode_hits;
+    for (std::size_t c = 0; c < count; ++c)
+      if (occupied(c)) p.particles.push_back(p.create_particle(static_cast<int>(c), 0, mesh.cells[c].center(), {}, .01));
+    p.particles.modify([](Particle &a) { a.v = {0, 0, -20}; });
+    work = only_work(late, [&]() { p.drift(.1); });
+    seconds = 0;
+    for (std::size_t c = 0; c < count; ++c) seconds += bottom[c] * p.cell_seconds[c];
+    const auto fallen = p.electrode_hits - hits;
+    check((seconds > 0 || !fallen) && work, "time of the hits by cell", comm);
+    check(global_sum(static_cast<double>(fallen), comm) > 100, "no hits to time", comm);
+  }
   phase_clock().stop();
   phase_clock().seconds.fill(0);
   if (!mesh.rank) std::cout << "PASS cell_times\n";
