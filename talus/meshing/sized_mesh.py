@@ -140,6 +140,10 @@ def mesh_volumes(sized, sizing, extra, materials, groups, lateral):
             raise ValueError(f'mesh {len(history) + 1}, with the sizes from the error of the field: {exc}; mesh.field_error = 0 keeps the first mesh') from exc
         for tag in old:  # the last one stays, since the field that reads it does
             gmsh.view.remove(tag)
+    # The improvement takes minutes for a large mesh and removes up to a tenth of its tetrahedra.
+    count = sum(len(gmsh.model.mesh.getElementsByType(4, entity)[0]) for entities in materials.values() for entity in entities)
+    if count > 1.2 * sizing['max_tets']:
+        raise ValueError(f"mesh exceeds mesh.max_tets = {sizing['max_tets']}: {count} tetrahedra; coarsen the mesh or increase the explicit limit")
     # Both keep the triangles of the surfaces and of the periodic faces.
     gmsh.model.mesh.optimize('Relocate3D'); gmsh.model.mesh.optimize('Netgen')
     mesh = extract(materials, groups, lateral)

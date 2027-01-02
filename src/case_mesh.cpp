@@ -300,7 +300,7 @@ void automatic_sizes(CaseConfig &c) {
     else if(!p.contains("surface_size"))p.insert("surface_size",h);
     if(octree&&!written&&(kind=="box"||kind=="cylinder"))p.insert_or_assign("edge_size",h/2); // the field is singular at the edges
     area+=s;facets+=2*s/(2*tet*slope/refine*h*h);
-    toml::table row;row.insert("name",name);row.insert("size",h);row.insert("limit",limit);row.insert("limited_by",written?"case":narrow?"gap":note(h,tag,shape/refine));rows.push_back(row);
+    toml::table row;row.insert("name",name);row.insert("size",h);row.insert("limit",limit);if(p.contains("edge_size"))row.insert("edge_size",h/2);row.insert("limited_by",written?"case":narrow?"gap":note(h,tag,shape/refine));rows.push_back(row);
   }
   if(!is_finite(surface)){surface=bulk;for(auto &node:parts)surface=std::min(surface,get(*node.as_table(),"surface_size",bulk));}
   // The Kuhn grid needs one edge length that hits every wall and depth.

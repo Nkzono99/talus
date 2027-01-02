@@ -62,7 +62,7 @@ def _normalize_scene(path, scene):
     tags = domain.get("tags", [10, 11, 20])  # bottom, top, sides
     if len(tags) != 3 or any(tag not in allowed for tag, allowed in zip(tags, ((10, 20, 50), (11, 20, 50), (20, 50)))):
         raise ValueError("domain.tags: expected the tags of the bottom, the top and the sides")
-    span = min(b - a for a, b in zip(lo, hi))
+    span = min(b - a for a, b in zip(lo[:2], hi[:2]))  # the width of the box
     mesh = _table(scene.get("mesh", {}),
                   {"surface_size", "bulk_size", "distance_min", "distance_max", "min_sicn", "max_tets", "field_error", "debye_length"}, "mesh")
     sizes = {key: _number(mesh.get(key, default * span), f"mesh.{key}", positive=True)

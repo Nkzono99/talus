@@ -54,7 +54,7 @@ def metrics(mesh):
     return dict(cells=len(c),minimum=float(angles.min()),maximum=float(angles.max()),volume=float(determinant[mat==2].sum()/6),area=float(area))
 
 def conformity(mesh,periodic=True):
-    p,c,faces=mesh;owners={}
+    p,c,faces=mesh;owners={};walls=(p.min(0),p.max(0))
     for tet in c:
         for i in range(4):
             f=tuple(sorted(np.delete(tet[:4],i)))
@@ -65,7 +65,7 @@ def conformity(mesh,periodic=True):
         if faces.get(f)==30:assert len(mats)==2 and set(mats)=={1,2},'nonconforming interface'
         if faces.get(f)==100:assert len(mats)==1 and mats[0] in (1,2),'conductor must be a hole'
         if len(mats)==1 and f not in faces:
-            assert periodic and any(np.all(p[list(f),a]==s) for a in (0,1) for s in (0,1)),'interior crack'
+            assert periodic and any(np.all(p[list(f),a]==w[a]) for a in (0,1) for w in walls),'interior crack'
     assert set(faces)<=set(owners),'orphan tagged face'
 
 def shape_value(kind,center,dims,rotation=(0.,0.,0.),scale=(1.,1.,1.)):
@@ -119,8 +119,8 @@ class BuiltinTests(unittest.TestCase):
                 q=metrics(mesh);angles.append(q['minimum']);self.assertGreaterEqual(q['minimum'],5)
                 self.assertLessEqual(q['maximum'],175);periodic_match(mesh[0])
         self.assertEqual(len(angles)+fallback,30);self.assertGreaterEqual(len(angles),20)
-        self.assertGreaterEqual(np.percentile(angles,10),12,angles)
-        self.assertGreaterEqual(np.median(angles),14,angles)
+        self.assertGreaterEqual(np.percentile(angles,10),14,angles)
+        self.assertGreaterEqual(np.median(angles),16.2,angles)
 
     def test_growth_cap_is_opt_in(self):
         text=scene(h=.04,model='conductor',rotation=(0.,0.,0.))
@@ -345,15 +345,21 @@ surface_model='conductor'
         self.assertLess(len(c),80000)
         conformity(mesh)
     def test_edges_are_finer_than_faces(self):
-        """Automatic sizes halve the size along the edges of a box and the rims of a cylinder."""
-        for shape,rim in (('box',lambda q:np.sort(np.abs(np.abs(q)-[.2,.15,.175]),axis=1)[:,1]),('cylinder',lambda q:np.hypot(np.hypot(q[:,0],q[:,1])-.18,np.abs(q[:,2])-.2))):
+        """Automatic sizes halve the size along the edges of a box and the rims of a cylinder, and only there."""
+        cap=lambda q:np.abs(np.abs(q[:,2])-.2)<1e-9
+        for shape,rim,away,faces_of in (('box',lambda q:np.sort(np.abs(np.abs(q)-[.2,.15,.175]),axis=1)[:,1],.1,(lambda q:np.ones(len(q),bool),)),
+                                        ('cylinder',lambda q:np.hypot(np.hypot(q[:,0],q[:,1])-.18,np.abs(q[:,2])-.2),.06,(cap,lambda q:~cap(q)))):
+            def segments(text):
+                """Segments on the edges, then on each kind of face away from them."""
+                mesh,resolved=generate(self.directory,text);self.assertEqual(resolved['generator_used'],'builtin');conformity(mesh);self.assertGreaterEqual(metrics(mesh)['minimum'],10)
+                p,_,faces=mesh;q=p-.5;sides=np.array(sorted({(min(f[i],f[j]),max(f[i],f[j])) for f,t in faces.items() if t==30 for i,j in ((0,1),(0,2),(1,2))}));distance=rim(q)[sides]
+                return [np.count_nonzero(distance.max(1)<1e-9)]+[np.count_nonzero((distance.min(1)>away)&on(q)[sides].all(1)) for on in faces_of],resolved.get('mesh_sizing')
             with self.subTest(shape=shape):
-                text=scene(shape,rotation=(0.,0.,0.),generator='auto').replace("surface_size=0.08\nbulk_size=0.18\n",'sizing="auto"\n')
-                mesh,resolved=generate(self.directory,text);self.assertEqual(resolved['generator_used'],'builtin')
-                p,_,faces=mesh;sides=np.array([(f[i],f[j]) for f,t in faces.items() if t==30 for i,j in ((0,1),(0,2),(1,2))])
-                length=np.linalg.norm(p[sides[:,0]]-p[sides[:,1]],axis=1);distance=rim(p-.5)[sides]
-                self.assertLess(np.median(length[distance.max(1)<1e-9]),.8*np.median(length[distance.min(1)>.06]))
-                conformity(mesh);self.assertGreaterEqual(metrics(mesh)['minimum'],10)
+                text=scene(shape,rotation=(0.,0.,0.),generator='auto');written="surface_size=0.08\nbulk_size=0.18\n"
+                (edge,*face),sizes=segments(text.replace(written,'sizing="auto"\n'))
+                (plain,*plain_face),_=segments(text.replace(written,f"surface_size={sizes['parts'][0]['size']}\nbulk_size={sizes['bulk_size']}\ndistance_max={sizes['distance_max']}\n"))
+                self.assertGreater(edge,1.5*plain)
+                for fine,coarse in zip(face,plain_face):self.assertGreater(coarse,5);self.assertLess(fine,2*coarse)
     def test_far_field_does_not_follow_a_thin_body(self):
         """A thin plate refines around itself only: its planes do not cut the box into thin slabs."""
         counts=[]
@@ -362,6 +368,59 @@ surface_model='conductor'
             mesh,_=generate(self.directory,text);p,c,_=mesh;x=p[c[:,:4]].mean(1);conformity(mesh,periodic=False)
             counts.append(np.count_nonzero(np.abs(x-.5).max(1)>1.));self.assertGreaterEqual(metrics(mesh)['minimum'],10)
         self.assertLess(counts[1],1.3*counts[0])
+    def test_ground_keeps_its_size_around_a_small_body(self):
+        """A body on the ground or just above it refines the ground around itself only."""
+        def text(z,ground=True):
+            s=scene('box',h=.15,ground=True,rotation=(0.,0.,0.),z=z).replace('box_max=[1.0,1.0,1.0]','box_max=[4.0,4.0,2.0]').replace('box_min=[0.0,0.0,-0.3]','box_min=[0.0,0.0,-1.0]').replace('bulk_size=0.18','bulk_size=0.5')
+            return s.replace('size=[0.4,0.3,0.35]','size=[0.1,0.1,0.1]\nsurface_size=0.02')
+        def far(mesh):
+            p,_,faces=mesh;x=p[[f for f,t in faces.items() if t==30]].mean(1);return np.count_nonzero((np.abs(x[:,2])<1e-12)&(np.abs(x[:,:2]-.5).max(1)>1.5))
+        # A ball has no planes that could reach across the ground.
+        plain,_=generate(self.directory,text(.1).replace("kind='box'","kind='sphere'\nradius=0.05").replace('size=[0.1,0.1,0.1]\n',''))
+        for z in (.05,.07,.093):
+            with self.subTest(z=z):
+                mesh,_=generate(self.directory,text(z));self.assertLess(far(mesh),1.5*far(plain));conformity(mesh);self.assertGreaterEqual(metrics(mesh)['minimum'],10)
+    def test_bricks_are_isotropic(self):
+        """The bulk size does not divide the box: the bricks stay near cubes, and so do those that a body plane stretches."""
+        def angles(text):
+            mesh,_=generate(self.directory,text);conformity(mesh);p,c,_=mesh;x=p[c[:,:4]];normals=[]
+            for i in range(4):
+                a,b,d=(i+1)%4,(i+2)%4,(i+3)%4;n=np.cross(x[:,b]-x[:,a],x[:,d]-x[:,a]);n[np.einsum('ij,ij->i',n,x[:,i]-x[:,a])>0]*=-1
+                normals.append(n/np.linalg.norm(n,axis=1)[:,None])
+            return np.degrees(np.arccos(np.clip([-np.einsum('ij,ij->i',normals[i],normals[j]) for i in range(4) for j in range(i)],-1,1))).min(0)
+        with self.subTest('roots'):
+            self.assertGreater(np.median(angles(scene('sphere',h=.05,rotation=(0.,0.,0.)).replace('box_max=[1.0,1.0,1.0]','box_max=[1.0,1.0,0.98]').replace('bulk_size=0.18','bulk_size=0.68'))),55)
+        for thickness in (.07,.11,.15):
+            with self.subTest('planes',thickness=thickness):
+                found=angles(scene('box',h=.05,rotation=(0.,0.,0.)).replace('size=[0.4,0.3,0.35]',f'size=[0.4,0.3,{thickness}]'))
+                self.assertGreater(found.min(),28);self.assertGreater(np.median(found),44)
+    def test_auto_leaves_room_for_the_cut_tetrahedra(self):
+        """A scene whose bricks fit in max_tets but whose mesh does not goes to gmsh instead of stopping."""
+        from talus.case import resolve
+        text=scene('box',rotation=(0.,0.,0.),generator='auto');count=len(generate(self.directory,text)[0][1]);path=self.directory/'case.toml'
+        for factor,generator in ((.95,'gmsh'),(1.7,'builtin')):
+            path.write_text(text.replace('bulk_size=0.18\n',f'bulk_size=0.18\nmax_tets={int(factor*count)}\n'));self.assertEqual(resolve(path)['generator_used'],generator)
+    def test_auto_leaves_two_surfaces_in_one_brick_to_gmsh(self):
+        """Parallel cylinders closer than the bricks along their extended sides cannot be cut."""
+        from talus.case import resolve
+        second="[[mesh.parts]]\nkind='cylinder'\nname='second'\ngenerator='{}'\ncenter=[0.5,{},0.5]\nradius=0.1\nheight=0.2\n"
+        text=scene('cylinder',h=.06,rotation=(0.,0.,0.),generator='auto').replace('radius=0.18\nheight=0.4','radius=0.1\nheight=0.2').replace('center=[0.5,0.5,0.5]','center=[0.5,0.3,0.5]').replace('bulk_size=0.18','bulk_size=0.25');path=self.directory/'case.toml'
+        for y,generator in ((.57,'gmsh'),(.72,'builtin')):
+            with self.subTest(y=y):
+                path.write_text(text+second.format('auto',y));result=resolve(path);self.assertEqual(result['generator_used'],generator)
+                if generator=='gmsh':self.assertIn('share bricks',result['generator_reason'])
+                else:conformity(generate(self.directory,path.read_text())[0])
+    def test_bodies_much_smaller_than_the_box(self):
+        """The signs at the vertices on a tiny body allow for the rounding of their coordinates."""
+        from talus.case import resolve
+        for i,c in enumerate(([.3217,.7129,.6173],[.8713,.1371,.4519],[.1129,.5171,.8237])):
+            with self.subTest(centre=c):
+                path=self.directory/'case.toml'
+                path.write_text(scene('box',rotation=(0.,0.,0.),generator='auto').replace("surface_size=0.08\nbulk_size=0.18\n",'').replace('center=[0.5,0.5,0.5]',f'center={c}').replace('size=[0.4,0.3,0.35]','size=[0.00025,0.00025,0.00025]'))
+                self.assertEqual(resolve(path)['generator_used'],'builtin')
+                mesh,resolved=generate(self.directory,path.read_text());q=metrics(mesh);conformity(mesh)
+                self.assertAlmostEqual(q['volume']/.00025**3,1,places=6);self.assertGreaterEqual(q['minimum'],10)
+                self.assertNotIn('edge_size',resolved['scene']['mesh']['parts'][0]);self.assertIn('edge_size',resolved['mesh_sizing']['parts'][0])
     def test_ground_stays_planar_at_contact(self):
         for shape,z,dims in (('sphere',.2,.2),('cylinder',.2,[.18,.4]),('box',.175,[.4,.3,.35])):
             for model in ('insulator','conductor'):
