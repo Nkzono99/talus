@@ -127,11 +127,14 @@ struct ParticleSet {
   void initialize(Physics model);
   void configure(Physics model);
   Particle create_particle(int cell, int species, const V3 &x, const V3 &v, double weight);
+  // A secondary electron has such a number instead of an ID until the end of the step in which it is born.
+  static constexpr std::uint64_t provisional = std::uint64_t{1} << 63;
   // Stores surface_charging_factor times the charge carried to or from the surface and returns
   // the excess. Serial callers add it to external_charge, which this must not touch: births call
   // it from worker threads.
   double surface_transfer(int cell, int face, const V3 &x, double carried);
   // Secondary electrons from a point of a face. emitted is their species as it leaves the surface, see emission.
+  // They have provisional numbers; drift gives those that come to rest in it their IDs.
   void emit_electrons(int cell, int face, const V3 &x, double remaining, int species, const Species &emitted,
                       std::uint64_t number, Random &, const Field *, std::vector<Flight> &);
   Species emission(int species, double temperature) const; // at rest, with this temperature
@@ -173,6 +176,10 @@ struct ParticleSet {
   double surface_charge_share() const; // of this rank
   std::map<int, double> body_charges() const;
 private:
+  Particle make_particle(std::uint64_t id, int cell, int species, const V3 &x, const V3 &v, double weight) const;
+  std::uint64_t next_id(int cell);
+  // Gives the secondaries at these places of the store, which have come to rest, their IDs.
+  void name_secondaries(const std::vector<std::size_t> &places);
   // A deposition in parts: the first clears the loads, the last assembles them. In between, add the
   // particles from first on; the order within each cell is that of the storage. deposit_again repeats it for
   // some cells.
@@ -181,7 +188,6 @@ private:
   void deposit_again(Field &field, const std::vector<int> &cells, std::vector<double> *moments) const;
   void end_deposit(Field &field) const;
   void advance(const Field &, double dt, std::uint64_t step, Field *loaded, std::vector<double> *moments);
-  void come_to_rest(const Particle &);
   // Queues the flight for the rank whose cell it has come to.
   void send(const Flight &, const ParticleWallState *, int rank);
 };

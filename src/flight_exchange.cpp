@@ -9,8 +9,8 @@ namespace {
 enum { first_tag = 1, late_tag = 2 };
 // Begins a message from one node to another one. The records of the particles follow, and then their destinations.
 struct Head {
-  double flights, waiting; // on the whole node, in one of its messages
-  std::int64_t particles, records;
+  double flights; // on the whole node, in one of its messages
+  std::int64_t particles, records, unused; // the last one for the alignment
 };
 static_assert(sizeof(Head) % alignof(Parcel) == 0);
 constexpr int most_lanes = 8; // between two nodes
@@ -192,7 +192,7 @@ void FlightExchange::complete() {
   sends_.clear();
   for (auto &queue : queues_) queue.clear();
 }
-FlightExchange::Left FlightExchange::gather_rest(bool waiting) {
+std::uint64_t FlightExchange::gather_rest() {
   require(started_ && sends_.empty(), "The first exchange is not complete");
   const auto empty_box = [](Box &box) {
     box.letters.clear();
@@ -204,24 +204,23 @@ FlightExchange::Left FlightExchange::gather_rest(bool waiting) {
     return !spilled_.empty() || std::any_of(boxes_.begin(), boxes_.end(), [](const Box &box) { return box.wanted > box.capacity; });
   };
   // No rank gets past the sum before all have read what was here before.
-  std::array<double, 3> sums{double(late().letters.size() + spilled_.size()), double(waiting), double(lacks())};
+  std::array<double, 2> sums{double(late().letters.size() + spilled_.size()), double(lacks())};
   team_->sum(sums);
   empty_box(boxes_[turns + (turn_ + 1) % 2]);
-  if (sums[2] > 0) grow();
+  if (sums[1] > 0) grow();
   empty_box(boxes_[first]);
   if (map_->ranks.size() > 1) {
     exchange_between_nodes(sums);
-    if (sums[2] > 0) grow();
+    if (sums[1] > 0) grow();
   }
-  return {static_cast<std::uint64_t>(sums[0]), sums[1] > 0};
+  return static_cast<std::uint64_t>(sums[0]);
 }
-// Takes the sums over the team, returns those over all ranks and whether the team needs larger boxes.
-void FlightExchange::exchange_between_nodes(std::array<double, 3> &sums) {
+// Takes the flights of the team, returns those of all ranks and whether the team needs larger boxes.
+void FlightExchange::exchange_between_nodes(std::array<double, 2> &sums) {
   std::vector<MPI_Request> sends(lanes_.size());
   for (std::size_t i = 0; i < lanes_.size(); ++i) {
     auto &lane = lanes_[i];
-    const bool tells = lane.first == 0;
-    Head head{tells ? sums[0] : 0, tells ? sums[1] : 0, 0, 0};
+    Head head{lane.first == 0 ? sums[0] : 0, 0, 0, 0};
     const auto each = [&](auto &&use) {
       for (int place = lane.first; sums[0] > 0 && place < lane.end; ++place) {
         const auto &slip = slips(late(), place)[team_->size() + lane.node];
@@ -243,7 +242,7 @@ void FlightExchange::exchange_between_nodes(std::array<double, 3> &sums) {
     });
     MPI_Isend(lane.out.data(), mpi_count(lane.out.size()), MPI_BYTE, lane.partner, late_tag, comm_, &sends[i]);
   }
-  std::array<double, 3> others{};
+  std::array<double, 2> others{};
   for (auto &lane : lanes_) {
     MPI_Message message;
     MPI_Status status;
@@ -255,7 +254,6 @@ void FlightExchange::exchange_between_nodes(std::array<double, 3> &sums) {
     Head head;
     std::memcpy(&head, lane.in.data(), sizeof(head));
     others[0] += head.flights;
-    others[1] += head.waiting;
     const auto *from = reinterpret_cast<const Parcel *>(lane.in.data() + sizeof(Head));
     const auto *destination = reinterpret_cast<const int *>(from + head.records);
     for (std::int64_t i = 0; i < head.particles; ++i, from += 1 + from->more())
@@ -263,9 +261,9 @@ void FlightExchange::exchange_between_nodes(std::array<double, 3> &sums) {
   }
   MPI_Waitall(mpi_count(sends.size()), sends.data(), MPI_STATUSES_IGNORE);
   post(boxes_[relay], 0);
-  others[2] = !spilled_.empty();
+  others[1] = !spilled_.empty();
   team_->sum(others);
-  for (int i = 0; i < 2; ++i) sums[i] += others[i];
-  sums[2] = others[2];
+  sums[0] += others[0];
+  sums[1] = others[1];
 }
 } // namespace ps

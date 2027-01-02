@@ -266,10 +266,6 @@ void ParticleSet::sort_by_cell() {
   const PhaseScope scope(Phase::sort);
   particles.arrange(CellIndex(particles, mesh.cells.size()).indices);
 }
-void ParticleSet::come_to_rest(const Particle &p) {
-  crossings.at(p.cell) += std::max(0, p.crossings - 1);
-  particles.push_back(p);
-}
 namespace {
 // What a flight that is still under way takes along behind its record. The state comes last: without a wall it
 // stays behind.
@@ -339,14 +335,8 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     rules.push_back(std::move(rule));
     return rules.back();
   };
-  // Finish migration to the next surface event before assigning secondary IDs.
-  // Each generation then consumes cell birth counters in parent-ID order,
-  // independent of rank ownership, arrival order, and OpenMP scheduling.
-  const bool ordered_births = std::any_of(physics.surfaces.begin(), physics.surfaces.end(),
-      [](const auto &entry) { return entry.second.yield_max > 0; });
   struct Event { Flight particle; int face; };
-  std::vector<Event> deferred;
-  std::vector<std::pair<std::uint64_t, std::size_t>> turns; // the ID and the place of each of them
+  std::vector<std::size_t> secondaries; // the places of those born in this step that have come to rest
   const bool timed = !cell_seconds.empty();
   std::vector<int> busy; // the cells of the births and of the hits, which share the time until settle has ended
   // Moves p on, which the caller gives up.
@@ -391,7 +381,9 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     }
     if (face < 0) {
       release_wall();
-      come_to_rest(p);
+      crossings.at(p.cell) += std::max(0, p.crossings - 1);
+      if (p.id & provisional) secondaries.push_back(particles.size());
+      particles.push_back(p);
       return;
     }
     if (face >= 4) {
@@ -527,17 +519,9 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
       release_wall();
     }
   };
-  auto route = [&](Flight &p, int face, std::vector<Flight> &retry) {
-    const bool hop_end = face < 0 && p.wall_state >= 0 &&
-                         walls.at(p.wall_state).wall_mode == 1;
-    if (ordered_births && ((face >= 0 && face < 4) || hop_end))
-      deferred.push_back({p, face});
-    else
-      handle(p, face, retry);
-  };
   // The particles at rest: the closing kick of the last step, the first one of this step, the way through the
   // mesh and the deposition, while a particle is in the cache. Those that stay close up in their order;
-  // migrants are queued, and only the sparse surface events are left for the ordered serial handler.
+  // migrants are queued, and only the sparse surface events are left for the serial handler.
   const auto push_residents = [&]() {
     struct Chunk {
       std::array<std::size_t, 2> kept{}; // begin and end of its particles, after they have closed up
@@ -648,14 +632,14 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     }, 1);
     clock.enter(Phase::route);
   };
-  // Follow the active flights until each has come to rest, is queued for another rank or
-  // waits for its turn among the births. This began at `start` with what made them active.
+  // Follow the active flights until each has come to rest or is queued for another rank. This began at `start`
+  // with what made them active.
   const auto settle = [&](double start) {
     std::vector<Flight> retry;
     while (!active.empty()) {
       trace(active);
       retry.clear();
-      for (std::size_t i = 0; i < active.size(); ++i) route(active[i], terminal[i], retry);
+      for (std::size_t i = 0; i < active.size(); ++i) handle(active[i], terminal[i], retry);
       active.swap(retry);
     }
     const double share = (clock_seconds() - start) / std::max<std::size_t>(1, busy.size());
@@ -668,6 +652,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     const int cell = ParticleStore::cell_of(first.tag);
     if (first.more() == 0) {
       crossings.at(cell) += std::max(0, first.crossings() - 1);
+      if (first.record.id & provisional) secondaries.push_back(particles.size());
       particles.push_back(first);
       return;
     }
@@ -703,7 +688,7 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     else handle(born[i], terminal[i], active);
   }
   born.clear();
-  for (auto &event : events) route(event.particle, event.face, active);
+  for (auto &event : events) handle(event.particle, event.face, active);
   settle(start);
   if (mesh.size > 1) {
     clock.enter(Phase::exchange);
@@ -714,33 +699,17 @@ void ParticleSet::drift(double dt, const Field *field, Field *loaded, std::vecto
     settle(clock_seconds());
     clock.enter(Phase::exchange);
     outgoing.complete();
+    while (outgoing.pass_on(arrive) > 0) {
+      clock.enter(Phase::route);
+      ++exchange_rounds;
+      settle(clock_seconds());
+      clock.enter(Phase::exchange);
+    }
     clock.enter(Phase::route);
     ++exchange_rounds;
   }
-  for (;;) {
-    bool waiting = !deferred.empty(); // on any rank
-    if (mesh.size > 1) {
-      clock.enter(Phase::exchange);
-      const auto left = outgoing.pass_on(waiting, arrive);
-      clock.enter(Phase::route);
-      if (left.flights > 0) {
-        settle(clock_seconds());
-        ++exchange_rounds;
-        continue;
-      }
-      waiting = left.waiting;
-    }
-    if (!waiting) break;
-    const double turn = clock_seconds();
-    turns.clear();
-    for (std::size_t i = 0; i < deferred.size(); ++i) turns.emplace_back(deferred[i].particle.id, i);
-    std::sort(turns.begin(), turns.end());
-    for (const auto &[id, i] : turns)
-      handle(deferred[i].particle, deferred[i].face, active);
-    deferred.clear();
-    settle(turn);
-  }
   deposit_rest();
+  name_secondaries(secondaries);
 }
 double ParticleSet::plasma_charge() const {
   double q = 0;

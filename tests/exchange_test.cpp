@@ -190,7 +190,7 @@ struct Record {
 };
 // numbers: of the travelers that set out, by rank.
 Journey travel(FlightExchange &exchange, const World &world, MPI_Comm comm,
-               const std::vector<std::vector<std::uint64_t>> &numbers, int patience, Record &record, Choice &delay) {
+               const std::vector<std::vector<std::uint64_t>> &numbers, Record &record, Choice &delay) {
   const int rank = rank_in(comm), size = world.size;
   Journey journey;
   std::uint64_t expected = 0, expected_sum = 0, present = 0, present_sum = 0; // at the ends of their ways
@@ -243,15 +243,14 @@ Journey travel(FlightExchange &exchange, const World &world, MPI_Comm comm,
   exchange.receive(arrive);
   go_on();
   exchange.complete();
-  for (int turn = 0;; ++turn) {
+  for (;;) {
     dawdle(delay);
     const auto before = journey.arrived.size();
-    const auto left = exchange.pass_on(turn < patience && turn % size == rank, arrive);
+    const auto flights = exchange.pass_on(arrive);
     record.here.push_back(journey.arrived.size() - before);
-    record.told.push_back(left.flights);
-    check(left.waiting == (turn < patience), "whether a rank waits");
+    record.told.push_back(flights);
     go_on();
-    if (left.flights == 0 && !left.waiting) break;
+    if (flights == 0) break;
   }
   check(exchange.empty(), "nothing left in an exchange");
   check(present == expected && present_sum == expected_sum, "particles at the ends of their ways");
@@ -271,9 +270,8 @@ void check_flights(MPI_Comm comm, Choice &common, Choice &delay) {
         its.resize(size > 1 && most > 0 && !one_in(common, 4) ? below(common, most) : 0);
         for (auto &number : its) number = next++;
       }
-      const int patience = below(common, 4);
-      const auto first = travel(exchanges[0], world, comm, numbers, patience, record, delay);
-      const auto second = travel(exchanges[1], world, comm, numbers, patience, record, delay);
+      const auto first = travel(exchanges[0], world, comm, numbers, record, delay);
+      const auto second = travel(exchanges[1], world, comm, numbers, record, delay);
       check(first.arrived == second.arrived, "order of the particles from other ranks");
     }
   }
