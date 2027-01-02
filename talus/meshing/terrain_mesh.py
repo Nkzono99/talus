@@ -9,6 +9,8 @@ import math
 import gmsh
 import numpy as np
 
+from .sized_mesh import FlatElement
+
 
 def graded(start, end, small, large, ratio):
     """Monotone layers with an exact endpoint, without a tiny final layer."""
@@ -192,7 +194,7 @@ def measure(points, tets, materials, triangles, tags, minimum):
     quality = gmsh.model.mesh.getElementQualities(np.arange(1, len(tets) + 1), 'minSICN')
     qmin = float(quality.min())
     if not np.all(np.isfinite(quality)) or qmin < minimum:
-        raise ValueError(f'minimum SICN {qmin:.6g} is below mesh.min_sicn={minimum:g}; refine the mesh')
+        raise FlatElement(qmin, minimum, points[tets[np.argmin(quality)]])
     x = points[triangles]
     areas = np.linalg.norm(np.cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0]), axis=1) / 2
     present = sorted({1, 2} | set(np.unique(materials).tolist()))

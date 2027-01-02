@@ -19,7 +19,7 @@ import gmsh
 import numpy as np
 
 from .obj_surface import read_obj
-from .sized_mesh import mesh_volumes
+from .sized_mesh import FlatElement, mesh_volumes
 
 
 def _table(value, allowed, label):
@@ -67,8 +67,8 @@ def _normalize_scene(path, scene):
                   {"surface_size", "bulk_size", "distance_min", "distance_max", "min_sicn", "max_tets", "field_error", "debye_length"}, "mesh")
     sizes = {key: _number(mesh.get(key, default * span), f"mesh.{key}", positive=True)
              for key, default in (("surface_size", .05), ("bulk_size", .14),
-                                  ("distance_max", .25))}
-    sizes["distance_min"] = _number(mesh.get("distance_min", .04 * span), "mesh.distance_min")
+                                  ("distance_max", .4))}
+    sizes["distance_min"] = _number(mesh.get("distance_min", 0.), "mesh.distance_min")
     if sizes["surface_size"] > sizes["bulk_size"]:
         raise ValueError("mesh.surface_size must not exceed mesh.bulk_size")
     if not 0 <= sizes["distance_min"] < sizes["distance_max"]:
@@ -444,7 +444,7 @@ def _measure(scene, materials, details, groups):
     if sum(counts.values()) > scene["mesh"]["max_tets"]:
         raise ValueError("mesh exceeds mesh.max_tets; coarsen the mesh or increase the explicit limit")
     if min(quality) < scene["mesh"]["min_sicn"]:
-        raise ValueError(f"minimum SICN {min(quality):.6g} is below mesh.min_sicn={scene['mesh']['min_sicn']:g}; refine the mesh")
+        raise FlatElement(min(quality), scene["mesh"]["min_sicn"], points[np.concatenate(cells)[int(np.argmin(quality))]])
     triangles = {}
     for tag, entities in groups.items():
         if entities:

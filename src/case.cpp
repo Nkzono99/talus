@@ -364,7 +364,7 @@ CaseConfig CaseConfig::read(const std::string &filename) {
   if(c.mesh_mode=="kuhn"||c.mesh_mode=="builtin")c.make_mesh(true);
   // The Gmsh generator also reads the target of the error, the limits of the sizes and the Debye length.
   if(c.mesh_mode=="gmsh"&&c.data->sizing.contains("field_error"))external+=canonical(c.data->sizing);
-  c.cache_key=sha256((c.mesh_mode=="builtin"?"talus-builtin-v3\n":c.mesh_mode=="gmsh"?"talus-mesh-v3\n":"talus-mesh-v1\n")+canonical(*c.data->scene["domain"].node())+canonical(mesh)+external);
+  c.cache_key=sha256((c.mesh_mode=="builtin"?"talus-builtin-v4\n":c.mesh_mode=="gmsh"?"talus-mesh-v4\n":"talus-mesh-v1\n")+canonical(*c.data->scene["domain"].node())+canonical(mesh)+external);
   return c;
 }
 bool CaseConfig::generates_mesh()const {return data&&(mesh_mode=="kuhn"||mesh_mode=="builtin")&&!options.count("-mesh")&&!options.count("-mesh_state");}
@@ -512,7 +512,7 @@ void CaseConfig::write_resolved(const std::string &output,const std::map<std::st
   toml::table result;
   const auto supplied=[&](const char *key){auto it=final.find(key);return it!=final.end()&&!it->second.empty();};
   const bool external=supplied("-mesh_state")||supplied("-restart")||(supplied("-mesh")&&(!origins.count("-mesh")||origins.at("-mesh")!="case:mesh cache"));
-  result.insert("case_sha256",case_sha256);result.insert("mesh_sha256",mesh_sha256);result.insert("mesh_cache_key",cache_key);result.insert("generator_version",!external&&mesh_mode=="builtin"?"talus-builtin-v3":!external&&mesh_mode=="gmsh"?"talus-mesh-v3":"talus-mesh-v1");
+  result.insert("case_sha256",case_sha256);result.insert("mesh_sha256",mesh_sha256);result.insert("mesh_cache_key",cache_key);result.insert("generator_version",!external&&mesh_mode=="builtin"?"talus-builtin-v4":!external&&mesh_mode=="gmsh"?"talus-mesh-v4":"talus-mesh-v1");
   result.insert("mesh_hash_kind",mesh_hash_kind);
   result.insert("generator_used",external?"external":mesh_mode);result.insert("generator_reason",external?"mesh/restart input overrides case generation":generator_reason);
   result.insert("input",data?data->input:toml::table{});

@@ -251,7 +251,7 @@ contact_depth=0.02
         with self.assertRaises(FileExistsError):
             generate(self.config, self.output, quiet=True)
         self.scene(mesh='min_sicn=0.999')
-        with self.assertRaisesRegex(ValueError, 'SICN'):
+        with self.assertRaisesRegex(ValueError, r'SICN .* near \('):
             generate(self.config, self.output, quiet=True, force=True)
 
 

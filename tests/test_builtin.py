@@ -344,6 +344,24 @@ surface_model='conductor'
         self.assertLess(np.median(lengths[near]),.14)
         self.assertLess(len(c),80000)
         conformity(mesh)
+    def test_edges_are_finer_than_faces(self):
+        """Automatic sizes halve the size along the edges of a box and the rims of a cylinder."""
+        for shape,rim in (('box',lambda q:np.sort(np.abs(np.abs(q)-[.2,.15,.175]),axis=1)[:,1]),('cylinder',lambda q:np.hypot(np.hypot(q[:,0],q[:,1])-.18,np.abs(q[:,2])-.2))):
+            with self.subTest(shape=shape):
+                text=scene(shape,rotation=(0.,0.,0.),generator='auto').replace("surface_size=0.08\nbulk_size=0.18\n",'sizing="auto"\n')
+                mesh,resolved=generate(self.directory,text);self.assertEqual(resolved['generator_used'],'builtin')
+                p,_,faces=mesh;sides=np.array([(f[i],f[j]) for f,t in faces.items() if t==30 for i,j in ((0,1),(0,2),(1,2))])
+                length=np.linalg.norm(p[sides[:,0]]-p[sides[:,1]],axis=1);distance=rim(p-.5)[sides]
+                self.assertLess(np.median(length[distance.max(1)<1e-9]),.8*np.median(length[distance.min(1)>.06]))
+                conformity(mesh);self.assertGreaterEqual(metrics(mesh)['minimum'],10)
+    def test_far_field_does_not_follow_a_thin_body(self):
+        """A thin plate refines around itself only: its planes do not cut the box into thin slabs."""
+        counts=[]
+        for height in (.4,.05):
+            text=scene('box',h=.05,rotation=(0.,0.,0.)).replace('size=[0.4,0.3,0.35]',f'size=[0.4,0.3,{height}]').replace("periodic_axes=['x','y']",'').replace('box_min=[0.0,0.0,0.0]','box_min=[-1.0,-1.0,-1.0]').replace('box_max=[1.0,1.0,1.0]','box_max=[2.0,2.0,2.0]').replace('bulk_size=0.18','bulk_size=0.4')
+            mesh,_=generate(self.directory,text);p,c,_=mesh;x=p[c[:,:4]].mean(1);conformity(mesh,periodic=False)
+            counts.append(np.count_nonzero(np.abs(x-.5).max(1)>1.));self.assertGreaterEqual(metrics(mesh)['minimum'],10)
+        self.assertLess(counts[1],1.3*counts[0])
     def test_ground_stays_planar_at_contact(self):
         for shape,z,dims in (('sphere',.2,.2),('cylinder',.2,[.18,.4]),('box',.175,[.4,.3,.35])):
             for model in ('insulator','conductor'):

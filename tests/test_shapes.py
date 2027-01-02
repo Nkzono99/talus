@@ -127,7 +127,7 @@ class ShapeTests(CaseTests):
             self.case(tube, sizes=sizes + f'boundary_models = {{{models}}}', axes='')
             report = json.loads(mesh(self.path).with_suffix('.mesh.json').read_text())
             self.assertEqual(set(report['mesh']['boundary_triangles']), tags)
-        for limit, message in (('max_tets = 100', 'max_tets'), ('min_sicn = 0.99', 'min_sicn')):
+        for limit, message in (('max_tets = 100', 'max_tets'), ('min_sicn = 0.99', r'min_sicn=0\.99 near \([-\d., ]+\) m, where the shortest edge is [\d.]+ m')):
             self.case(tube, sizes=sizes + limit, axes='')
             with self.assertRaisesRegex(ValueError, message):
                 mesh(self.path)

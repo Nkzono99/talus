@@ -278,7 +278,7 @@ void automatic_sizes(CaseConfig &c) {
     else if(kind=="ellipsoid"||kind=="boulder"){shape=smallest(radii)/(octree?4:per_radius);const double a=*std::max_element(radii.begin(),radii.end());s=4*pi*a*a;}
     else if(kind=="cylinder"){shape=std::min(r/(octree?4:6),thin(height,2*r));s=2*pi*r*(r+height);}
     else if(kind=="tube"){const double inner=get(p,"inner_radius",0),wall=r-inner;shape=std::min(inner/4,thin(std::min(wall,height),std::max(wall,height)));if(wall<height)shape=std::min(shape,std::max(4*wall,inner/10));s=2*pi*(r+inner)*(height+r-inner);}
-    else if(kind=="box"){auto e=size;std::sort(e.begin(),e.end());shape=octree?std::min(e[1]/8,thin(e[0],e[1])):thin(e[0],e[1]);s=2*(size[0]*size[1]+size[1]*size[2]+size[2]*size[0]);}
+    else if(kind=="box"){auto e=size;std::sort(e.begin(),e.end());shape=thin(e[0],e[1]);s=2*(size[0]*size[1]+size[1]*size[2]+size[2]*size[0]);}
     else if(kind=="plate"){const double hole=get(p,"hole_radius",0);shape=thin(get(p,"thickness",0),hole>0?hole:span);s=2*(hi[0]-lo[0])*(hi[1]-lo[1]);}
     else if(kind=="rectangular_pit"||kind=="trench"){shape=std::min(smallest(size)*std::min(1.,get(p,"waist",1))/per_pit,depth/4);s=2*depth*(size[0]+size[1]);}
     else if(kind=="cylindrical_pit"){shape=std::min(2*r*std::min(1.,get(p,"waist",1))/per_pit,depth/4);s=2*pi*r*depth;}
@@ -298,6 +298,7 @@ void automatic_sizes(CaseConfig &c) {
     const double limit=written||narrow?h:std::min({sheath(tag),bulk,2*shape/refine}); // for the meshes after the first one
     if(kind=="ground")surface=h;
     else if(!p.contains("surface_size"))p.insert("surface_size",h);
+    if(octree&&!written&&(kind=="box"||kind=="cylinder"))p.insert_or_assign("edge_size",h/2); // the field is singular at the edges
     area+=s;facets+=2*s/(2*tet*slope/refine*h*h);
     toml::table row;row.insert("name",name);row.insert("size",h);row.insert("limit",limit);row.insert("limited_by",written?"case":narrow?"gap":note(h,tag,shape/refine));rows.push_back(row);
   }
