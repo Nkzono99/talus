@@ -111,8 +111,12 @@ def mesh(path,binary=None):
         if proc.returncode:raise ValueError(proc.stderr)
     elif result['mesh_mode']=='gmsh':
         from .meshing import make_terrain,make_geometry
+        from .meshing.sized_mesh import FlatElement
         terrain=terrain_scene(result)
-        (make_terrain if terrain else make_geometry).generate(path,output,quiet=True)
+        try:(make_terrain if terrain else make_geometry).generate(path,output,quiet=True)
+        except FlatElement as e:
+            if 'length' not in result.get('scales',{}):raise
+            raise ValueError(e.text(result['scales']['length'],' m')) from e
     else:raise ValueError('slab is generated inside talus; no cache prebuild is needed')
     return output
 

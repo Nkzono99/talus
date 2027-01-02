@@ -603,8 +603,13 @@ def build_occ(scene):
             low, high = np.array(f['bounds'][:2]) - tolerance, np.array(f['bounds'][2:]) + tolerance
             boxes = {s: np.array(occ.getBoundingBox(2, s)) for s in terrain_surfaces}
             sized.append(([s for s, q in boxes.items() if np.all(q[:2] > low) and np.all(q[3:5] < high)], *own))
-    span = max(x1 - x0, y1 - y0)
-    sized = [(*row, max(100, min(400, math.ceil(span / row[1])))) for row in sized + body_surfaces]
+    def extent(surfaces):
+        boxes = np.array([occ.getBoundingBox(2, s) for s in surfaces]).reshape(-1, 2, 3)
+        return float(np.ptp(boxes, axis=1).max(initial=0))
+    # The distance is measured from points on the surfaces, about one size apart.
+    # Surfaces that left with a hole, such as the sides of a conducting plate, are in no volume any more.
+    sized = [([s for s in row[0] if s in owners], *row[1:]) for row in sized + body_surfaces]
+    sized = [(*row, max(100, min(400, math.ceil(extent(row[0]) / row[1])))) for row in sized]
     formulas = []
     if sizing['z_grading']:
         h, bulk, fine, growth = (sizing[k] for k in ('surface_size', 'bulk_size', 'fine_height', 'growth'))

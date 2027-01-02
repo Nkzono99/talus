@@ -30,7 +30,7 @@ struct Body {
   std::string name,kind;
   V3 center{},r{},lower{},upper{};
   std::array<V3,3> rotation{};
-  double size=0;
+  double size=0,edge=0; // edge: size on the edges of a box and the rims of a cylinder, 0 for the surface size
   int material=2,tag=30;
   bool extend_ground=false;
   bool aligned_box=false;
@@ -49,10 +49,12 @@ struct Body {
     return norm(q)-1;
   }
   double distance(V3 p)const;
+  double edge_distance(V3 p)const;
+  double cut_distance(V3 p)const;
 };
 Body body(const toml::table &p,double size,int tag) {
   Body b;b.kind=p["kind"].value_or(std::string{});b.name=p["name"].value_or(std::string{});
-  b.center=vector(p,"center",{});b.size=number(p,"surface_size",size);
+  b.center=vector(p,"center",{});b.size=number(p,"surface_size",size);b.edge=number(p,"edge_size",0);
   const auto model=p["surface_model"].value_or(std::string("insulator"));
   b.material=model=="insulator"?p["volume_tag"].value_or(2):0;b.tag=model=="insulator"?30:model=="wall"?20:tag;
   if(b.kind=="box")b.r=.5*vector(p,"size",{});
@@ -116,6 +118,22 @@ double Body::distance(V3 p)const {
   if(r[0]==r[1]&&r[1]==r[2])return std::abs(norm(q)-r[0]);
   return ellipsoid_distance(q,r);
 }
+// Distance to the edges of a box or to the rims of a cylinder, where the field of a body concentrates; infinite for a smooth body.
+double Body::edge_distance(V3 p)const {
+  p=p-center;V3 q{};for(int a=0;a<3;++a)q[a]=std::abs(dot(rotation[a],p))-r[a];
+  if(kind=="cylinder")return std::hypot(std::hypot(q[0]+r[0],q[1]+r[1])-r[0],q[2]);
+  if(kind!="box")return std::numeric_limits<double>::infinity();
+  double least=std::numeric_limits<double>::infinity();
+  for(int a=0;a<3;++a)least=std::min(least,norm({std::max(0.,q[a]),q[(a+1)%3],q[(a+2)%3]}));
+  return least;
+}
+// Distance to the surface that cuts the tetrahedra. The side of a cylinder cuts them along the whole axis; its caps are grid planes.
+// The sides of a body on the ground go on below it.
+double Body::cut_distance(V3 p)const {
+  if(extend_ground)p[2]=std::max(p[2],center[2]);
+  if(cylinder_axis<0)return distance(p);
+  p=p-center;return std::abs(std::hypot(dot(rotation[0],p),dot(rotation[1],p))-r[0]);
+}
 // Integer topology, physical coordinates: each root brick can be bisected in
 // all three directions. All hanging edges are explicitly subdivided before a
 // shared face is coned to cell centres. No independent face triangulations.
@@ -124,13 +142,18 @@ struct KeyHash {std::size_t operator()(const Key &k)const {std::size_t h=0;for(i
 struct Brick {Key key;int width;};
 struct Grid {
   static constexpr int unit=1<<18;
-  std::array<std::vector<double>,3> axes;
+  struct Knot {int key;double x;};
+  std::array<std::vector<Knot>,3> knots; // both ends of the box and the planes of the bodies; the coordinate is linear in the key between them
   std::array<std::set<int>,3> planes;
   std::array<bool,3> periodic{};
   std::unordered_map<Key,int,KeyHash> leaves;
   Key extent{};
   V3 point(Key k)const {
-    V3 p{};for(int a=0;a<3;++a){int i=std::min(k[a]/unit,int(axes[a].size())-2);p[a]=k[a]%unit==0?axes[a][k[a]/unit]:axes[a][i]+double(k[a]-i*unit)/unit*(axes[a][i+1]-axes[a][i]);}return p;
+    V3 p{};
+    for(int a=0;a<3;++a) {
+      const auto &line=knots[a];std::size_t i=1;while(i+1<line.size()&&k[a]>=line[i].key)++i;
+      const auto &low=line[i-1],&high=line[i];p[a]=k[a]==high.key?high.x:low.x+double(k[a]-low.key)/(high.key-low.key)*(high.x-low.x);
+    }return p;
   }
   Brick locate(Key p)const {
     for(int a=0;a<3;++a)if(p[a]<0||p[a]>=extent[a]){if(!periodic[a])return {{},0};p[a]=(p[a]%extent[a]+extent[a])%extent[a];}
@@ -166,10 +189,48 @@ struct Grid {
     }
   }
 };
+// A plane of a body, or the ground without one, across an axis of the grid. area is the part of the plane that bricks have to follow.
+struct Plane {double x,size,area;const Body *body;int key=0;};
+// Choose the grid line of every plane of an axis, and add them to line, which holds both ends of the box. A line on an
+// odd multiple of a small width needs bricks of that width along the plane, and a line far from its place in a uniform
+// grid stretches the bricks beside it. The choice costs the fewest bricks: their number along each plane, plus
+// twice the square of the stretch beside it, plus the bricks that the stretch makes too long and splits.
+void place(std::vector<Plane> &row,std::vector<Grid::Knot> &line,double scale) {
+  struct Choice {int key;double own,total;std::size_t from;};
+  struct Group {double x;std::vector<Plane *> planes;std::vector<Choice> choices;};
+  std::stable_sort(row.begin(),row.end(),[](const Plane &p,const Plane &q){return p.x<q.x;});
+  std::vector<Group> groups{{line.front().x,{},{{0,0,0,0}}}};
+  for(auto &p:row){if(groups.size()==1||p.x>groups.back().x)groups.push_back({p.x,{},{}});groups.back().planes.push_back(&p);}
+  groups.push_back({line.back().x,{},{{line.back().key,0,0,0}}});
+  const auto width=[&](const Plane &p,int key){int w=Grid::unit;while(w>1&&(w/scale>1.45*p.size*(1+1e-12)||key%w))w/=2;return w/scale;};
+  const auto bricks=[&](const Plane &p,int key){const double w=width(p,key);return p.area/(w*w);};
+  for(std::size_t i=1;i<groups.size();++i) {
+    auto &group=groups[i];const auto &before=groups[i-1];
+    if(i+1<groups.size()) {
+      const double ideal=(group.x-line.front().x)*scale;std::set<int> keys;
+      for(int w=Grid::unit;w>=4;w/=2)for(int n=int(ideal/w)-1;n<=int(ideal/w)+2;++n)if(n>0&&double(n)*w<line.back().key)keys.insert(n*w);
+      for(int key:keys){double own=0;for(auto p:group.planes)own+=bricks(*p,key);group.choices.push_back({key,own,0,0});}
+    }
+    for(auto &c:group.choices) {
+      double best=std::numeric_limits<double>::infinity();
+      for(std::size_t j=0;j<before.choices.size();++j) {
+        const auto &b=before.choices[j];if(b.key>=c.key)continue;
+        const double longer=(group.x-before.x)*scale/(c.key-b.key),stretch=std::max(longer,1/longer);if(stretch>2)continue;
+        double cost=b.total+2*(stretch-1)*(stretch-1)*(b.own+c.own);
+        for(auto [side,key]:{std::pair<const Group *,int>(&before,b.key),std::pair<const Group *,int>(&group,c.key)})for(auto p:side->planes)if(width(*p,key)*longer>1.6*p->size)cost+=1.5*bricks(*p,key);
+        if(cost<best){best=cost;c.from=j;}
+      }
+      c.total=best+c.own;
+    }
+  }
+  require(std::isfinite(groups.back().choices.front().total),"builtin cannot separate planes of the bodies that almost coincide; use gmsh");
+  for(std::size_t i=groups.size()-1,choice=groups.back().choices.front().from;--i>0;choice=groups[i].choices[choice].from) {
+    const int key=groups[i].choices[choice].key;for(auto p:groups[i].planes)p->key=key;line.insert(line.begin()+1,{key,groups[i].x});
+  }
+}
 Grid background(V3 lo,V3 hi,const std::vector<Body>&bodies,double small,double bulk,double dmin,double dmax,double growth,bool ground,const toml::table&domain,double max_tets) {
   Grid g;
   if(auto axes=domain["periodic_axes"].as_array())for(auto &v:*axes)g.periodic[std::string("xyz").find(v.value_or(std::string{}))]=true;
-  std::array<std::vector<double>,3> constraints;
   double root_size=1.45*bulk;
   // Choose a common spacing that fits the domain without rounding a bulk cell
   // upward and consequently subdividing the entire far field once more.
@@ -178,43 +239,54 @@ Grid background(V3 lo,V3 hi,const std::vector<Body>&bodies,double small,double b
   // Explicit curved contacts retain the previously tested root layout. Auto
   // rejects these zero-width wedges before building the background.
   const bool curved_contact=ground&&std::any_of(bodies.begin(),bodies.end(),[&](const Body &b){return !b.aligned_box&&b.cylinder_axis!=2&&std::abs(b.lower[2])<tolerance;});
+  // The root bricks do not know the bodies. Each plane of a body is moved onto a
+  // grid line of bricks with about its surface size, and the bricks around the
+  // body are split until none has the plane inside.
+  std::array<std::vector<Plane>,3> planes;V3 spacing{};
   for(int a=0;a<3;++a) {
-    auto &planes=constraints[a];planes={lo[a],hi[a]};if(ground&&a==2)planes.push_back(0);
-    for(auto &b:bodies)if(b.aligned_box||b.cylinder_axis==a){planes.push_back(b.lower[a]);planes.push_back(b.upper[a]);}
-    if(ground&&a==2)for(auto &x:planes)if(std::abs(x)<tolerance)x=0;
-    std::sort(planes.begin(),planes.end());planes.erase(std::unique(planes.begin(),planes.end()),planes.end());
-    for(std::size_t i=0;i+1<planes.size();++i)root_size=std::min(root_size,planes[i+1]-planes[i]);
-  }
-  for(int a=0;a<3;++a) {
-    const auto &planes=constraints[a];
-    for(std::size_t i=0;i+1<planes.size();++i) {
-      g.planes[a].insert(int(g.axes[a].size())*Grid::unit);
-      const double length=planes[i+1]-planes[i];
-      const double divisions=curved_contact?std::ceil(length/(1.45*bulk)):std::round(length/root_size);
-      require(divisions<8192,"builtin background axis exceeds integer topology limit");
-      const int n=std::max(1,int(divisions));
-      for(int j=0;j<n;++j)g.axes[a].push_back(planes[i]+(planes[i+1]-planes[i])*j/n);
+    auto &row=planes[a];if(ground&&a==2)row.push_back({0,small,(hi[0]-lo[0])*(hi[1]-lo[1]),nullptr});
+    for(const auto &b:bodies)if(b.aligned_box||b.cylinder_axis==a) {
+      double area=1;for(int j=0;j<3;++j)if(j!=a)area*=std::min(hi[j]-lo[j],b.upper[j]-b.lower[j]+4*b.size);
+      for(double x:{b.lower[a],b.upper[a]})row.push_back({x,b.size,area,&b});
     }
-    g.planes[a].insert(int(g.axes[a].size())*Grid::unit);g.axes[a].push_back(hi[a]);g.extent[a]=(g.axes[a].size()-1)*Grid::unit;
-    require(g.axes[a].size()<8192,"builtin background axis exceeds integer topology limit");
+    const double length=hi[a]-lo[a];auto &line=g.knots[a];line={{0,lo[a]}};
+    if(curved_contact) {
+      std::sort(row.begin(),row.end(),[](const Plane &p,const Plane &q){return p.x<q.x;});
+      double last=lo[a];
+      for(std::size_t i=0;i<=row.size();++i){const double x=i<row.size()?row[i].x:hi[a];if(x>last){const double n=std::ceil((x-last)/(1.45*bulk));require(n+line.back().key/Grid::unit<8192,"builtin background axis exceeds integer topology limit");line.push_back({line.back().key+int(n)*Grid::unit,x});last=x;}if(i<row.size())row[i].key=line.back().key;}
+      spacing[a]=0;
+    }else {
+      const double roots=std::max(1.,std::round(length/root_size));require(roots<8192,"builtin background axis exceeds integer topology limit");
+      const int end=int(roots)*Grid::unit;line.push_back({end,hi[a]});spacing[a]=length/end;place(row,line,end/length);
+    }
+    for(const auto &k:line)g.planes[a].insert(k.key);
+    g.extent[a]=line.back().key;
   }
   auto threshold=[&](double distance,double h){double slope=std::min((bulk-h)/(dmax-dmin),growth-1);return std::min(bulk,h+slope*std::max(0.,distance-dmin));};
   auto size=[&](V3 p,double radius) {
     double h=bulk;if(ground)h=std::min(h,threshold(std::max(0.,std::abs(p[2])-radius),small));
     for(const auto &b:bodies) {
-      double distance=b.distance(p);
+      double distance=b.distance(p),edge=b.edge>0?b.edge_distance(p):std::numeric_limits<double>::infinity();
       // Periodic copies affect refinement only, never duplicate materials.
-      for(int a=0;a<3;++a)if(g.periodic[a])for(int sign:{-1,1}){auto q=p;q[a]+=sign*(hi[a]-lo[a]);distance=std::min(distance,b.distance(q));}
+      for(int a=0;a<3;++a)if(g.periodic[a])for(int sign:{-1,1}){auto q=p;q[a]+=sign*(hi[a]-lo[a]);distance=std::min(distance,b.distance(q));if(b.edge>0)edge=std::min(edge,b.edge_distance(q));}
       h=std::min(h,threshold(std::max(0.,distance-radius),b.size));
+      h=std::min(h,b.edge+std::max(0.,edge-radius));
     }return h;
   };
-  require(12.*(g.axes[0].size()-1)*(g.axes[1].size()-1)*(g.axes[2].size()-1)<=max_tets,"builtin background exceeds mesh.max_tets");
+  require(12.*(g.extent[0]/Grid::unit)*(g.extent[1]/Grid::unit)*(g.extent[2]/Grid::unit)<=max_tets,"builtin background exceeds mesh.max_tets");
   std::vector<Brick> pending;
   for(int i=0;i<g.extent[0];i+=Grid::unit)for(int j=0;j<g.extent[1];j+=Grid::unit)for(int k=0;k<g.extent[2];k+=Grid::unit)pending.push_back({{i,j,k},Grid::unit});
   while(!pending.empty()) {
     auto b=pending.back();pending.pop_back();Key end=b.key;for(int a=0;a<3;++a)end[a]+=b.width;
     auto lower=g.point(b.key),upper=g.point(end),delta=upper-lower;double h=size(.5*(lower+upper),.5*norm(delta));
-    if(std::max({delta[0],delta[1],delta[2]})>1.45*h*(1+1e-12)) {
+    const auto straddles=[&] {
+      for(int a=0;a<3;++a)for(const auto &p:planes[a])if(p.key>b.key[a]&&p.key<end[a]) {
+        bool near=true;for(int j=0;p.body&&j<3;++j)if(j!=a)near=near&&upper[j]>=p.body->lower[j]-2*p.size&&lower[j]<=p.body->upper[j]+2*p.size;
+        if(near)return true;
+      }return false;
+    };
+    // The bricks that a plane stretches may be a tenth longer than the others.
+    if(b.width*std::max({spacing[0],spacing[1],spacing[2]})>1.45*h*(1+1e-12)||std::max({delta[0],delta[1],delta[2]})>(curved_contact?1.45:1.6)*h*(1+1e-12)||straddles()) {
       require(b.width>=4,"builtin refinement depth exceeded");
       for(int i=0;i<8;++i){auto k=b.key;for(int a=0;a<3;++a)k[a]+=(i>>a&1)*(b.width/2);pending.push_back({k,b.width/2});}
     }else g.leaves.emplace(b.key,b.width);
@@ -388,7 +460,7 @@ void case_builtin_auto_scope(const toml::table &scene) {
   }
 }
 
-RawMesh case_builtin(const toml::table &scene,bool validate_only) {
+RawMesh case_builtin(const toml::table &scene,bool validate_only,bool selecting) {
   const auto &d=*scene["domain"].as_table(),&m=*scene["mesh"].as_table();
   const auto lo=vector(d,"box_min",{0,0,0}),hi=vector(d,"box_max",{1,1,1});
   const double span=std::min(hi[0]-lo[0],hi[1]-lo[1]),small=number(m,"surface_size",.08*span),bulk=number(m,"bulk_size",.25*span);
@@ -415,8 +487,34 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
     bool separate=false;for(int a=0;a<3;++a)separate=separate||bodies[i].upper[a]+1e-12*span<bodies[j].lower[a]||bodies[j].upper[a]+1e-12*span<bodies[i].lower[a];
     require(separate,"builtin body bounding boxes overlap/touch; use gmsh or separate bodies");
   }
+  // Planes that differ by rounding are one grid line, and the vertices on it have to meet every body exactly.
+  for(int a=0;a<3;++a) {
+    std::vector<double *> x;double level=0;if(ground&&a==2)x.push_back(&level);
+    for(auto &b:bodies)if(b.aligned_box||b.cylinder_axis==a){x.push_back(&b.lower[a]);x.push_back(&b.upper[a]);}
+    std::stable_sort(x.begin(),x.end(),[](const double *p,const double *q){return *p<*q;});
+    for(std::size_t i=1;i<x.size();++i)if(*x[i]-*x[i-1]<=1e-12*span)*x[i]=*x[i-1];
+    if(ground&&a==2&&level!=0)for(auto p:x)if(*p==level&&p!=&level)*p=0;
+  }
   auto grid=background(lo,hi,bodies,small,bulk,dmin,dmax,growth,ground,d,max_tets);
-  if(validate_only)return {};
+  // The cutting may fail where it has few bricks: between two surfaces, between a body and the box, and across a body.
+  // The automatic choice of the generator then makes the whole mesh to find out, and leaves large ones to gmsh.
+  // A small mesh takes less than a second, and is made whenever anything is cut.
+  bool doubtful=false;
+  if(selecting) {
+    doubtful=grid.leaves.size()<=20000&&std::any_of(bodies.begin(),bodies.end(),[](const Body &b){return !b.aligned_box||b.extend_ground;});
+    for(const auto &b:bodies)if(!b.aligned_box)for(int a=0;a<3;++a)doubtful=doubtful||b.r[a]<b.size||std::min(b.lower[a]-lo[a],hi[a]-b.upper[a])<1.5*b.size;
+    for(auto leaf=grid.leaves.begin();!doubtful&&leaf!=grid.leaves.end();++leaf) {
+      Key end=leaf->first;for(int a=0;a<3;++a)end[a]+=leaf->second;
+      const auto lower=grid.point(leaf->first),upper=grid.point(end),centre=.5*(lower+upper);const double reach=.75*norm(upper-lower);int near=0,cutting=0;
+      for(const auto &b:bodies) {
+        bool outside=false;for(int a=0;a<3;++a)outside=outside||(a!=b.cylinder_axis&&((centre[a]<b.lower[a]-reach&&!(a==2&&b.extend_ground))||centre[a]>b.upper[a]+reach));
+        if(!outside&&b.cut_distance(centre)<reach){++near;cutting+=!b.aligned_box||b.extend_ground;}
+      }doubtful=near>1&&cutting>0;
+    }
+    if(doubtful)require(grid.leaves.size()<=100000,"bodies close to each other, to the box or to their own size, in a large mesh");
+    else require(1.6*12*grid.leaves.size()<=max_tets,"builtin mesh exceeds mesh.max_tets"); // surfaces cut a brick into more than twelve
+  }
+  if(validate_only&&!doubtful)return {};
   RawMesh raw;std::vector<int> color;std::vector<bool> locked;
   auto addpoint=[&](V3 p,int c,bool lock){raw.points.push_back(p);color.push_back(c);locked.push_back(lock);return PetscInt(raw.points.size()-1);};
   // Root planes extend across the box to define topology, but only their local
@@ -440,11 +538,12 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
   for(auto b:bricks){auto k=b.key;for(int a=0;a<3;++a)k[a]+=b.width/2;centres[b.key]=addpoint(grid.point(k),1,false);}
   std::vector<int> regions;
   auto addtet=[&](Tet t){if(determinant(t,raw.points)<0)std::swap(t[2],t[3]);V3 p{};for(auto v:t)p=p+.25*raw.points[v];raw.cells.push_back({t,1});regions.push_back(ground&&p[2]<0?-1:0);};
-  // Curved interfaces use BCC's short/long edge cut stencils. Pure aligned
-  // boxes need no cuts and keep Kuhn cells. Explicit line contacts retain the
-  // legacy Kuhn layout; automatic selection routes them to gmsh.
+  // BCC tetrahedra have the better shape, need fewer cells where the size
+  // changes, and take the cuts of curved surfaces by their short and long
+  // edges. Explicit line contacts retain the legacy Kuhn layout; automatic
+  // selection routes them to gmsh.
   const bool line_contact=ground&&std::any_of(bodies.begin(),bodies.end(),[&](const Body &b){return b.cylinder_axis>=0&&b.cylinder_axis!=2&&std::abs(b.lower[2])<1e-12*span;});
-  const bool bcc=!line_contact&&std::any_of(bodies.begin(),bodies.end(),[&](const Body &b){return !b.aligned_box;});
+  const bool bcc=!line_contact;
   if(bcc) {
   for(auto b:bricks)for(int a=0;a<3;++a)for(int side:{0,1}) {
     int u=(a+1)%3,v=(a+2)%3;Key probe=b.key;for(int k=0;k<3;++k)probe[k]+=b.width/2;probe[a]=b.key[a]+(side?b.width:-1);
@@ -511,7 +610,10 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only) {
   std::vector<int> vertex_body(original.size(),-1);
   for(std::size_t bi=0;bi<bodies.size();++bi) {
     const auto &b=bodies[bi];std::vector<int> signs(raw.points.size());
-    for(std::size_t i=0;i<raw.points.size();++i){double f=b.value(raw.points[i]);signs[i]=std::abs(f)<2e-13?0:f<0?-1:1;}
+    // value() divides by the half widths: the rounding of the coordinates, and the planes that place() takes as one, grow in it for a small body.
+    double zero=1e-12*span;for(int a=0;a<3;++a)zero=std::max(zero,8*std::numeric_limits<double>::epsilon()*std::max(std::abs(lo[a]),std::abs(hi[a])));
+    zero=std::max(2e-13,zero/std::min({b.r[0],b.r[1],b.r[2]}));
+    for(std::size_t i=0;i<raw.points.size();++i){double f=b.value(raw.points[i]);signs[i]=std::abs(f)<zero?0:f<0?-1:1;}
     struct Cut {V3 p;double t;};std::map<Edge,Cut> intersections;
     for(const auto &cell:raw.cells)for(auto e:edges) {
       const auto key=edge(cell.v[e[0]],cell.v[e[1]]);

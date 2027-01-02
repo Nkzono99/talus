@@ -11,6 +11,19 @@ IMPROVED = .88   # the improvement of the tetrahedra at the end leaves about thi
 MARGIN = 1.2     # a mesh made for an error e has about 1.1 e, since the tetrahedra scatter around their size
 
 
+class FlatElement(ValueError):
+    """A tetrahedron below mesh.min_sicn. corners: its four points, in the unit of the mesh; text() names the place in another unit."""
+    def __init__(self, quality, minimum, corners):
+        self.quality, self.minimum, self.corners = quality, minimum, np.asarray(corners).reshape(4, 3)
+        super().__init__(self.text())
+
+    def text(self, scale=1., unit=''):
+        x = self.corners * scale; i, j = np.triu_indices(4, 1)
+        return (f"minimum SICN {self.quality:.6g} is below mesh.min_sicn={self.minimum:g} near ({', '.join(f'{v:.4g}' for v in x.mean(axis=0))}){unit}, where the shortest "
+                f"edge is {np.linalg.norm(x[i] - x[j], axis=1).min():.2g}{unit}. Faces that nearly coincide or meet at a sharp angle leave flat tetrahedra: "
+                "move or resize a part there, refine the mesh, or lower mesh.min_sicn")
+
+
 def size_field(surfaces, size, sizing, sampling):
     """`size` on the surfaces, growing linearly with the distance to the bulk size."""
     field = gmsh.model.mesh.field
@@ -127,6 +140,10 @@ def mesh_volumes(sized, sizing, extra, materials, groups, lateral):
             raise ValueError(f'mesh {len(history) + 1}, with the sizes from the error of the field: {exc}; mesh.field_error = 0 keeps the first mesh') from exc
         for tag in old:  # the last one stays, since the field that reads it does
             gmsh.view.remove(tag)
+    # The improvement takes minutes for a large mesh and removes up to a tenth of its tetrahedra.
+    count = sum(len(gmsh.model.mesh.getElementsByType(4, entity)[0]) for entities in materials.values() for entity in entities)
+    if count > 1.2 * sizing['max_tets']:
+        raise ValueError(f"mesh exceeds mesh.max_tets = {sizing['max_tets']}: {count} tetrahedra; coarsen the mesh or increase the explicit limit")
     # Both keep the triangles of the surfaces and of the periodic faces.
     gmsh.model.mesh.optimize('Relocate3D'); gmsh.model.mesh.optimize('Netgen')
     mesh = extract(materials, groups, lateral)

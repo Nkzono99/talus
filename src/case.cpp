@@ -351,7 +351,7 @@ CaseConfig CaseConfig::read(const std::string &filename) {
       if(forced)c.generator_reason+="; explicit builtin: rotated box/cylinder edges are rounded";
       else {c.mesh_mode="gmsh";c.generator_reason="rotated box/cylinder requires gmsh to preserve sharp edges";}
     }
-    if(!forced&&c.mesh_mode=="builtin")try{case_builtin_auto_scope(c.data->scene);c.make_mesh(true);}catch(const std::exception &e){c.mesh_mode="gmsh";c.generator_reason=std::string("builtin rejected the scene (")+e.what()+"); auto fell back to gmsh";}
+    if(!forced&&c.mesh_mode=="builtin")try{case_builtin_auto_scope(c.data->scene);case_builtin(c.data->scene,true,true);}catch(const std::exception &e){c.mesh_mode="gmsh";c.generator_reason=std::string("builtin rejected the scene (")+e.what()+"); auto fell back to gmsh";}
     if(c.mesh_mode=="gmsh"){c.data->scene.insert_or_assign("mesh",written);c.data->sizing.clear();automatic_sizes(c);} // the sizes for this generator
   }
   auto mesh=*c.data->scene["mesh"].as_table();mesh.erase("sizing");mesh.erase("refine");mesh.erase("field_error");mesh.erase("cache");mesh.erase("file");mesh.erase("write");mesh.erase("only");
@@ -364,7 +364,7 @@ CaseConfig CaseConfig::read(const std::string &filename) {
   if(c.mesh_mode=="kuhn"||c.mesh_mode=="builtin")c.make_mesh(true);
   // The Gmsh generator also reads the target of the error, the limits of the sizes and the Debye length.
   if(c.mesh_mode=="gmsh"&&c.data->sizing.contains("field_error"))external+=canonical(c.data->sizing);
-  c.cache_key=sha256((c.mesh_mode=="builtin"?"talus-builtin-v3\n":c.mesh_mode=="gmsh"?"talus-mesh-v3\n":"talus-mesh-v1\n")+canonical(*c.data->scene["domain"].node())+canonical(mesh)+external);
+  c.cache_key=sha256((c.mesh_mode=="builtin"?"talus-builtin-v4\n":c.mesh_mode=="gmsh"?"talus-mesh-v4\n":"talus-mesh-v1\n")+canonical(*c.data->scene["domain"].node())+canonical(mesh)+external);
   return c;
 }
 bool CaseConfig::generates_mesh()const {return data&&(mesh_mode=="kuhn"||mesh_mode=="builtin")&&!options.count("-mesh")&&!options.count("-mesh_state");}
@@ -436,6 +436,11 @@ void CaseConfig::select_mesh(bool external_override) {
   require(std::filesystem::is_regular_file(file),"Missing mesh cache: "+file+"\nBuild it before the MPI job:\ntalusx mesh "+shell_quote(path));
   options["-mesh"]=file;sources["-mesh"]="case:mesh cache";
 }
+// The scene without the key that automatic_sizes hands to the builtin mesher; [mesh_sizing] shows the size.
+static toml::table public_scene(toml::table scene) {
+  if(auto parts=scene["mesh"]["parts"].as_array())for(auto &p:*parts)p.as_table()->erase("edge_size");
+  return scene;
+}
 std::string CaseConfig::json()const {
   toml::table result;
   toml::table opts,sources_table,surface_table,scales;
@@ -444,7 +449,7 @@ std::string CaseConfig::json()const {
   for(auto &[k,v]:surfaces)surface_table.insert(k,v);
   for(auto &[k,v]:units.scales)scales.insert(k,v);
   result.insert("options",opts);result.insert("sources",sources_table);result.insert("surfaces",surface_table);result.insert("scales",scales);
-  result.insert("scene",data->scene);result.insert("case_sha256",case_sha256);result.insert("cache_key",cache_key);result.insert("mesh_mode",mesh_mode);
+  result.insert("scene",public_scene(data->scene));result.insert("case_sha256",case_sha256);result.insert("cache_key",cache_key);result.insert("mesh_mode",mesh_mode);
   result.insert("generator_used",mesh_mode);result.insert("generator_reason",generator_reason);
   if(!data->sizing.empty())result.insert("mesh_sizing",data->sizing);
   std::ostringstream out;out<<toml::json_formatter(result);return out.str();
@@ -512,15 +517,16 @@ void CaseConfig::write_resolved(const std::string &output,const std::map<std::st
   toml::table result;
   const auto supplied=[&](const char *key){auto it=final.find(key);return it!=final.end()&&!it->second.empty();};
   const bool external=supplied("-mesh_state")||supplied("-restart")||(supplied("-mesh")&&(!origins.count("-mesh")||origins.at("-mesh")!="case:mesh cache"));
-  result.insert("case_sha256",case_sha256);result.insert("mesh_sha256",mesh_sha256);result.insert("mesh_cache_key",cache_key);result.insert("generator_version",!external&&mesh_mode=="builtin"?"talus-builtin-v3":!external&&mesh_mode=="gmsh"?"talus-mesh-v3":"talus-mesh-v1");
+  result.insert("case_sha256",case_sha256);result.insert("mesh_sha256",mesh_sha256);result.insert("mesh_cache_key",cache_key);result.insert("generator_version",!external&&mesh_mode=="builtin"?"talus-builtin-v4":!external&&mesh_mode=="gmsh"?"talus-mesh-v4":"talus-mesh-v1");
   result.insert("mesh_hash_kind",mesh_hash_kind);
   result.insert("generator_used",external?"external":mesh_mode);result.insert("generator_reason",external?"mesh/restart input overrides case generation":generator_reason);
   result.insert("input",data?data->input:toml::table{});
   if(data) {
-    result.insert("geometry_normalized",data->scene);
+    const auto scene=public_scene(data->scene);
+    result.insert("geometry_normalized",scene);
     if(!external&&!data->sizing.empty())result.insert("mesh_sizing",data->sizing);
     if(units.density_m3>0) {
-      auto physical_scene=data->scene;
+      auto physical_scene=scene;
       const auto physicalize=[&](auto &&self,toml::table &table,const std::string &path)->void {
         toml::table converted;std::vector<std::string> remove;
         for(auto &[key,node]:table) {

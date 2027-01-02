@@ -16,7 +16,8 @@ inline int exterior_tag(const toml::table &domain, const toml::table &mesh, int 
   return model=="open"||open?50:model=="wall"||axis<2?20:upper?11:10;
 }
 RawMesh case_kuhn(const toml::table &scene, bool validate_only=false);
-RawMesh case_builtin(const toml::table &scene, bool validate_only=false);
+// selecting: for the automatic choice of the generator, with validate_only. A scene that the cutting may not manage is meshed to find out.
+RawMesh case_builtin(const toml::table &scene, bool validate_only=false, bool selecting=false);
 bool case_builtin_rounded_features(const toml::table &scene);
 void case_builtin_auto_scope(const toml::table &scene);
 void validate_case_geometry(CaseConfig &config);

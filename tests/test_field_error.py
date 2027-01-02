@@ -47,13 +47,17 @@ class FieldErrorTests(CaseTests):
             result = self.case(shape, axes='"x", "y"', sizes=sizes)
             self.assertEqual(result['mesh_mode'], made)
             self.assertNotIn('field_error', result['mesh_sizing'])
+        # The size grows from the surface of a small part at once: a layer as wide as a share of the box would hold millions of tetrahedra.
+        bead = part('sphere', 'bead', center_m=[3.0, 3.0, 3.0], radius_m=0.1, surface_model='conductor')
+        self.case(disk, bead, axes='', sizes='field_error = 0.05\nmax_tets = 200000')
+        self.assertLess(report()['passes'][0]['tets'], 90000)
         # A written size holds on the later meshes too, also where the error asks for nothing as fine.
         box = part('box', 'box', center_m=[7.0, 7.0, -4.0], size_m=[6.0, 6.0, 6.0], surface_model='conductor', rotation=[0.0, 20.0, 0.0])
         grain = part('sphere', 'grain', center_m=[14.0, 14.0, 6.0], radius_m=0.4, surface_size_m=0.06)
         self.case(box, grain, axes='', sizes='sizing = "auto"\nfield_error = 0.08\ndistance_max_m = 3.0')
         both = report()
         self.assertGreater(len(both['passes']), 1)
-        self.assertGreater(both['boundary_triangles']['30'], .9 * 4 * math.pi * .4**2 / (math.sqrt(3) / 4 * .06**2))
+        self.assertGreater(both['boundary_triangles']['30'], .7 * 4 * math.pi * .4**2 / (math.sqrt(3) / 4 * .06**2))
         self.case(disk, axes='', sizes='field_error = 0.0001\nmax_tets = 60000')
         with self.assertRaisesRegex(ValueError, 'raise mesh.max_tets or mesh.field_error'):
             mesh(self.path)

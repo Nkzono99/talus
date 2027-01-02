@@ -127,7 +127,7 @@ class ShapeTests(CaseTests):
             self.case(tube, sizes=sizes + f'boundary_models = {{{models}}}', axes='')
             report = json.loads(mesh(self.path).with_suffix('.mesh.json').read_text())
             self.assertEqual(set(report['mesh']['boundary_triangles']), tags)
-        for limit, message in (('max_tets = 100', 'max_tets'), ('min_sicn = 0.99', 'min_sicn')):
+        for limit, message in (('max_tets = 100', 'max_tets'), ('min_sicn = 0.99', r'min_sicn=0\.99 near \([-\d., ]+\) m, where the shortest edge is [\d.]+ m')):
             self.case(tube, sizes=sizes + limit, axes='')
             with self.assertRaisesRegex(ValueError, message):
                 mesh(self.path)
@@ -183,8 +183,10 @@ class ShapeTests(CaseTests):
             self.assertEqual(self.lint(*first, ball('a', 4.0, 3.0), ball('b', 7.0, 3.0), **box), '')
             for x in (5.0, 6.0):  # crossing, and touching at a point
                 self.assertRegex(self.lint(*first, ball('a', 4.0, 3.0), ball('b', x, 3.0), **box), bodies + '|objects (overlap|touch)')
-            # The builtin mesher cannot resolve a gap much narrower than its cells, and lint says so before the run starts.
-            self.assertRegex(self.lint(*first, ball('a', 4.0, 3.0), ball('b', 6.1, 3.0), **box), 'reduce surface_size')
+            # The builtin mesher cannot resolve a gap much narrower than its cells: Gmsh takes the scene, and lint stops one that insists.
+            self.assertEqual(self.lint(*first, ball('a', 4.0, 3.0), ball('b', 6.1, 3.0), **box), '')
+            self.assertEqual(self.result['mesh_mode'], 'gmsh')
+            self.assertRegex(self.lint(*first, ball('a', 4.0, 3.0, generator='builtin'), ball('b', 6.1, 3.0), **box), 'reduce surface_size')
             self.assertEqual(self.result['mesh_mode'], 'builtin')
         # A tilted box is clear of the ball although their bounding boxes overlap.
         self.assertEqual(self.lint(ground, part('box', 'bar', center_m=[8.0, 8.0, 5.0], size_m=[8.0, 1.0, 1.0], rotation=[0.0, 45.0, 0.0]), ball('a', 10.0, 7.0)), '')
