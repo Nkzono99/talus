@@ -143,7 +143,7 @@ void scatter_load(MPI_Comm comm) {
   }
   if (!mesh.rank) std::cout << "PASS reverse_scatter_load\n";
 }
-void emission_order(MPI_Comm comm) {
+void emission_order(MPI_Comm comm, double secondary_mass) {
   auto mesh = distribute_slab(4, 0, 1, false, comm);
   Field field(mesh);
   for (auto &e : field.electric) e = {};
@@ -152,7 +152,7 @@ void emission_order(MPI_Comm comm) {
   primary.name = "primary"; primary.ppc = 0; primary.density = 0;
   primary.macro_weight = .01;
   auto secondary = primary;
-  secondary.name = "secondary"; secondary.mass = 1e6;
+  secondary.name = "secondary"; secondary.mass = secondary_mass;
   model.species = {primary, secondary};
   SurfaceLaw law;
   law.yield_max = 1; law.yield_peak_energy = 2;
@@ -171,6 +171,15 @@ void emission_order(MPI_Comm comm) {
   std::iota(backwards.rbegin(), backwards.rend(), 0);
   reverse.particles.arrange(backwards);
   forward.advance(field, .6, 1); forward.finish_step(field);
+  // Of the heavy ones none has left the cells at the wall. Many of the light ones have, also to other ranks.
+  double moved = 0;
+  for (const auto &p : forward.particles)
+    if (p.species == 1) {
+      const auto &c = mesh.cells[p.cell];
+      moved += std::none_of(c.boundary.begin(), c.boundary.end(), [](int tag) { return tag == 20; });
+    }
+  moved = global_sum(moved, comm);
+  check(secondary_mass > 1 ? moved == 0 : moved > 100, "how far the secondaries get in their first step", comm);
   reverse.advance(field, .6, 1); reverse.finish_step(field);
   const auto by_id = [](const ParticleSet &p) {
     auto all = p.particles.list();
@@ -202,7 +211,7 @@ void emission_order(MPI_Comm comm) {
   MPI_Allreduce(MPI_IN_PLACE, &fingerprint, 1, MPI_UINT64_T, MPI_BXOR, comm);
   const auto count = forward.count();
   if (!mesh.rank)
-    std::cout << "PASS secondary_birth_order count=" << count << " fingerprint=" << fingerprint << '\n';
+    std::cout << "PASS secondary_birth_order mass=" << secondary_mass << " count=" << count << " fingerprint=" << fingerprint << '\n';
 }
 void source_order(MPI_Comm comm) {
   auto mesh = distribute_slab(6, 0, 1, false, comm);
@@ -440,7 +449,8 @@ void verify_hybrid(MPI_Comm comm) {
   compare_meshes(4, true, {}, true, comm);
   matrix_free(comm);
   scatter_load(comm);
-  emission_order(comm);
+  emission_order(comm, 1e6);
+  emission_order(comm, 1);
   source_order(comm);
   particle_passes(comm);
   cell_times(comm);

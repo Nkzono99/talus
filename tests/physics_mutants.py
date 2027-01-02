@@ -215,7 +215,7 @@ one("S01", "barrier of the outer sheath halved", "src/outer_sheath.cpp", "option
 one("S02", "barrier compared with the total energy", "src/particles.cpp", "const double speed = dot(hit_velocity, normal);", "const double speed = norm(hit_velocity);", "sheath")
 one("R31", "all secondaries of a step share one stream", "src/sources.cpp", "make_particle(provisional | rng.bits(),", "make_particle(provisional,", "hybrid")
 one("R32", "secondaries keep their provisional numbers", "src/particles.cpp", "  name_secondaries(secondaries);\n", "", "hybrid")
-one("R33", "secondaries that come to rest on another rank keep their provisional numbers", "src/particles.cpp", "if (first.record.id & provisional) secondaries.push_back(particles.size());", ";", "ranks")
+one("R33", "secondaries that come to rest on another rank keep their provisional numbers", "src/particles.cpp", "if (first.record.id & provisional) secondaries.push_back(particles.size());", ";", "hybrid")
 one("S03", "outer sheath inflow doubled", "src/sources.cpp", "stochastic_count(sheath->inflow_flux(static_cast<int>(si))", "stochastic_count(2 * sheath->inflow_flux(static_cast<int>(si))", "sheath")
 one("S04", "returned electrons scattered", "src/particles.cpp", "  mirror.specular = 1;", "  mirror.diffuse = 1;", "sheath")
 one("S05", "plane field ignores the charge next to it", "src/field.cpp", "+ plasma_load[entry / 4][i];", "+ 0 * plasma_load[entry / 4][i];", "sheath")
