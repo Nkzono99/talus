@@ -165,6 +165,7 @@ one("I2C13", "builtin rim of a cylinder spread over its caps", "src/case_builtin
 one("I2C14", "builtin selection never makes the whole mesh", "src/case_builtin.cpp", "if(validate_only&&!doubtful)return {};", "if(validate_only)return {};", "builtin")
 one("I2C15", "builtin selection forgets the extended side of a cylinder", "src/case_builtin.cpp", "if(cylinder_axis<0)return distance(p);", "return distance(p);", "builtin")
 one("I2C16", "builtin selection forgets the sides of a body below the ground", "src/case_builtin.cpp", "if(extend_ground)p[2]=std::max(p[2],center[2]);", "", "builtin")
+one("I2C17", "builtin selection trusts small meshes that look safe", "src/case_builtin.cpp", "doubtful=grid.leaves.size()<=20000&&", "doubtful=false&&", "builtin")
 one("Z29", "builtin smoothing moves interface points", "src/case_builtin.cpp", 'if(a<0||(reference_points[v][a]>=b.lower[a]&&reference_points[v][a]<=b.upper[a]))continue;', 'if(a<0||(reference_points[v][a]>=b.lower[a]&&reference_points[v][a]<=b.upper[a])){}', "builtin")
 one("Z30", "builtin smoothing ignores fixed planes", "src/case_builtin.cpp", 'for(int a=0;a<3;++a)if(fixed[a])p[a]=start[a];raw.points[v]=p;', 'raw.points[v]=p;', "builtin")
 one("Z31", "builtin smoothing accepts non-improving moves", "src/case_builtin.cpp", 'if(score>best+1e-10){best=score;selected=p;changed=true;}', 'if(score>0){best=score;selected=p;changed=true;}', "builtin")

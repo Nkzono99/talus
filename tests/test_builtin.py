@@ -403,27 +403,29 @@ surface_model='conductor'
         text=scene('box',rotation=(0.,0.,0.),generator='auto');count=len(generate(self.directory,text)[0][1]);path=self.directory/'case.toml'
         for factor,generator in ((.95,'gmsh'),(1.7,'builtin')):
             path.write_text(text.replace('bulk_size=0.18\n',f'bulk_size=0.18\nmax_tets={int(factor*count)}\n'));self.assertEqual(resolve(path)['generator_used'],generator)
-    def test_auto_tries_close_cylinders(self):
-        """Cylinders are cut along their extended sides. Automatic selection makes the mesh of a close pair to see whether that works."""
+    def test_auto_tries_doubtful_meshes(self):
+        """Automatic selection makes the mesh where the cutting may fail, and takes gmsh if it does."""
         from talus.case import resolve
-        text=scene('cylinder',h=.06,rotation=(0.,0.,0.),generator='auto').replace('radius=0.18\nheight=0.4','radius=0.1\nheight={0}').replace('center=[0.5,0.5,0.5]','center=[0.5,0.3,{1}]').replace('bulk_size=0.18','bulk_size=0.25')
-        text+="[[mesh.parts]]\nkind='cylinder'\nname='second'\ncenter=[0.5,{2},{3}]\nradius=0.1\nheight={0}\n";path=self.directory/'case.toml'
-        for height,z,y,top,generator in ((.2,.5,.57,.5,'gmsh'),(.2,.5,.72,.5,'builtin'),(.15,.25,.58,.7,'gmsh'),(.15,.25,.62,.7,'builtin')):  # side by side, then one above the other
-            with self.subTest(y=y,z=z):
-                path.write_text(text.format(height,z,y,top));result=resolve(path);self.assertEqual(result['generator_used'],generator)
-                if generator=='gmsh':self.assertRegex(result['generator_reason'],'close|overlap')
-                else:conformity(generate(self.directory,path.read_text())[0])
-    def test_auto_tries_close_boxes_on_the_ground(self):
-        """The sides of a box on the ground cut the coarse bricks below it too."""
-        from talus.case import resolve
-        text="[domain]\nbox_min=[0.0,0.0,-0.5]\nbox_max=[1.0,1.0,1.2]\n[mesh]\n[[mesh.parts]]\nkind='ground'\nname='ground'\n"
-        for name,x,width,height in (('a',.28,.3,.276),('b',.598,.3,.102)):text+=f"[[mesh.parts]]\nkind='box'\nname='{name}'\ncenter=[{x},0.5,{height/2}]\nsize=[{width},{width},{height}]\n"
+        def text(low,high,sizes,ground,bodies):
+            return f"[domain]\nbox_min=[0.0,0.0,{low}]\nbox_max=[1.0,1.0,{high}]\n[mesh]\n{sizes}"+("[[mesh.parts]]\nkind='ground'\nname='ground'\n" if ground else '')+''.join(
+                f"[[mesh.parts]]\nkind='{kind}'\nname='{kind}{i}'\ncenter={list(centre)}\n{shape}\n" for i,(kind,centre,shape) in enumerate(bodies))
+        sizes="surface_size={}\nbulk_size={}\n".format;can=lambda height:f'radius=0.1\nheight={height}';block=lambda *size:f'size={list(size)}'
+        pair=lambda y,height=.2,z=(.5,.5):[('cylinder',(.5,c,h),can(height)) for c,h in zip((.3,y),z)]
+        boxes=lambda x:[('box',(.28,.5,.138),block(.3,.3,.276)),('box',(x,.5,.051),block(.3,.3,.102))]
+        cases=(('side by side',text(0.,1.,sizes(.06,.25),False,pair(.57)),text(0.,1.,sizes(.06,.25),False,pair(.72))),
+               # The side of a cylinder cuts the coarse bricks along the axis, the sides of a box on the ground those below it.
+               ('one above the other',text(0.,1.,sizes(.02,.06),False,pair(.53,.15,(.2,.8))),None),
+               ('on the ground',text(-.5,1.,sizes(.025,.06),True,boxes(.62)),text(-.5,1.2,'',True,boxes(.75))),
+               # Nothing is close here. Only the trial of every small mesh finds the flat angle.
+               ('apart',text(-.1,1.3,'',True,[('sphere',(.3,.45,.21),'radius=0.143'),('box',(.81,.42,.06),block(.28,.06,.12))]),None))
         path=self.directory/'case.toml'
-        for x,generator in ((.598,'gmsh'),(.75,'builtin')):
-            with self.subTest(x=x):
-                path.write_text(text.replace('center=[0.598',f'center=[{x}'));result=resolve(path);self.assertEqual(result['generator_used'],generator)
-                if generator=='builtin':conformity(generate(self.directory,path.read_text())[0])
-                else:self.assertRegex(result['generator_reason'],'close|overlap')
+        for name,bad,good in cases:
+            for scene_text,generator in ((bad,'gmsh'),(good,'builtin')):
+                if scene_text is None:continue
+                with self.subTest(name,generator=generator):
+                    path.write_text(scene_text);result=resolve(path);self.assertEqual(result['generator_used'],generator,result['generator_reason'])
+                    if generator=='builtin':conformity(generate(self.directory,scene_text)[0])
+                    else:self.assertRegex(result['generator_reason'],'too close|supports overlap|quality bound')
     def test_planes_that_differ_by_rounding(self):
         """Caps at .38+.05 and .33+.1 are one plane of the grid, and both stay flat."""
         bodies=(('a',(.29,.25,.38),.1),('b',(.71,.71,.33),.2));self.assertNotEqual(.38+.05,.33+.1)

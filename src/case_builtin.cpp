@@ -498,8 +498,10 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only,bool selecting)
   auto grid=background(lo,hi,bodies,small,bulk,dmin,dmax,growth,ground,d,max_tets);
   // The cutting may fail where it has few bricks: between two surfaces, between a body and the box, and across a body.
   // The automatic choice of the generator then makes the whole mesh to find out, and leaves large ones to gmsh.
+  // A small mesh takes less than a second, and is made whenever anything is cut.
   bool doubtful=false;
   if(selecting) {
+    doubtful=grid.leaves.size()<=20000&&std::any_of(bodies.begin(),bodies.end(),[](const Body &b){return !b.aligned_box||b.extend_ground;});
     for(const auto &b:bodies)if(!b.aligned_box)for(int a=0;a<3;++a)doubtful=doubtful||b.r[a]<b.size||std::min(b.lower[a]-lo[a],hi[a]-b.upper[a])<1.5*b.size;
     for(auto leaf=grid.leaves.begin();!doubtful&&leaf!=grid.leaves.end();++leaf) {
       Key end=leaf->first;for(int a=0;a<3;++a)end[a]+=leaf->second;
