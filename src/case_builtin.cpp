@@ -128,8 +128,10 @@ double Body::edge_distance(V3 p)const {
   return least;
 }
 // Distance to the surface that cuts the tetrahedra. The side of a cylinder cuts them along the whole axis; its caps are grid planes.
+// The sides of a body on the ground go on below it.
 double Body::cut_distance(V3 p)const {
-  if(kind!="cylinder")return distance(p);
+  if(extend_ground)p[2]=std::max(p[2],center[2]);
+  if(cylinder_axis<0)return distance(p);
   p=p-center;return std::abs(std::hypot(dot(rotation[0],p),dot(rotation[1],p))-r[0]);
 }
 // Integer topology, physical coordinates: each root brick can be bisected in
@@ -193,12 +195,12 @@ struct Plane {double x,size,area;const Body *body;int key=0;};
 // odd multiple of a small width needs bricks of that width along the plane, and a line far from its place in a uniform
 // grid stretches the bricks beside it. The choice costs the fewest bricks: their number along each plane, plus
 // twice the square of the stretch beside it, plus the bricks that the stretch makes too long and splits.
-void place(std::vector<Plane> &row,std::vector<Grid::Knot> &line,double scale,double tolerance) {
+void place(std::vector<Plane> &row,std::vector<Grid::Knot> &line,double scale) {
   struct Choice {int key;double own,total;std::size_t from;};
   struct Group {double x;std::vector<Plane *> planes;std::vector<Choice> choices;};
   std::stable_sort(row.begin(),row.end(),[](const Plane &p,const Plane &q){return p.x<q.x;});
   std::vector<Group> groups{{line.front().x,{},{{0,0,0,0}}}};
-  for(auto &p:row){if(groups.size()==1||p.x-groups.back().x>tolerance)groups.push_back({p.x,{},{}});groups.back().planes.push_back(&p);}
+  for(auto &p:row){if(groups.size()==1||p.x>groups.back().x)groups.push_back({p.x,{},{}});groups.back().planes.push_back(&p);}
   groups.push_back({line.back().x,{},{{line.back().key,0,0,0}}});
   const auto width=[&](const Plane &p,int key){int w=Grid::unit;while(w>1&&(w/scale>1.45*p.size*(1+1e-12)||key%w))w/=2;return w/scale;};
   const auto bricks=[&](const Plane &p,int key){const double w=width(p,key);return p.area/(w*w);};
@@ -245,7 +247,7 @@ Grid background(V3 lo,V3 hi,const std::vector<Body>&bodies,double small,double b
     auto &row=planes[a];if(ground&&a==2)row.push_back({0,small,(hi[0]-lo[0])*(hi[1]-lo[1]),nullptr});
     for(const auto &b:bodies)if(b.aligned_box||b.cylinder_axis==a) {
       double area=1;for(int j=0;j<3;++j)if(j!=a)area*=std::min(hi[j]-lo[j],b.upper[j]-b.lower[j]+4*b.size);
-      for(double x:{b.lower[a],b.upper[a]})row.push_back({ground&&a==2&&std::abs(x)<tolerance?0:x,b.size,area,&b});
+      for(double x:{b.lower[a],b.upper[a]})row.push_back({x,b.size,area,&b});
     }
     const double length=hi[a]-lo[a];auto &line=g.knots[a];line={{0,lo[a]}};
     if(curved_contact) {
@@ -255,7 +257,7 @@ Grid background(V3 lo,V3 hi,const std::vector<Body>&bodies,double small,double b
       spacing[a]=0;
     }else {
       const double roots=std::max(1.,std::round(length/root_size));require(roots<8192,"builtin background axis exceeds integer topology limit");
-      const int end=int(roots)*Grid::unit;line.push_back({end,hi[a]});spacing[a]=length/end;place(row,line,end/length,tolerance);
+      const int end=int(roots)*Grid::unit;line.push_back({end,hi[a]});spacing[a]=length/end;place(row,line,end/length);
     }
     for(const auto &k:line)g.planes[a].insert(k.key);
     g.extent[a]=line.back().key;
@@ -462,9 +464,7 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only,bool selecting)
   const auto &d=*scene["domain"].as_table(),&m=*scene["mesh"].as_table();
   const auto lo=vector(d,"box_min",{0,0,0}),hi=vector(d,"box_max",{1,1,1});
   const double span=std::min(hi[0]-lo[0],hi[1]-lo[1]),small=number(m,"surface_size",.08*span),bulk=number(m,"bulk_size",.25*span);
-  // The bricks count twelve tetrahedra each, and the mesh has up to 1.6 times as many where surfaces cut them.
-  // The automatic choice of the generator leaves room for that.
-  const double max_tets=number(m,"max_tets",5000000)/(selecting?1.6:1),growth=number(m,"growth",std::numeric_limits<double>::infinity());
+  const double max_tets=number(m,"max_tets",5000000),growth=number(m,"growth",std::numeric_limits<double>::infinity());
   const double dmin=number(m,"distance_min",0),dmax=number(m,"distance_max",.4*span);
   std::vector<Body>bodies;bool ground=false;int groundmat=2,groundtag=30,conductor=100;
   for(const auto &n:*m["parts"].as_array()) {
@@ -487,15 +487,32 @@ RawMesh case_builtin(const toml::table &scene,bool validate_only,bool selecting)
     bool separate=false;for(int a=0;a<3;++a)separate=separate||bodies[i].upper[a]+1e-12*span<bodies[j].lower[a]||bodies[j].upper[a]+1e-12*span<bodies[i].lower[a];
     require(separate,"builtin body bounding boxes overlap/touch; use gmsh or separate bodies");
   }
+  // Planes that differ by rounding are one grid line, and the vertices on it have to meet every body exactly.
+  for(int a=0;a<3;++a) {
+    std::vector<double *> x;double level=0;if(ground&&a==2)x.push_back(&level);
+    for(auto &b:bodies)if(b.aligned_box||b.cylinder_axis==a){x.push_back(&b.lower[a]);x.push_back(&b.upper[a]);}
+    std::stable_sort(x.begin(),x.end(),[](const double *p,const double *q){return *p<*q;});
+    for(std::size_t i=1;i<x.size();++i)if(*x[i]-*x[i-1]<=1e-12*span)*x[i]=*x[i-1];
+    if(ground&&a==2&&level!=0)for(auto p:x)if(*p==level&&p!=&level)*p=0;
+  }
   auto grid=background(lo,hi,bodies,small,bulk,dmin,dmax,growth,ground,d,max_tets);
-  // Two surfaces through one brick may leave no tetrahedra between them, which only the cutting would find out.
-  if(selecting)for(std::size_t i=0;i<bodies.size();++i)for(std::size_t j=0;j<i;++j)if(!bodies[i].aligned_box||!bodies[j].aligned_box)
-    for(const auto &[key,width]:grid.leaves) {
-      Key end=key;for(int a=0;a<3;++a)end[a]+=width;
-      const auto lower=grid.point(key),upper=grid.point(end),centre=.5*(lower+upper);
-      require(std::max(bodies[i].cut_distance(centre),bodies[j].cut_distance(centre))>=.5*norm(upper-lower),bodies[j].name+" and "+bodies[i].name+" share bricks");
+  // The cutting may fail where it has few bricks: between two surfaces, between a body and the box, and across a body.
+  // The automatic choice of the generator then makes the whole mesh to find out, and leaves large ones to gmsh.
+  bool doubtful=false;
+  if(selecting) {
+    for(const auto &b:bodies)if(!b.aligned_box)for(int a=0;a<3;++a)doubtful=doubtful||b.r[a]<b.size||std::min(b.lower[a]-lo[a],hi[a]-b.upper[a])<1.5*b.size;
+    for(auto leaf=grid.leaves.begin();!doubtful&&leaf!=grid.leaves.end();++leaf) {
+      Key end=leaf->first;for(int a=0;a<3;++a)end[a]+=leaf->second;
+      const auto lower=grid.point(leaf->first),upper=grid.point(end),centre=.5*(lower+upper);const double reach=.75*norm(upper-lower);int near=0,cutting=0;
+      for(const auto &b:bodies) {
+        bool outside=false;for(int a=0;a<3;++a)outside=outside||(a!=b.cylinder_axis&&((centre[a]<b.lower[a]-reach&&!(a==2&&b.extend_ground))||centre[a]>b.upper[a]+reach));
+        if(!outside&&b.cut_distance(centre)<reach){++near;cutting+=!b.aligned_box||b.extend_ground;}
+      }doubtful=near>1&&cutting>0;
     }
-  if(validate_only)return {};
+    if(doubtful)require(grid.leaves.size()<=100000,"bodies close to each other, to the box or to their own size, in a large mesh");
+    else require(1.6*12*grid.leaves.size()<=max_tets,"builtin mesh exceeds mesh.max_tets"); // surfaces cut a brick into more than twelve
+  }
+  if(validate_only&&!doubtful)return {};
   RawMesh raw;std::vector<int> color;std::vector<bool> locked;
   auto addpoint=[&](V3 p,int c,bool lock){raw.points.push_back(p);color.push_back(c);locked.push_back(lock);return PetscInt(raw.points.size()-1);};
   // Root planes extend across the box to define topology, but only their local

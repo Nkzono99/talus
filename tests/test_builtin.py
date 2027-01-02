@@ -400,16 +400,37 @@ surface_model='conductor'
         text=scene('box',rotation=(0.,0.,0.),generator='auto');count=len(generate(self.directory,text)[0][1]);path=self.directory/'case.toml'
         for factor,generator in ((.95,'gmsh'),(1.7,'builtin')):
             path.write_text(text.replace('bulk_size=0.18\n',f'bulk_size=0.18\nmax_tets={int(factor*count)}\n'));self.assertEqual(resolve(path)['generator_used'],generator)
-    def test_auto_leaves_two_surfaces_in_one_brick_to_gmsh(self):
-        """Parallel cylinders closer than the bricks along their extended sides cannot be cut."""
+    def test_auto_tries_close_cylinders(self):
+        """Cylinders are cut along their extended sides. Automatic selection makes the mesh of a close pair to see whether that works."""
         from talus.case import resolve
-        second="[[mesh.parts]]\nkind='cylinder'\nname='second'\ngenerator='{}'\ncenter=[0.5,{},0.5]\nradius=0.1\nheight=0.2\n"
-        text=scene('cylinder',h=.06,rotation=(0.,0.,0.),generator='auto').replace('radius=0.18\nheight=0.4','radius=0.1\nheight=0.2').replace('center=[0.5,0.5,0.5]','center=[0.5,0.3,0.5]').replace('bulk_size=0.18','bulk_size=0.25');path=self.directory/'case.toml'
-        for y,generator in ((.57,'gmsh'),(.72,'builtin')):
-            with self.subTest(y=y):
-                path.write_text(text+second.format('auto',y));result=resolve(path);self.assertEqual(result['generator_used'],generator)
-                if generator=='gmsh':self.assertIn('share bricks',result['generator_reason'])
+        text=scene('cylinder',h=.06,rotation=(0.,0.,0.),generator='auto').replace('radius=0.18\nheight=0.4','radius=0.1\nheight={0}').replace('center=[0.5,0.5,0.5]','center=[0.5,0.3,{1}]').replace('bulk_size=0.18','bulk_size=0.25')
+        text+="[[mesh.parts]]\nkind='cylinder'\nname='second'\ncenter=[0.5,{2},{3}]\nradius=0.1\nheight={0}\n";path=self.directory/'case.toml'
+        for height,z,y,top,generator in ((.2,.5,.57,.5,'gmsh'),(.2,.5,.72,.5,'builtin'),(.15,.25,.58,.7,'gmsh'),(.15,.25,.62,.7,'builtin')):  # side by side, then one above the other
+            with self.subTest(y=y,z=z):
+                path.write_text(text.format(height,z,y,top));result=resolve(path);self.assertEqual(result['generator_used'],generator)
+                if generator=='gmsh':self.assertRegex(result['generator_reason'],'close|overlap')
                 else:conformity(generate(self.directory,path.read_text())[0])
+    def test_auto_tries_close_boxes_on_the_ground(self):
+        """The sides of a box on the ground cut the coarse bricks below it too."""
+        from talus.case import resolve
+        text="[domain]\nbox_min=[0.0,0.0,-0.5]\nbox_max=[1.0,1.0,1.2]\n[mesh]\n[[mesh.parts]]\nkind='ground'\nname='ground'\n"
+        for name,x,width,height in (('a',.28,.3,.276),('b',.598,.3,.102)):text+=f"[[mesh.parts]]\nkind='box'\nname='{name}'\ncenter=[{x},0.5,{height/2}]\nsize=[{width},{width},{height}]\n"
+        path=self.directory/'case.toml'
+        for x,generator in ((.598,'gmsh'),(.75,'builtin')):
+            with self.subTest(x=x):
+                path.write_text(text.replace('center=[0.598',f'center=[{x}'));result=resolve(path);self.assertEqual(result['generator_used'],generator)
+                if generator=='builtin':conformity(generate(self.directory,path.read_text())[0])
+                else:self.assertRegex(result['generator_reason'],'close|overlap')
+    def test_planes_that_differ_by_rounding(self):
+        """Caps at .38+.05 and .33+.1 are one plane of the grid, and both stay flat."""
+        bodies=(('a',(.29,.25,.38),.1),('b',(.71,.71,.33),.2));self.assertNotEqual(.38+.05,.33+.1)
+        parts=''.join(f"[[mesh.parts]]\nkind='cylinder'\nname='{n}'\ngenerator='builtin'\ncenter={list(c)}\nradius=0.15\nheight={h}\n" for n,c,h in bodies)
+        mesh,_=generate(self.directory,'[domain]\nbox_min=[0.0,0.0,0.0]\nbox_max=[1.0,1.0,1.0]\n[mesh]\nsurface_size=0.08\nbulk_size=0.25\n'+parts);conformity(mesh);p,_,faces=mesh
+        q=p[sorted({v for f,t in faces.items() if t==30 for v in f})];off=np.full(len(q),np.inf)
+        for _,c,h in bodies:
+            r=np.hypot(*(q-c)[:,:2].T);z=np.abs(q[:,2]-c[2])
+            off=np.minimum(off,np.where(r<.15+1e-9,np.minimum(np.abs(r-.15),np.abs(z-h/2)),np.inf))
+        self.assertLess(off.max(),1e-9)
     def test_bodies_much_smaller_than_the_box(self):
         """The signs at the vertices on a tiny body allow for the rounding of their coordinates."""
         from talus.case import resolve
