@@ -4,6 +4,7 @@
 #include <chrono>
 #include <iostream>
 #include <numeric>
+#include <set>
 #include <thread>
 
 namespace ps {
@@ -142,20 +143,25 @@ void scatter_load(MPI_Comm comm) {
   }
   if (!mesh.rank) std::cout << "PASS reverse_scatter_load\n";
 }
-void emission_order(MPI_Comm comm) {
+// The heavy secondaries stay where they were born. The light ones fly on, also to other ranks, and where the field
+// pulls them back, they hit the wall again in the same step, where most are reflected at random.
+enum class Secondaries { heavy, light, returning };
+void emission_order(MPI_Comm comm, Secondaries kind) {
   auto mesh = distribute_slab(4, 0, 1, false, comm);
   Field field(mesh);
-  for (auto &e : field.electric) e = {};
+  for (auto &e : field.electric) e = {kind == Secondaries::returning ? 2. : 0., 0, 0};
   Physics model;
   Species primary;
   primary.name = "primary"; primary.ppc = 0; primary.density = 0;
   primary.macro_weight = .01;
   auto secondary = primary;
-  secondary.name = "secondary"; secondary.mass = 1e6;
+  secondary.name = "secondary"; secondary.mass = kind == Secondaries::heavy ? 1e6 : 1;
   model.species = {primary, secondary};
   SurfaceLaw law;
   law.yield_max = 1; law.yield_peak_energy = 2;
   law.secondary_temperature = .03; law.emitted_species = 1;
+  if (kind != Secondaries::heavy) law.yield_max = 3; // several from one hit
+  if (kind == Secondaries::returning) law.diffuse = .7;
   model.surfaces[20] = law;
   ParticleSet forward(mesh), reverse(mesh);
   forward.configure(model); reverse.configure(model);
@@ -170,6 +176,17 @@ void emission_order(MPI_Comm comm) {
   std::iota(backwards.rbegin(), backwards.rend(), 0);
   reverse.particles.arrange(backwards);
   forward.advance(field, .6, 1); forward.finish_step(field);
+  double moved = 0; // away from the cells at the wall
+  for (const auto &p : forward.particles)
+    if (p.species == 1) {
+      const auto &c = mesh.cells[p.cell];
+      moved += std::none_of(c.boundary.begin(), c.boundary.end(), [](int tag) { return tag == 20; });
+    }
+  moved = global_sum(moved, comm);
+  const double hits = global_sum(forward.dielectric_hits + forward.reflected, comm);
+  const double primaries = 3 * global_sum(static_cast<double>(mesh.cells.size()), comm);
+  check(kind == Secondaries::heavy ? moved == 0 : kind == Secondaries::light ? moved > 100 : hits > 1.5 * primaries,
+        "what the secondaries do in their first step", comm);
   reverse.advance(field, .6, 1); reverse.finish_step(field);
   const auto by_id = [](const ParticleSet &p) {
     auto all = p.particles.list();
@@ -188,10 +205,37 @@ void emission_order(MPI_Comm comm) {
   const double emitted = global_sum(forward.emitted, comm);
   check(same && emitted > 100,
         "secondary IDs/RNG/trajectories independent of input and migration arrival order", comm);
+  bool named = true, apart = true;
+  std::set<V3> velocities;
+  for (std::size_t i = 0; i < first.size(); ++i) {
+    const auto &p = first[i];
+    named = named && (i == 0 || first[i - 1].id != p.id);
+    if (p.species != 1) continue;
+    named = named && p.id >> 32 == static_cast<std::uint64_t>(mesh.cells[p.cell].id) &&
+            p.random_state == Random::particle(model.seed, p.id).state();
+    apart = velocities.insert(p.v).second && apart;
+  }
+  check(named, "a secondary has an ID of the cell where it has come to rest, and the stream of this ID", comm);
+  check(apart, "every secondary has a velocity of its own", comm);
+  // Until it has come to rest, it has a number and a stream of its own too, also among those of one hit.
+  double tried = 0;
+  std::set<std::uint64_t> numbers;
+  for (std::size_t ci = 0; ci < mesh.cells.size(); ++ci)
+    for (int face = 0; face < 4; ++face) {
+      if (mesh.cells[ci].boundary[face] != 20) continue;
+      auto rng = Random::particle(model.seed, 4 * ci + face);
+      std::vector<Flight> born;
+      forward.emit_electrons(static_cast<int>(ci), face, mesh.cells[ci].center(), .1, 1, forward.emission(1, .03), 5, rng, nullptr, born);
+      for (const auto &p : born)
+        apart = apart && (p.id & ParticleSet::provisional) && numbers.insert(p.id).second &&
+                p.random_state == Random::particle(model.seed, p.id).state();
+      ++tried;
+    }
+  check(apart && global_sum(tried, comm) > 10, "every secondary of a hit has a stream of its own", comm);
   MPI_Allreduce(MPI_IN_PLACE, &fingerprint, 1, MPI_UINT64_T, MPI_BXOR, comm);
   const auto count = forward.count();
   if (!mesh.rank)
-    std::cout << "PASS secondary_birth_order count=" << count << " fingerprint=" << fingerprint << '\n';
+    std::cout << "PASS secondary_birth_order kind=" << static_cast<int>(kind) << " count=" << count << " fingerprint=" << fingerprint << '\n';
 }
 void source_order(MPI_Comm comm) {
   auto mesh = distribute_slab(6, 0, 1, false, comm);
@@ -370,22 +414,19 @@ void cell_times(MPI_Comm comm) {
       ++residents;
     }
   check((seconds > 0) == (residents > 0), "time of the flights by cell", comm);
-  // Everything falls to the bottom. Only hits happen in the cells there. Once any surface emits secondary
-  // electrons, all hits wait until the flights have ended.
-  for (int late = 0; late < mesh.size; ++late)
-    for (const double yield : {0., 1.}) {
-      const auto hits = p.electrode_hits;
-      p.physics.surfaces[20].yield_max = yield;
-      for (std::size_t c = 0; c < count; ++c)
-        if (occupied(c)) p.particles.push_back(p.create_particle(static_cast<int>(c), 0, mesh.cells[c].center(), {}, .01));
-      p.particles.modify([](Particle &a) { a.v = {0, 0, -20}; });
-      work = only_work(late, [&]() { p.drift(.1); });
-      seconds = 0;
-      for (std::size_t c = 0; c < count; ++c) seconds += bottom[c] * p.cell_seconds[c];
-      const auto fallen = p.electrode_hits - hits;
-      check((seconds > 0 || !fallen) && work, "time of the hits by cell", comm);
-      check(global_sum(static_cast<double>(fallen), comm) > 100, "no hits to time", comm);
-    }
+  // Everything falls to the bottom. Only hits happen in the cells there.
+  for (int late = 0; late < mesh.size; ++late) {
+    const auto hits = p.electrode_hits;
+    for (std::size_t c = 0; c < count; ++c)
+      if (occupied(c)) p.particles.push_back(p.create_particle(static_cast<int>(c), 0, mesh.cells[c].center(), {}, .01));
+    p.particles.modify([](Particle &a) { a.v = {0, 0, -20}; });
+    work = only_work(late, [&]() { p.drift(.1); });
+    seconds = 0;
+    for (std::size_t c = 0; c < count; ++c) seconds += bottom[c] * p.cell_seconds[c];
+    const auto fallen = p.electrode_hits - hits;
+    check((seconds > 0 || !fallen) && work, "time of the hits by cell", comm);
+    check(global_sum(static_cast<double>(fallen), comm) > 100, "no hits to time", comm);
+  }
   phase_clock().stop();
   phase_clock().seconds.fill(0);
   if (!mesh.rank) std::cout << "PASS cell_times\n";
@@ -429,7 +470,7 @@ void verify_hybrid(MPI_Comm comm) {
   compare_meshes(4, true, {}, true, comm);
   matrix_free(comm);
   scatter_load(comm);
-  emission_order(comm);
+  for (const auto kind : {Secondaries::heavy, Secondaries::light, Secondaries::returning}) emission_order(comm, kind);
   source_order(comm);
   particle_passes(comm);
   cell_times(comm);

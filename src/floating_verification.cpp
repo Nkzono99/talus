@@ -205,7 +205,8 @@ void plane(MPI_Comm comm, const std::string &directory) {
       for (const auto &particle : born) emitted_charge += p.charge(particle) * particle.weight;
       emission_sign = emission_sign &&
           std::abs(p.floating_charge.at(12) - collected + 2 * emitted_charge) < 1e-14;
-      for (const auto &electron : born) p.particles.push_back(electron);
+      for (const auto &electron : born)
+        p.particles.push_back(p.create_particle(ci, electron.species, electron.x, electron.v, electron.weight));
     }
   // Check each transfer before their charges can cancel. The field-flux check
   // below alone also accepts a consistently corrupted body-charge ledger.
