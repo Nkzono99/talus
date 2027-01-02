@@ -66,6 +66,7 @@ public:
   }
 
 private:
+  // Secondary electrons use numbers from 2^63 on in the step of their birth, which no ID reaches.
   static Wide particle_stream(std::uint64_t id) { return (Wide(1) << 98) | Wide(id); }
   static void check32(std::uint64_t value) {
     if (value > std::numeric_limits<std::uint32_t>::max())

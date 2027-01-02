@@ -8,9 +8,9 @@ namespace ps {
 namespace {
 enum { first_tag = 1, late_tag = 2 };
 // Begins a message from one node to another one. The records of the particles follow, and then their destinations.
-struct alignas(Parcel) Head {
+struct Head {
   double flights; // on the whole node, in one of its messages
-  std::int64_t particles, records;
+  std::int64_t particles, records, unused; // the last one for the alignment
 };
 static_assert(sizeof(Head) % alignof(Parcel) == 0);
 constexpr int most_lanes = 8; // between two nodes
@@ -220,7 +220,7 @@ void FlightExchange::exchange_between_nodes(std::array<double, 2> &sums) {
   std::vector<MPI_Request> sends(lanes_.size());
   for (std::size_t i = 0; i < lanes_.size(); ++i) {
     auto &lane = lanes_[i];
-    Head head{lane.first == 0 ? sums[0] : 0, 0, 0};
+    Head head{lane.first == 0 ? sums[0] : 0, 0, 0, 0};
     const auto each = [&](auto &&use) {
       for (int place = lane.first; sums[0] > 0 && place < lane.end; ++place) {
         const auto &slip = slips(late(), place)[team_->size() + lane.node];

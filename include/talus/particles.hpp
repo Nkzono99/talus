@@ -134,6 +134,7 @@ struct ParticleSet {
   // it from worker threads.
   double surface_transfer(int cell, int face, const V3 &x, double carried);
   // Secondary electrons from a point of a face. emitted is their species as it leaves the surface, see emission.
+  // They have provisional numbers; drift gives those that come to rest in it their IDs.
   void emit_electrons(int cell, int face, const V3 &x, double remaining, int species, const Species &emitted,
                       std::uint64_t number, Random &, const Field *, std::vector<Flight> &);
   Species emission(int species, double temperature) const; // at rest, with this temperature
